@@ -1,5 +1,8 @@
 import { parseSong } from '../music/song';
 import type { Level, SongDef } from '../music/types';
+import { CLASSICAL_SONGS } from './library/classical';
+import { FOLK_SONGS } from './library/folk';
+import { getUserSongDef } from './userSongs';
 
 export const LEVELS: Record<Level, { name: string; hint: string }> = {
   1: { name: 'Pierwsze kroki', hint: 'jedna ręka, pozycja C, proste rytmy' },
@@ -53,7 +56,7 @@ const ELISE_B_R = `E5e. G4s F5s E5s | D5e. F4s E5s D5s | C5e. E4s D5s C5s | B4e 
 const ELISE_B_L = `C3s G3s C4s rs re | G2s G3s B3s rs re | A2s E3s A3s rs re | E2s E3s E4s rs rs E4s |
   E5s rs rs D#5s E5s rs | rs D#5s E5s rs re | ${ELISE_A_L}`;
 
-export const SONGS: SongDef[] = [
+const CORE_SONGS: SongDef[] = [
   // ───────────── Poziom 1 ─────────────
   {
     id: 'gorace-buleczki',
@@ -468,31 +471,48 @@ export const SONGS: SongDef[] = [
   },
 ];
 
+/** Wbudowana biblioteka: utwory podstawowe, ludowe i kolędy, klasyka. */
+export const SONGS: SongDef[] = [...CORE_SONGS, ...FOLK_SONGS, ...CLASSICAL_SONGS];
+
 export const SONG_MAP = new Map(SONGS.map((s) => [s.id, s]));
 
+/** Utwór wbudowany albo zaimportowany przez użytkownika („Moje utwory”). */
 export function getSongDef(id: string): SongDef | undefined {
-  return SONG_MAP.get(id);
+  return SONG_MAP.get(id) ?? getUserSongDef(id);
 }
 
 let difficultyCache: Map<string, number> | null = null;
+let levelComplexity: Map<Level, { lo: number; hi: number }> = new Map();
 
 /**
  * Trudność 1–100 spójna z poziomami: każdy poziom zajmuje swój przedział 20 punktów,
  * a w jego obrębie utwory są rozłożone według złożoności wyliczonej z nut.
+ * Dla utworów użytkownika złożoność jest normalizowana względem wbudowanych utworów tego samego poziomu.
  */
 export function difficultyOf(id: string): number {
   if (!difficultyCache) {
     difficultyCache = new Map();
+    levelComplexity = new Map();
     const raw = SONGS.map((d) => ({ d, c: parseSong(d).song.stats.complexity }));
     for (const lvl of [1, 2, 3, 4, 5] as Level[]) {
       const group = raw.filter((x) => x.d.level === lvl);
       const lo = Math.min(...group.map((x) => x.c));
       const hi = Math.max(...group.map((x) => x.c));
+      levelComplexity.set(lvl, { lo, hi });
       for (const x of group) {
         const t = hi > lo ? (x.c - lo) / (hi - lo) : 0.5;
         difficultyCache.set(x.d.id, Math.round((lvl - 1) * 20 + 3 + t * 15));
       }
     }
   }
-  return difficultyCache.get(id) ?? 0;
+  const builtIn = difficultyCache.get(id);
+  if (builtIn !== undefined) return builtIn;
+
+  const def = getUserSongDef(id);
+  if (!def) return 0;
+  const complexity = parseSong(def).song.stats.complexity;
+  const band = levelComplexity.get(def.level);
+  if (!band) return Math.round((def.level - 1) * 20 + 10);
+  const t = band.hi > band.lo ? Math.max(0, Math.min(1, (complexity - band.lo) / (band.hi - band.lo))) : 0.5;
+  return Math.round((def.level - 1) * 20 + 3 + t * 15);
 }

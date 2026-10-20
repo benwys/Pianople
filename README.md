@@ -1,7 +1,7 @@
 # Pianople
 
-Asystent nauki gry na pianinie (MVP). Telefon stoi poziomo na pulpicie pianina, słucha przez mikrofon,
-pokazuje w czasie rzeczywistym wciskane klawisze i prowadzi przez ćwiczenia — od środkowego C do Menueta G-dur.
+Asystent nauki gry na pianinie. Telefon stoi poziomo na pulpicie pianina, słucha przez mikrofon,
+pokazuje w czasie rzeczywistym wciskane klawisze i prowadzi przez ćwiczenia — od środkowego C do „Dla Elizy”.
 Działa też na laptopie (wersja pokazowa: klawiatura komputera, mysz, pianino USB-MIDI albo tryb „Pokaz”).
 
 ## Uruchomienie
@@ -28,7 +28,8 @@ Wersja produkcyjna (statyczne pliki w `dist/`, działa offline jako PWA):
 npm run build
 ```
 
-Testy (zapis nut wszystkich utworów, silnik ćwiczeń, detektor na syntetycznym pianinie):
+Testy (zapis nut wszystkich utworów i lekcji, silnik ćwiczeń i analiza wyników, detektor na syntetycznym pianinie,
+gry, import MIDI, układ pięciolinii, statystyki):
 
 ```bash
 npm test
@@ -43,13 +44,29 @@ npm test
 | Wejścia | `src/input/InputHub.ts` | mikrofon, Web MIDI, klawiatura komputera, klawiatura ekranowa |
 | Silnik ćwiczeń | `src/engine/ExerciseEngine.ts` | tryb „czekaj na mnie” i „w tempie”, ocena czasu (±80/160/300 ms), gwiazdki |
 | Nuty | `src/music/notation.ts` | zwięzły zapis: `E4q E4q F4q G4q \| [C3 E3 G3]h.@5,3,1` (walidacja długości taktów) |
-| Widok | `src/ui/render/*.ts` | canvas: spadające nuty + klawiatura, albo pięciolinia (klucze, znaki, metrum) |
+| Analiza | `src/engine/analysis.ts` | skuteczność w taktach, tendencja rytmu, najtrudniejsze dźwięki, wskazówki |
+| Widok | `src/ui/render/*.ts` | canvas: spadające nuty z efektami trafień i pozycją dłoni, pięciolinia z belkami, pauzami, łukami i dwoma głosami |
+| Gry | `src/games/*.ts` | czytanie nut i trening słuchu (czysta logika, testowana w Node) |
+| Import | `src/music/midifile.ts`, `midiToSong.ts` | parser plików MIDI, kwantyzacja i zamiana na zapis nut |
 
 Detekcja jest „score-informed”: silnik podaje detektorowi dźwięki oczekiwane w danej chwili, dla nich progi są niższe,
-a alikwoty i oktawy innych brzmiących dźwięków nie są brane za nowe uderzenia. Ustawienia pozwalają dopasować
-czułość, kompensację opóźnienia i strój (A4) — automatycznie, z kilku zagranych dźwięków.
+a alikwoty i oktawy innych brzmiących dźwięków nie są brane za nowe uderzenia. Kreator kalibracji (Ustawienia →
+Mikrofon) mierzy szum tła, strój pianina, rozpoznawanie akordu i opóźnienie (granie razem z kliknięciami metronomu)
+i proponuje czułość, A4 i kompensację opóźnienia.
 
-## Ścieżka nauki — 8 etapów, każdy kończy się utworem
+## Ćwiczenie i motywacja
+
+- **Fragmenty i pętla** — w każdym ćwiczeniu można wybrać takty, powtarzać je w pętli i stopniowo przyspieszać
+  (+5 punktów procentowych tempa po przejściu z wynikiem ≥ 90%). Fragmenty nie dają gwiazdek, ale liczą się do czasu ćwiczeń.
+- **Analiza wykonania** — po ćwiczeniu pasek skuteczności taktów, „Szczegóły” z tendencją rytmu (za wcześnie / za późno),
+  najtrudniejszymi dźwiękami, wskazówkami i przyciskiem „Ćwicz takty X–Y”.
+- **Trening** — gra „Czytanie nut” (klucz wiolinowy i basowy, 5 poziomów, nauka adaptacyjna, odpowiedź graniem albo nazwą)
+  i „Trening słuchu” (powtórz dźwięk, interwały, echo melodii, dur czy moll).
+- **Statystyki** — czas ćwiczeń z 14 dni, dokładność z ostatnich sesji, najlepsze wyniki, 18 odznak,
+  kopia zapasowa postępów (eksport/import JSON).
+- **Moje utwory** — import plików MIDI (wybór ścieżek i rąk, kwantyzacja, łuki przez kreski taktowe, do dwóch głosów na rękę).
+
+## Ścieżka nauki — 12 etapów, każdy kończy się utworem
 
 | Etap | Temat | Utwór końcowy |
 | --- | --- | --- |
@@ -61,13 +78,27 @@ czułość, kompensację opóźnienia i strój (A4) — automatycznie, z kilku z
 | 6 | Krzyżyki, bemole, przejście kciukiem, zmiany pozycji | Cicha noc (Gruber) |
 | 7 | Akordy C, F, G7, akordy łamane | Sto lat |
 | 8 | Gama G-dur, pierwsza klasyka | Menuet G-dur (Petzold, BWV Anh. 114) |
+| 9 | Tonacje molowe: gama a-moll, Gis, trójdźwięki, przedtakt | Greensleeves |
+| 10 | Harmonia: progresja I–V–vi–iii–IV–I–IV–V, przewroty, bas ostinato | Kanon (Pachelbel) |
+| 11 | Akordy łamane, szesnastki, dwa głosy w lewej ręce | Preludium C-dur (Bach, BWV 846) |
+| 12 | Metrum 3/8, chromatyka E–Dis, przekazywanie melodii między rękami | Dla Elizy (Beethoven) |
 
-## Biblioteka — 21 utworów, 5 poziomów
+## Biblioteka — 34 utwory, 5 poziomów
 
 Poziomy: 1 Pierwsze kroki · 2 Początkujący · 3 Łatwy · 4 Średni · 5 Zaawansowany. W obrębie poziomu utwory są
 uszeregowane wg trudności 1–100 wyliczanej z nut (gęstość, akordy w jednej ręce, zmiany pozycji, znaki chromatyczne,
-zakres, najkrótsze wartości). Wszystkie utwory należą do domeny publicznej; Menuet G-dur, Preludium C-dur i Dla Elizy
-zapisano wg źródeł LilyPond z Mutopia Project (Bach-Gesellschaft, Breitkopf & Härtel), utwory ludowe wg zapisów literowych.
+zakres, najkrótsze wartości). Wszystkie utwory należą do domeny publicznej:
+
+- klasyka (`src/data/songs.ts`, `src/data/library/classical.ts`) — m.in. Menuety BWV Anh. 114, 115 i 116, Musette D-dur,
+  Menuet KV 2 Mozarta, Chorał poranny Czajkowskiego, Sonatina op. 36 nr 1 Clementiego, Preludia Bacha (C-dur)
+  i Chopina (e-moll), Dla Elizy — zapisane wg źródeł LilyPond z Mutopia Project (repetycje rozpisane);
+- piosenki ludowe, dziecięce i kolędy (`src/data/library/folk.ts`) — sprawdzone z zapisami nutowymi, źródła w komentarzach.
+
+Nowe utwory z LilyPond można przygotować konwerterem (podzbiór składni, bez zależności):
+
+```bash
+node scripts/ly2pianople.mjs utwor.ly --var upper
+```
 
 ## Ograniczenia MVP
 
@@ -76,4 +107,7 @@ zapisano wg źródeł LilyPond z Mutopia Project (Bach-Gesellschaft, Breitkopf &
   (`tests/songplay.test.ts`); na prawdziwych instrumentach i różnych telefonach trzeba go jeszcze sprawdzić i skalibrować.
 - Bez nut oczekiwanych (wolna gra) bardzo niskie dźwięki (poniżej A2) mogą być rozpoznawane o oktawę za wysoko,
   bo mikrofony telefonów tłumią ton podstawowy; w ćwiczeniach ten problem kompensuje podpowiedź z nut.
-- Postępy i ustawienia są zapisywane lokalnie w przeglądarce (localStorage).
+- Postępy, ustawienia i zaimportowane utwory są zapisywane lokalnie w przeglądarce (localStorage); przeniesienie
+  na inne urządzenie — przez eksport/import postępów na ekranie Statystyki.
+- Kalibracja opóźnienia mierzy granie razem z kliknięciami metronomu z głośnika telefonu; na części telefonów kliknięcia
+  mogą być słyszane przez mikrofon — wtedy lepiej grać na słuchawkach albo zostawić wartość domyślną.

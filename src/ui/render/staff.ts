@@ -1,7 +1,21 @@
 import type { NoteMark } from '../../engine/ExerciseEngine';
 import { keySignatureAlterations, noteName, spelledOctave, type NamingSystem } from '../../music/theory';
-import type { HandSelection, NoteEvent } from '../../music/types';
+import type { Hand, HandSelection, NoteEvent } from '../../music/types';
 import { COLORS } from './piano';
+import {
+  barSpans,
+  beamGroups,
+  beatGroupLength,
+  restsFor,
+  secondOffsets,
+  splitIntoSymbols,
+  stemDirection,
+  tripletGroups,
+  LAYOUT_EPS,
+  type BarSpan,
+  type LayoutRest,
+  type TripletGroup,
+} from './staffLayout';
 
 export interface StaffFrame {
   w: number;
@@ -70,7 +84,8 @@ function spline(ctx: CanvasRenderingContext2D, pts: [number, number][]): void {
   }
 }
 
-function trebleClef(ctx: CanvasRenderingContext2D, cx: number, gy: number, u: number): void {
+/** Klucz wiolinowy: `gy` — wysokość linii G (druga od dołu), `u` — odstęp między liniami. */
+export function trebleClef(ctx: CanvasRenderingContext2D, cx: number, gy: number, u: number): void {
   const P = (x: number, y: number): [number, number] => [cx + x * u, gy + y * u];
   ctx.save();
   ctx.lineCap = 'round';
@@ -91,7 +106,8 @@ function trebleClef(ctx: CanvasRenderingContext2D, cx: number, gy: number, u: nu
   ctx.restore();
 }
 
-function bassClef(ctx: CanvasRenderingContext2D, cx: number, fy: number, u: number): void {
+/** Klucz basowy: `fy` — wysokość linii F (czwarta od dołu), `u` — odstęp między liniami. */
+export function bassClef(ctx: CanvasRenderingContext2D, cx: number, fy: number, u: number): void {
   const P = (x: number, y: number): [number, number] => [cx + x * u, fy + y * u];
   ctx.save();
   ctx.lineCap = 'round';
@@ -156,7 +172,8 @@ function natural(ctx: CanvasRenderingContext2D, x: number, y: number, u: number)
   ctx.stroke();
 }
 
-function drawAccidental(ctx: CanvasRenderingContext2D, acc: number, x: number, y: number, u: number): void {
+/** Znak chromatyczny: dodatni — krzyżyk, ujemny — bemol, 0 — kasownik. */
+export function drawAccidental(ctx: CanvasRenderingContext2D, acc: number, x: number, y: number, u: number): void {
   if (acc > 0) sharp(ctx, x, y, u);
   else if (acc < 0) flat(ctx, x, y, u);
   else natural(ctx, x, y, u);
@@ -165,14 +182,323 @@ function drawAccidental(ctx: CanvasRenderingContext2D, acc: number, x: number, y
 const SHARP_STEPS = { treble: [38, 35, 39, 36, 33, 37, 34], bass: [24, 21, 25, 22, 19, 23, 20] };
 const FLAT_STEPS = { treble: [34, 37, 33, 36, 32, 35, 31], bass: [20, 23, 19, 22, 18, 21, 17] };
 
-function baseDuration(d: number): { base: number; dots: number } {
-  for (const b of [4, 2, 1, 0.5, 0.25, 0.125]) {
-    if (Math.abs(d - b) < 1e-3) return { base: b, dots: 0 };
-    if (Math.abs(d - b * 1.5) < 1e-3) return { base: b, dots: 1 };
-    if (Math.abs(d - b * 1.75) < 1e-3) return { base: b, dots: 2 };
+interface Stave {
+  kind: 'treble' | 'bass';
+  bottom: number;
+  base: number;
+}
+
+interface NotePiece {
+  note: NoteEvent;
+  first: boolean;
+  nextStart: number | null;
+}
+
+interface ChordPiece {
+  hand: Hand;
+  voice: number;
+  start: number;
+  dur: number;
+  base: number;
+  dots: number;
+  triplet: boolean;
+  pieces: NotePiece[];
+}
+
+interface StaffLayout {
+  spans: BarSpan[];
+  chords: ChordPiece[];
+  beams: ChordPiece[][];
+  triplets: TripletGroup<ChordPiece>[];
+  rests: LayoutRest[];
+  multiVoice: Record<Hand, boolean>;
+}
+
+interface ChordView {
+  ch: ChordPiece;
+  stave: Stave;
+  x: number;
+  steps: number[];
+  ys: number[];
+  offsets: number[];
+  up: boolean;
+  color: string;
+  visible: boolean;
+  beam: BeamView | null;
+}
+
+interface BeamView {
+  up: boolean;
+  x0: number;
+  y0: number;
+  slope: number;
+  events: ChordView[];
+  color: string;
+}
+
+/** Układ nut nie zmienia się między klatkami animacji — liczymy go raz na utwór. */
+const layoutCache = new WeakMap<NoteEvent[], { key: string; layout: StaffLayout }>();
+
+function buildLayout(f: StaffFrame): StaffLayout {
+  const spans = barSpans(f.pickup, f.barLength, f.totalBeats);
+  const barStarts = spans.map((s) => s.start);
+  const group = beatGroupLength(f.timeSig);
+  const chords = new Map<string, ChordPiece>();
+  const voices: Record<Hand, Set<number>> = { R: new Set(), L: new Set() };
+
+  for (const n of f.notes) {
+    const symbols = splitIntoSymbols(n.start, n.dur, barStarts, group);
+    if (!symbols.length) continue;
+    voices[n.hand].add(n.voice);
+    symbols.forEach((s, i) => {
+      const key = `${n.hand}|${n.voice}|${s.start.toFixed(5)}|${s.dur.toFixed(5)}`;
+      let chord = chords.get(key);
+      if (!chord) {
+        chord = {
+          hand: n.hand,
+          voice: n.voice,
+          start: s.start,
+          dur: s.dur,
+          base: s.base,
+          dots: s.dots,
+          triplet: s.triplet,
+          pieces: [],
+        };
+        chords.set(key, chord);
+      }
+      chord.pieces.push({ note: n, first: i === 0, nextStart: symbols[i + 1]?.start ?? null });
+    });
   }
-  for (const b of [4, 2, 1, 0.5, 0.25]) if (d >= b) return { base: b, dots: 0 };
-  return { base: 0.25, dots: 0 };
+
+  const list = [...chords.values()].sort((a, b) => a.start - b.start || a.hand.localeCompare(b.hand) || a.voice - b.voice);
+  const byVoice = new Map<string, ChordPiece[]>();
+  for (const chord of list) {
+    const key = `${chord.hand}|${chord.voice}`;
+    const events = byVoice.get(key);
+    if (events) events.push(chord);
+    else byVoice.set(key, [chord]);
+  }
+  const beams: ChordPiece[][] = [];
+  const triplets: TripletGroup<ChordPiece>[] = [];
+  for (const events of byVoice.values()) {
+    beams.push(...beamGroups(events, f.timeSig, f.pickup));
+    triplets.push(...tripletGroups(events, f.barLength, f.pickup));
+  }
+  const rests = restsFor(f.notes, {
+    hands: 'both',
+    barLength: f.barLength,
+    pickup: f.pickup,
+    totalBeats: f.totalBeats,
+    beatGroup: group,
+  });
+  return {
+    spans,
+    chords: list,
+    beams,
+    triplets,
+    rests,
+    multiVoice: { R: voices.R.size > 1, L: voices.L.size > 1 },
+  };
+}
+
+function layoutOf(f: StaffFrame): StaffLayout {
+  const key = `${f.notes.length}|${f.timeSig[0]}/${f.timeSig[1]}|${f.barLength}|${f.pickup}|${f.totalBeats}`;
+  const cached = layoutCache.get(f.notes);
+  if (cached?.key === key) return cached.layout;
+  const layout = buildLayout(f);
+  layoutCache.set(f.notes, { key, layout });
+  return layout;
+}
+
+function chordColor(ch: ChordPiece, f: StaffFrame): string {
+  const inHands = f.hands === 'both' || ch.hand === f.hands;
+  if (ch.pieces.some((p) => f.targetIds.has(p.note.id))) return ch.hand === 'R' ? COLORS.rh : COLORS.lh;
+  if (inHands && ch.pieces.every((p) => f.marks.get(p.note.id)?.state === 'hit')) return COLORS.ok;
+  if (inHands && ch.pieces.some((p) => f.marks.get(p.note.id)?.state === 'missed')) return COLORS.bad;
+  return inHands ? FG : DIM;
+}
+
+function drawStem(ctx: CanvasRenderingContext2D, g: ChordView, u: number): void {
+  if (g.ch.base >= 4 - LAYOUT_EPS) return;
+  const up = g.up;
+  const attach = up ? Math.max(...g.ys) : Math.min(...g.ys);
+  const tip = up ? Math.min(...g.ys) - 3.3 * u : Math.max(...g.ys) + 3.3 * u;
+  const sx = up ? g.x + 0.6 * u : g.x - 0.6 * u;
+  ctx.strokeStyle = g.color;
+  ctx.lineCap = 'butt';
+  ctx.lineWidth = Math.max(1.2, u * 0.12);
+  ctx.beginPath();
+  ctx.moveTo(sx, attach);
+  ctx.lineTo(sx, tip);
+  ctx.stroke();
+  const flags = g.ch.base <= 0.25 + LAYOUT_EPS ? 2 : g.ch.base <= 0.5 + LAYOUT_EPS ? 1 : 0;
+  if (!flags) return;
+  ctx.lineWidth = u * 0.22;
+  for (let i = 0; i < flags; i++) {
+    const fy = tip + (up ? 1 : -1) * i * 0.85 * u;
+    ctx.beginPath();
+    ctx.moveTo(sx, fy);
+    if (up) ctx.bezierCurveTo(sx + 0.3 * u, fy + 0.9 * u, sx + 1.2 * u, fy + 1.2 * u, sx + 0.8 * u, fy + 2.2 * u);
+    else ctx.bezierCurveTo(sx + 0.3 * u, fy - 0.9 * u, sx + 1.2 * u, fy - 1.2 * u, sx + 0.8 * u, fy - 2.2 * u);
+    ctx.stroke();
+  }
+}
+
+function drawBeam(ctx: CanvasRenderingContext2D, beam: BeamView, u: number): void {
+  const yAt = (x: number) => beam.y0 + beam.slope * (x - beam.x0);
+  const last = beam.events[beam.events.length - 1];
+  const thickness = Math.max(2, u * 0.38);
+  ctx.strokeStyle = beam.color;
+  ctx.lineCap = 'butt';
+  ctx.lineWidth = thickness;
+  ctx.beginPath();
+  ctx.moveTo(beam.x0, beam.y0);
+  ctx.lineTo(last.x, yAt(last.x));
+  ctx.stroke();
+
+  ctx.lineWidth = Math.max(1.2, u * 0.12);
+  for (const g of beam.events) {
+    if (!g.visible) continue;
+    const sx = beam.up ? g.x + 0.6 * u : g.x - 0.6 * u;
+    const attach = beam.up ? Math.max(...g.ys) : Math.min(...g.ys);
+    ctx.beginPath();
+    ctx.moveTo(sx, attach);
+    ctx.lineTo(sx, yAt(g.x));
+    ctx.stroke();
+  }
+
+  const counts = beam.events.map((g) => (g.ch.base <= 0.25 + LAYOUT_EPS ? 2 : 1));
+  const offset = (beam.up ? 1 : -1) * thickness * 1.35;
+  ctx.lineWidth = thickness;
+  const segment = (x1: number, x2: number) => {
+    ctx.beginPath();
+    ctx.moveTo(x1, yAt(x1) + offset);
+    ctx.lineTo(x2, yAt(x2) + offset);
+    ctx.stroke();
+  };
+  for (let i = 0; i < beam.events.length - 1; i++) {
+    if (counts[i] >= 2 && counts[i + 1] >= 2) segment(beam.events[i].x, beam.events[i + 1].x);
+  }
+  for (let i = 0; i < counts.length; i++) {
+    if (counts[i] < 2) continue;
+    const previous = i > 0 && counts[i - 1] >= 2;
+    const next = i < counts.length - 1 && counts[i + 1] >= 2;
+    if (previous || next) continue;
+    if (i < counts.length - 1) segment(beam.events[i].x, beam.events[i].x + 0.8 * u);
+    else segment(beam.events[i].x - 0.8 * u, beam.events[i].x);
+  }
+}
+
+function drawChordNotes(ctx: CanvasRenderingContext2D, g: ChordView, f: StaffFrame, u: number): void {
+  const { ch, stave, x, steps, ys, offsets, up, color } = g;
+  const yOfStep = (step: number) => stave.bottom - ((step - stave.base) * u) / 2;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
+
+  // linie dodane
+  const minStep = Math.min(...steps);
+  const maxStep = Math.max(...steps);
+  const ledgerHalf = (1.0 + Math.max(...offsets) * 1.15) * u;
+  ctx.lineWidth = Math.max(1, u * 0.1);
+  for (let s = stave.base - 2; s >= minStep; s -= 2) {
+    const y = yOfStep(s);
+    ctx.beginPath();
+    ctx.moveTo(x - ledgerHalf, y);
+    ctx.lineTo(x + ledgerHalf, y);
+    ctx.stroke();
+  }
+  for (let s = stave.base + 10; s <= maxStep; s += 2) {
+    const y = yOfStep(s);
+    ctx.beginPath();
+    ctx.moveTo(x - ledgerHalf, y);
+    ctx.lineTo(x + ledgerHalf, y);
+    ctx.stroke();
+  }
+
+  const hollow = ch.base >= 2;
+  const offsetDirection = up ? -1 : 1;
+  const accidentalX = x - (1.55 + Math.max(...offsets) * 1.15) * u;
+
+  ch.pieces.forEach((piece, i) => {
+    const y = ys[i];
+    const nx = x + offsetDirection * offsets[i] * 1.15 * u;
+    ctx.save();
+    ctx.translate(nx, y);
+    ctx.rotate(-0.33);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 0.66 * u, 0.46 * u, 0, 0, Math.PI * 2);
+    if (hollow) {
+      ctx.lineWidth = u * 0.2;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    } else ctx.fill();
+    ctx.restore();
+
+    const acc = piece.first ? f.accidentals.get(piece.note.id) : null;
+    if (acc !== null && acc !== undefined) {
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      drawAccidental(ctx, acc, accidentalX, y, u);
+    }
+    if (ch.dots > 0) {
+      const onLine = (steps[i] - stave.base) % 2 === 0;
+      const dotX = Math.max(x, nx) + 1.05 * u;
+      ctx.fillStyle = color;
+      for (let d = 0; d < ch.dots; d++) {
+        ctx.beginPath();
+        ctx.arc(dotX + d * 0.55 * u, y - (onLine ? u / 2 : 0), u * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (f.labels && piece.first) {
+      ctx.font = `700 ${u * 0.95}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = color;
+      ctx.fillText(noteName(piece.note.midi, { system: f.naming, spelling: piece.note.spelling }), x, up ? y + 2.3 * u : y - 1.6 * u);
+    }
+  });
+}
+
+function drawRestSymbol(ctx: CanvasRenderingContext2D, rest: LayoutRest, x: number, bottom: number, u: number): void {
+  const mid = bottom - 2 * u;
+  ctx.strokeStyle = FG;
+  ctx.fillStyle = FG;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (rest.wholeBar || rest.base >= 4) {
+    ctx.fillRect(x - 0.6 * u, bottom - 3 * u, 1.2 * u, 0.5 * u);
+  } else if (rest.base >= 2) {
+    ctx.fillRect(x - 0.6 * u, bottom - 2.5 * u, 1.2 * u, 0.5 * u);
+  } else if (rest.base >= 1) {
+    ctx.lineWidth = u * 0.2;
+    ctx.beginPath();
+    ctx.moveTo(x + 0.35 * u, mid - 1.25 * u);
+    ctx.lineTo(x - 0.3 * u, mid - 0.1 * u);
+    ctx.lineTo(x + 0.28 * u, mid + 0.1 * u);
+    ctx.bezierCurveTo(x - 0.05 * u, mid + 0.45 * u, x - 0.42 * u, mid + 0.65 * u, x - 0.1 * u, mid + 1.15 * u);
+    ctx.stroke();
+  } else {
+    ctx.lineWidth = u * 0.16;
+    ctx.beginPath();
+    ctx.moveTo(x + 0.2 * u, mid - 1.15 * u);
+    ctx.lineTo(x - 0.3 * u, mid + 1.1 * u);
+    ctx.stroke();
+    const hooks = rest.base <= 0.25 + LAYOUT_EPS ? 2 : 1;
+    for (let i = 0; i < hooks; i++) {
+      ctx.beginPath();
+      ctx.arc(x - 0.05 * u, mid - (0.95 - i * 0.5) * u, u * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  if (rest.dots > 0) {
+    for (let i = 0; i < rest.dots; i++) {
+      ctx.beginPath();
+      ctx.arc(x + (0.9 + i * 0.55) * u, bottom - 2.5 * u, u * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 }
 
 export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
@@ -183,7 +509,7 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
 
   const both = f.treble && f.bass;
   const u = Math.min(both ? h / 19 : h / 12, 16);
-  const staves: { kind: 'treble' | 'bass'; bottom: number; base: number }[] = [];
+  const staves: Stave[] = [];
   if (both) {
     staves.push({ kind: 'treble', bottom: h / 2 - 2.6 * u, base: 30 });
     staves.push({ kind: 'bass', bottom: h / 2 + 6.6 * u, base: 18 });
@@ -194,8 +520,13 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
   const left = u * (3.6 + ksCount * 1.05 + 2.4);
   const playX = left + Math.max(3 * u, w * 0.1);
   const ppb = Math.max(u * 3.2, Math.min(u * 14, (u * 2.1) / Math.max(0.125, f.minGap)));
-  const yOf = (st: { bottom: number; base: number }, step: number) => st.bottom - ((step - st.base) * u) / 2;
-  const staffFor = (n: NoteEvent) => (both ? (n.hand === 'R' ? staves[0] : staves[1]) : staves[0]);
+  const yOf = (st: Stave, step: number) => st.bottom - ((step - st.base) * u) / 2;
+  const staffForHand = (hand: Hand): Stave => (both ? (hand === 'R' ? staves[0] : staves[1]) : staves[0]);
+  const xOf = (beat: number) => playX + (beat - f.beat) * ppb;
+  const barX = (beat: number) => xOf(beat) - u * 0.9;
+  const topY = staves[0].bottom - 4 * u;
+  const botY = staves[staves.length - 1].bottom;
+  const layout = layoutOf(f);
 
   // podświetlenie pozycji odtwarzania
   const hl = ctx.createLinearGradient(playX - 3 * u, 0, playX + 3 * u, 0);
@@ -217,14 +548,12 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
       ctx.stroke();
     }
   }
-  const topY = staves[0].bottom - 4 * u;
-  const botY = staves[staves.length - 1].bottom;
 
   // takty
   ctx.strokeStyle = 'rgba(232,235,255,0.4)';
-  const firstBar = f.pickup > 0 ? f.pickup : f.barLength;
-  for (let b = firstBar; b <= f.totalBeats + 1e-6; b += f.barLength) {
-    const x = playX + (b - f.beat) * ppb - u * 0.9;
+  ctx.lineWidth = Math.max(1, u * 0.08);
+  for (let i = 1; i < layout.spans.length; i++) {
+    const x = barX(layout.spans[i].start);
     if (x < left || x > w) continue;
     ctx.beginPath();
     ctx.moveTo(x, topY);
@@ -232,106 +561,182 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
     ctx.stroke();
   }
 
-  // nuty
+  // numery taktów
+  const dense = f.barLength * ppb < u * 5;
+  ctx.font = `600 ${u * 0.9}px system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(232,235,255,0.38)';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'bottom';
+  let visibleNumbers = 0;
+  for (const span of layout.spans) {
+    const x = barX(span.start) + u * 0.45;
+    if (x < left || x > w - u * 0.5) continue;
+    if (dense && visibleNumbers % 2 === 1) {
+      visibleNumbers++;
+      continue;
+    }
+    visibleNumbers++;
+    ctx.fillText(String(span.index), x, topY - u * 0.35);
+  }
+  ctx.textBaseline = 'alphabetic';
+
+  // cienka + gruba kreska końcowa
+  const endX = barX(f.totalBeats);
+  if (endX >= left && endX <= w) {
+    ctx.strokeStyle = FG;
+    ctx.fillStyle = FG;
+    ctx.lineWidth = Math.max(1, u * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(endX, topY);
+    ctx.lineTo(endX, botY);
+    ctx.stroke();
+    ctx.fillRect(endX + u * 0.45, topY, u * 0.55, botY - topY);
+  }
+
   ctx.save();
   ctx.beginPath();
   ctx.rect(left, 0, w - left, h);
   ctx.clip();
-  const groups = new Map<string, NoteEvent[]>();
-  for (const n of f.notes) {
-    const x = playX + (n.start - f.beat) * ppb;
-    if (x < left - 4 * u || x > w + 2 * u) continue;
-    const key = `${n.start.toFixed(4)}|${both ? n.hand : 'X'}`;
-    const g = groups.get(key) ?? [];
-    g.push(n);
-    groups.set(key, g);
+
+  // pauzy
+  for (const rest of layout.rests) {
+    if (f.hands !== 'both' && rest.hand !== f.hands) continue;
+    const st = staffForHand(rest.hand);
+    const x = rest.wholeBar ? xOf(rest.start + rest.dur / 2) : xOf(rest.start);
+    if (x < left - 2 * u || x > w + 2 * u) continue;
+    drawRestSymbol(ctx, rest, x, st.bottom, u);
   }
-  for (const g of groups.values()) {
-    const st = staffFor(g[0]);
-    const x = playX + (g[0].start - f.beat) * ppb;
-    const steps = g.map(diatonicStep);
-    const inHands = f.hands === 'both' || g[0].hand === f.hands;
-    let color = inHands ? FG : DIM;
-    if (g.some((n) => f.targetIds.has(n.id))) color = g[0].hand === 'R' ? COLORS.rh : COLORS.lh;
-    else if (inHands && g.every((n) => f.marks.get(n.id)?.state === 'hit')) color = COLORS.ok;
-    else if (inHands && g.some((n) => f.marks.get(n.id)?.state === 'missed')) color = COLORS.bad;
-    ctx.strokeStyle = color;
+
+  // geometria nut i belek
+  const geoms: ChordView[] = layout.chords.map((ch) => {
+    const st = staffForHand(ch.hand);
+    const x = xOf(ch.start);
+    const steps = ch.pieces.map((p) => diatonicStep(p.note));
+    const ys = steps.map((s) => yOf(st, s));
+    return {
+      ch,
+      stave: st,
+      x,
+      steps,
+      ys,
+      offsets: secondOffsets(steps),
+      up: stemDirection(steps, st.base + 4, ch.voice, layout.multiVoice[ch.hand]),
+      color: chordColor(ch, f),
+      visible: x >= left - 3 * u && x <= w + 2 * u,
+      beam: null,
+    };
+  });
+  const byChord = new Map<ChordPiece, ChordView>();
+  for (const g of geoms) byChord.set(g.ch, g);
+
+  const beams: BeamView[] = [];
+  for (const group of layout.beams) {
+    const events: ChordView[] = [];
+    for (const ch of group) {
+      const g = byChord.get(ch);
+      if (g) events.push(g);
+    }
+    if (events.length < 2) continue;
+    const first = events[0];
+    const up = stemDirection(events.flatMap((g) => g.steps), first.stave.base + 4, first.ch.voice, layout.multiVoice[first.ch.hand]);
+    const x0 = first.x;
+    const xLast = events[events.length - 1].x;
+    const tip = (g: ChordView) => (up ? Math.max(...g.ys) - 3.35 * u : Math.min(...g.ys) + 3.35 * u);
+    let y0 = tip(first);
+    let slope = xLast - x0 > u * 0.1 ? (tip(events[events.length - 1]) - y0) / (xLast - x0) : 0;
+    if (Math.abs(slope * (xLast - x0)) > 0.5 * u) slope = (Math.sign(slope) * 0.5 * u) / (xLast - x0);
+    let shift = 0;
+    for (const g of events) {
+      const line = y0 + slope * (g.x - x0);
+      if (up) {
+        const need = Math.min(...g.ys) - 2.7 * u;
+        if (line > need) shift = Math.max(shift, line - need);
+      } else {
+        const need = Math.max(...g.ys) + 2.7 * u;
+        if (line < need) shift = Math.max(shift, need - line);
+      }
+    }
+    y0 += up ? -shift : shift;
+    const beam: BeamView = { up, x0, y0, slope, events, color: (events.find((g) => g.visible) ?? first).color };
+    for (const g of events) {
+      g.up = up;
+      g.beam = beam;
+    }
+    beams.push(beam);
+  }
+
+  // laseczki nut pojedynczych i belki
+  for (const g of geoms) if (g.visible && !g.beam) drawStem(ctx, g, u);
+  for (const beam of beams) {
+    if (beam.events[beam.events.length - 1].x < left || beam.x0 > w) continue;
+    drawBeam(ctx, beam, u);
+  }
+
+  // główki nut, znaki chromatyczne, kropki, podpisy
+  for (const g of geoms) if (g.visible) drawChordNotes(ctx, g, f, u);
+
+  // łuki między segmentami nuty (przecięte takty, długie nuty)
+  for (const g of geoms) {
+    for (let i = 0; i < g.ch.pieces.length; i++) {
+      const piece = g.ch.pieces[i];
+      if (piece.nextStart === null) continue;
+      const x1 = g.x + 0.95 * u;
+      const x2 = xOf(piece.nextStart) - 0.95 * u;
+      if (x2 < left || x1 > w || x2 - x1 < 0.3 * u) continue;
+      const direction = g.up ? 1 : -1;
+      const y = g.ys[i] + direction * 0.5 * u;
+      ctx.strokeStyle = g.color;
+      ctx.lineWidth = Math.max(1, u * 0.1);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x1, y);
+      ctx.quadraticCurveTo((x1 + x2) / 2, y + direction * 0.85 * u, x2, y);
+      ctx.stroke();
+    }
+  }
+
+  // oznaczenia triol
+  for (const group of layout.triplets) {
+    const events: ChordView[] = [];
+    for (const ch of group.notes) {
+      const g = byChord.get(ch);
+      if (g) events.push(g);
+    }
+    if (!events.length) continue;
+    const startX = xOf(group.start);
+    const endX = xOf(group.end);
+    if (endX < left || startX > w) continue;
+    const first = events[0];
+    const beamed = events.every((g) => g.beam !== null && g.beam === first.beam);
+    const color = first.color;
+    const mid = (startX + endX) / 2;
     ctx.fillStyle = color;
-
-    // linie dodane
-    ctx.lineWidth = Math.max(1, u * 0.1);
-    const minS = Math.min(...steps);
-    const maxS = Math.max(...steps);
-    for (let s = st.base - 2; s >= minS; s -= 2) {
-      const y = yOf(st, s);
+    ctx.strokeStyle = color;
+    ctx.font = `700 ${u * 1.05}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (beamed && first.beam) {
+      const beam = first.beam;
+      const y = beam.y0 + beam.slope * (mid - beam.x0) + (beam.up ? -0.8 * u : 1.25 * u);
+      ctx.fillText('3', mid, y);
+    } else {
+      const top = Math.min(...events.flatMap((g) => g.ys));
+      const bottom = Math.max(...events.flatMap((g) => g.ys));
+      const y = first.up ? top - 1.15 * u : bottom + 1.55 * u;
+      const tick = first.up ? 0.38 * u : -0.38 * u;
+      ctx.lineWidth = Math.max(1, u * 0.08);
       ctx.beginPath();
-      ctx.moveTo(x - 1.0 * u, y);
-      ctx.lineTo(x + 1.0 * u, y);
+      ctx.moveTo(startX, y);
+      ctx.lineTo(endX, y);
+      ctx.moveTo(startX, y);
+      ctx.lineTo(startX, y + tick);
+      ctx.moveTo(endX, y);
+      ctx.lineTo(endX, y + tick);
       ctx.stroke();
-    }
-    for (let s = st.base + 10; s <= maxS; s += 2) {
-      const y = yOf(st, s);
-      ctx.beginPath();
-      ctx.moveTo(x - 1.0 * u, y);
-      ctx.lineTo(x + 1.0 * u, y);
-      ctx.stroke();
-    }
-
-    const { base, dots } = baseDuration(Math.min(...g.map((n) => n.dur)));
-    const hollow = base >= 2;
-    const middle = st.base + 4;
-    const avg = steps.reduce((a, b) => a + b, 0) / steps.length;
-    const up = avg < middle;
-
-    g.forEach((n, i) => {
-      const y = yOf(st, steps[i]);
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(-0.33);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 0.66 * u, 0.46 * u, 0, 0, Math.PI * 2);
-      if (hollow) {
-        ctx.lineWidth = u * 0.2;
-        ctx.stroke();
-      } else ctx.fill();
-      ctx.restore();
-      const acc = f.accidentals.get(n.id);
-      if (acc !== null && acc !== undefined) drawAccidental(ctx, acc, x - 1.55 * u, y, u);
-      if (dots) {
-        const onLine = (steps[i] - st.base) % 2 === 0;
-        ctx.beginPath();
-        ctx.arc(x + 1.05 * u, y - (onLine ? u / 2 : 0), u * 0.16, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      if (f.labels) {
-        ctx.font = `700 ${u * 0.95}px system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText(noteName(n.midi, { system: f.naming, spelling: n.spelling }), x, (up ? y + 2.3 * u : y - 1.6 * u));
-      }
-    });
-
-    if (base < 4) {
-      const ys = steps.map((s) => yOf(st, s));
-      const sx = up ? x + 0.6 * u : x - 0.6 * u;
-      const yStart = up ? Math.max(...ys) : Math.min(...ys);
-      const yEnd = up ? Math.min(...ys) - 3.3 * u : Math.max(...ys) + 3.3 * u;
-      ctx.lineWidth = Math.max(1.2, u * 0.12);
-      ctx.beginPath();
-      ctx.moveTo(sx, yStart);
-      ctx.lineTo(sx, yEnd);
-      ctx.stroke();
-      const flags = base <= 0.25 ? 2 : base <= 0.5 ? 1 : 0;
-      for (let i = 0; i < flags; i++) {
-        const fy = yEnd + (up ? 1 : -1) * i * 0.85 * u;
-        ctx.lineWidth = u * 0.22;
-        ctx.beginPath();
-        ctx.moveTo(sx, fy);
-        if (up) ctx.bezierCurveTo(sx + 0.3 * u, fy + 0.9 * u, sx + 1.2 * u, fy + 1.2 * u, sx + 0.8 * u, fy + 2.2 * u);
-        else ctx.bezierCurveTo(sx + 0.3 * u, fy - 0.9 * u, sx + 1.2 * u, fy - 1.2 * u, sx + 0.8 * u, fy - 2.2 * u);
-        ctx.stroke();
-      }
+      ctx.fillText('3', mid, first.up ? y - 0.55 * u : y + 0.55 * u);
     }
   }
+  ctx.textBaseline = 'alphabetic';
   ctx.restore();
 
   // lewa część: klucze, znaki przykluczowe, metrum (na wierzchu, z tłem)

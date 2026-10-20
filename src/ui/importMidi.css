@@ -1,0 +1,252 @@
+/* Import MIDI — okno, ścieżki, podgląd. */
+.overlay.mi-overlay {
+  padding: calc(14px + var(--safe-t)) calc(14px + var(--safe-r)) calc(14px + var(--safe-b)) calc(14px + var(--safe-l));
+}
+
+.dialog.wide.mi-dialog {
+  height: min(100%, 640px);
+  max-height: 100%;
+  overflow: hidden;
+  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+}
+
+.mi-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mi-head h2 {
+  flex: 1;
+}
+
+.mi-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.mi-pane {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface3) transparent;
+}
+
+.mi-pane > * {
+  flex-shrink: 0;
+}
+
+.mi-foot {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.mi-file {
+  position: relative;
+  align-self: flex-start;
+  overflow: hidden;
+}
+
+.mi-file-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.mi-file-name {
+  color: var(--muted);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.mi-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.mi-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mi-track {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'check hand'
+    'info info';
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 10px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.mi-track.on {
+  background: var(--surface2);
+  border-color: var(--accent);
+}
+
+.mi-check {
+  grid-area: check;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.mi-check input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.mi-track-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mi-track-info {
+  grid-area: info;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.mi-hand {
+  grid-area: hand;
+  min-height: 40px;
+}
+
+.mi-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mi-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--text);
+  outline: none;
+}
+
+.mi-input:focus {
+  border-color: var(--accent);
+}
+
+.mi-select {
+  width: 100%;
+  min-height: 40px;
+}
+
+.mi-field input[type='range'] {
+  width: 100%;
+}
+
+.mi-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.mi-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.mi-stats b,
+.mi-line b {
+  color: var(--text);
+}
+
+.mi-line {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.mi-error {
+  margin: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(239, 83, 80, 0.12);
+  color: var(--bad);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.mi-warning {
+  margin: 0;
+  color: var(--star);
+  font-size: 0.8rem;
+}
+
+.mi-user-card {
+  position: relative;
+  min-width: 0;
+}
+
+.mi-user-card .song-card {
+  width: 100%;
+  height: 100%;
+  padding-right: 48px;
+}
+
+.mi-delete {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  background: var(--surface2);
+}
+
+@media (max-width: 720px) {
+  .mi-body {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+  }
+
+  .mi-pane {
+    overflow: visible;
+    padding-right: 0;
+  }
+}

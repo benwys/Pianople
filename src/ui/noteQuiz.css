@@ -1,0 +1,482 @@
+/* Czytanie nut — ekran gry. Klasy z prefiksem nq-, żeby nie kolidować z resztą aplikacji. */
+
+.nq-screen {
+  position: relative;
+}
+
+/* ───────── panel ustawień ───────── */
+.nq-setup {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.nq-setup-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+}
+
+.nq-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nq-field .seg {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.nq-field .seg button {
+  height: 40px;
+  min-width: 40px;
+}
+
+.nq-label {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.nq-choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.nq-choice button {
+  height: 40px;
+  min-width: 0;
+  border-radius: 12px;
+  background: var(--surface2);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nq-choice button.on {
+  background: var(--accent);
+  color: #0b0e22;
+}
+
+.nq-choice svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.nq-octave-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+}
+
+.nq-octave-row .lbl {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nq-octave-row .lbl small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.nq-octave-row .seg button {
+  height: 40px;
+  min-width: 40px;
+}
+
+.nq-setup-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+
+.nq-best {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.nq-best b {
+  color: var(--star);
+}
+
+.nq-tip {
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+/* ───────── plansza ───────── */
+.nq-play {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nq-main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(250px, 0.9fr);
+  gap: 10px;
+}
+
+.nq-staff-pane {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: radial-gradient(80% 120% at 45% 45%, #171d3b, #0d1022 78%);
+  transition: box-shadow 0.15s;
+}
+
+.nq-staff-pane.ok {
+  box-shadow: inset 0 0 0 2px var(--ok), 0 0 26px rgba(102, 187, 106, 0.2);
+}
+
+.nq-staff-pane.bad {
+  box-shadow: inset 0 0 0 2px var(--bad), 0 0 26px rgba(239, 83, 80, 0.2);
+}
+
+.nq-staff-pane canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.nq-note-name {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  margin: 0;
+  padding: 3px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(13, 16, 32, 0.86);
+  font-size: 1.1rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.nq-note-name.ok {
+  color: var(--ok);
+}
+
+.nq-note-name.bad {
+  color: var(--bad);
+}
+
+.nq-answer {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nq-hud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.nq-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface2);
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.nq-pill b {
+  color: var(--text);
+}
+
+.nq-hint {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.nq-hint.ok {
+  color: var(--ok);
+}
+
+.nq-hint.bad {
+  color: var(--bad);
+}
+
+.nq-sub {
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.3;
+}
+
+.nq-any {
+  align-self: flex-start;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--surface2);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  transition: background 0.15s, color 0.15s;
+}
+
+.nq-any.on {
+  background: var(--teal);
+  color: #06251f;
+}
+
+.nq-any svg {
+  width: 16px;
+  height: 16px;
+}
+
+.nq-spacer {
+  flex: 1;
+}
+
+.nq-acc-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.nq-acc-row button {
+  height: 40px;
+  border-radius: 12px;
+  background: var(--surface2);
+  color: var(--muted);
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.nq-acc-row button.on {
+  background: var(--surface3);
+  color: var(--text);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.nq-acc-row button small {
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.nq-letters {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: auto;
+}
+
+.nq-letter {
+  height: 40px;
+  min-width: 0;
+  border-radius: 12px;
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 1.02rem;
+  font-weight: 800;
+  transition: background 0.12s, transform 0.08s;
+}
+
+.nq-letter:hover:not(:disabled) {
+  background: var(--surface3);
+}
+
+.nq-letter:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.nq-letter:disabled,
+.nq-acc-row button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.nq-keyboard {
+  position: relative;
+  flex: none;
+  height: clamp(76px, 24vh, 108px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #05060d;
+  touch-action: none;
+}
+
+.nq-keyboard canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* ───────── podsumowanie ───────── */
+.nq-summary {
+  width: min(600px, 100%);
+}
+
+.nq-record {
+  background: rgba(255, 213, 79, 0.16);
+  color: var(--star);
+  border: 1px solid rgba(255, 213, 79, 0.4);
+}
+
+.nq-record svg {
+  width: 14px;
+  height: 14px;
+}
+
+.nq-summary-score {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.nq-summary-score b {
+  font-size: 2.2rem;
+  line-height: 1;
+  color: var(--star);
+}
+
+.nq-summary-score span {
+  color: var(--muted);
+}
+
+.nq-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.nq-summary-record {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.nq-summary-record b {
+  color: var(--text);
+}
+
+.nq-mistakes {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nq-mistakes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface2);
+  font-size: 0.9rem;
+}
+
+.nq-mistakes li b {
+  color: var(--bad);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ───────── telefon w poziomie ───────── */
+@media (max-height: 520px) {
+  .nq-setup {
+    gap: 7px;
+    padding: 10px 12px;
+  }
+
+  .nq-setup-grid {
+    gap: 7px 10px;
+  }
+
+  .nq-tip {
+    font-size: 0.78rem;
+  }
+
+  .nq-play,
+  .nq-main {
+    gap: 8px;
+  }
+
+  .nq-answer {
+    gap: 5px;
+  }
+
+  .nq-keyboard {
+    height: 88px;
+  }
+
+  .nq-letter,
+  .nq-acc-row button,
+  .nq-choice button {
+    height: 40px;
+  }
+}
+
+@media (max-width: 760px) {
+  .nq-main {
+    grid-template-columns: minmax(0, 1fr) minmax(230px, 0.95fr);
+  }
+
+  .nq-answer {
+    gap: 4px;
+  }
+
+  .nq-hint {
+    font-size: 0.95rem;
+  }
+
+  .nq-hud {
+    gap: 4px;
+  }
+
+  .nq-pill {
+    padding: 2px 7px;
+    font-size: 0.72rem;
+  }
+}
+
+@media (max-width: 620px) {
+  .nq-main {
+    grid-template-columns: 1fr;
+  }
+}

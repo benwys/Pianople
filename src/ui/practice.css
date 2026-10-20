@@ -1,0 +1,161 @@
+/* Narzędzia ćwiczenia fragmentu w odtwarzaczu. */
+
+.hud.pr-hud {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  max-width: calc(100% - 24px);
+  row-gap: 6px;
+}
+
+.player .pr-stop {
+  pointer-events: auto;
+  height: 40px;
+  padding: 0 14px;
+  font-size: 0.85rem;
+  background: rgba(13, 16, 32, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text);
+}
+
+.pr-frag-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.pr-stepper {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg2);
+}
+
+.pr-stepper .pr-step:first-child {
+  border-radius: 10px 0 0 10px;
+}
+
+.pr-stepper .pr-step:last-child {
+  border-radius: 0 10px 10px 0;
+}
+
+.pr-stepper b {
+  min-width: 26px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.95rem;
+}
+
+.pr-step {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0;
+  background: var(--surface2);
+  color: var(--text);
+}
+
+.pr-step:hover {
+  background: var(--surface3);
+}
+
+.pr-step:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.pr-step svg {
+  width: 18px;
+  height: 18px;
+}
+
+.pr-dash {
+  color: var(--muted);
+}
+
+.pr-all {
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pr-all:hover {
+  background: var(--surface2);
+  color: var(--text);
+}
+
+.pr-all:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.pr-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.pr-toggle {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.pr-toggle:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.pr-toggle .switch {
+  pointer-events: none;
+}
+
+.pr-toggle:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.result-grid.pr-loop-summary {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+/* zwinięty wybór fragmentu w linii etykiety tempa — nie zabiera wysokości okna */
+.pr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.pr-link {
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 10px 6px;
+  margin: -10px -6px;
+  white-space: nowrap;
+}
+
+.pr-link:hover {
+  text-decoration: underline;
+}

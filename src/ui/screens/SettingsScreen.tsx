@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { audio } from '../../audio/AudioEngine';
+import { estimateA4, median } from '../../audio/calibration';
 import { input } from '../../input/InputHub';
 import { noteName, type NamingSystem } from '../../music/theory';
-import { goUp } from '../../router';
-import { progressStore } from '../../store/progress';
+import { go, goUp } from '../../router';
+import { resetProgress } from '../../store/progress';
 import { settingsStore, type Settings } from '../../store/settings';
 import { useStore } from '../../store/store';
 import { Icon } from '../Icons';
@@ -57,6 +58,15 @@ export function SettingsScreen() {
                 <small>{mic === 'on' ? (audio.loopback ? 'tryb demo (syntezator)' : 'aktywny') : audio.errorText || 'wyłączony'}</small>
               </div>
               <Switch on={mic === 'on' && !audio.loopback} onChange={() => void toggleMic()} label="Mikrofon" />
+            </div>
+            <div className="set-row">
+              <div className="lbl">
+                <span>Kreator kalibracji</span>
+                <small>Szum tła, strój, akordy i opóźnienie — krok po kroku, z pianinem</small>
+              </div>
+              <button className="btn" onClick={() => go('/kalibracja')}>
+                Uruchom
+              </button>
             </div>
             <MicTest />
             <div className="set-row">
@@ -156,7 +166,7 @@ export function SettingsScreen() {
               className="btn ghost"
               onClick={() => {
                 if (confirm('Usunąć wszystkie gwiazdki i statystyki?')) {
-                  progressStore.set({ lessons: {}, songs: {}, practiceSeconds: 0, days: [] });
+                  resetProgress();
                   toast('Postępy wyzerowane.');
                 }
               }}
@@ -231,16 +241,14 @@ function Tuning({ a4, onApply }: { a4: number; onApply: (a4: number) => void }) 
     setTimeout(() => {
       off();
       setBusy(false);
-      if (samples.length < 15) {
+      const next = estimateA4(samples, a4);
+      if (next === null) {
         setInfo('Za mało danych — spróbuj jeszcze raz, grając głośniej.');
         return;
       }
-      samples.sort((x, y) => x - y);
-      const med = samples[samples.length >> 1];
-      const next = Math.round(a4 * Math.pow(2, med / 1200) * 10) / 10;
-      const clamped = Math.max(415, Math.min(466, next));
-      onApply(clamped);
-      setInfo(`Pianino jest strojone o ${med > 0 ? '+' : ''}${med.toFixed(0)} centów względem A4 = ${a4} Hz. Ustawiono A4 = ${clamped} Hz.`);
+      const med = median(samples);
+      onApply(next);
+      setInfo(`Pianino jest strojone o ${med > 0 ? '+' : ''}${med.toFixed(0)} centów względem A4 = ${a4} Hz. Ustawiono A4 = ${next} Hz.`);
     }, 5000);
   };
 

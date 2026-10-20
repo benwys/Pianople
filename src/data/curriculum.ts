@@ -1,56 +1,9 @@
-import type { HandSelection, SongDef } from '../music/types';
+import type { SongDef } from '../music/types';
+import { ADVANCED_STAGES } from './curriculumAdvanced';
+import { ex, type LessonDef, type StageDef } from './lessonKit';
 import { getSongDef } from './songs';
 
-export type PlayMode = 'wait' | 'tempo';
-export type ViewMode = 'falling' | 'staff';
-
-export interface LessonDef {
-  id: string;
-  title: string;
-  kind: 'exercise' | 'piece';
-  intro: string;
-  tips?: string[];
-  /** Ćwiczenie zapisane na miejscu albo id utworu z biblioteki. */
-  song: SongDef | string;
-  hands?: HandSelection;
-  mode?: PlayMode;
-  view?: ViewMode;
-  labels?: boolean;
-  tempo?: number;
-}
-
-export interface StageDef {
-  id: string;
-  n: number;
-  title: string;
-  subtitle: string;
-  goal: string;
-  color: string;
-  lessons: LessonDef[];
-}
-
-interface ExOpts {
-  timeSig?: [number, number];
-  bpm?: number;
-  keySig?: number;
-  keyName?: string;
-}
-
-function ex(id: string, title: string, R: string | undefined, L?: string, o: ExOpts = {}): SongDef {
-  return {
-    id,
-    title,
-    composer: 'Ćwiczenie',
-    level: 1,
-    category: 'ćwiczenie',
-    bpm: o.bpm ?? 80,
-    timeSig: o.timeSig ?? [4, 4],
-    keySig: o.keySig ?? 0,
-    keyName: o.keyName ?? 'C-dur',
-    R,
-    L,
-  };
-}
+export type { LessonDef, PlayMode, StageDef, ViewMode } from './lessonKit';
 
 const ODA_ETAP1 = ex(
   'oda-etap1',
@@ -77,7 +30,7 @@ const KOTEK_NA_ZMIANE = ex(
 KOTEK_NA_ZMIANE.composer = 'Melodia ludowa';
 KOTEK_NA_ZMIANE.category = 'dziecięce';
 
-export const STAGES: StageDef[] = [
+const CORE_STAGES: StageDef[] = [
   {
     id: 's1',
     n: 1,
@@ -696,6 +649,9 @@ export const STAGES: StageDef[] = [
     ],
   },
 ];
+
+/** Etapy 1–8 i dalsze (zaawansowane) — jedna ciągła ścieżka. */
+export const STAGES: StageDef[] = [...CORE_STAGES, ...ADVANCED_STAGES];
 
 export function resolveSongDef(lesson: LessonDef): SongDef {
   if (typeof lesson.song !== 'string') return lesson.song;

@@ -1,15 +1,17 @@
 import { useMemo, useState } from 'react';
 import { difficultyOf, LEVELS, SONGS } from '../../data/songs';
+import { removeUserSong, userSongsStore } from '../../data/userSongs';
 import { buildSong } from '../../music/song';
-import type { Level, SongCategory } from '../../music/types';
+import type { Level, Song, SongCategory } from '../../music/types';
 import { go, goUp } from '../../router';
 import { progressStore, songStars } from '../../store/progress';
 import { useStore } from '../../store/store';
 import { Icon, LevelBars, Stars } from '../Icons';
+import { ImportMidiDialog } from '../ImportMidiDialog';
 
 export const LEVEL_COLORS: Record<Level, string> = { 1: '#66bb6a', 2: '#4fc3f7', 3: '#8c9bff', 4: '#ffb74d', 5: '#f06292' };
 
-const CATEGORIES: (SongCategory | 'wszystkie')[] = ['wszystkie', 'dziecięce', 'ludowe', 'klasyka', 'świąteczne', 'okolicznościowe'];
+const CATEGORIES: (SongCategory | 'wszystkie')[] = ['wszystkie', 'dziecięce', 'ludowe', 'klasyka', 'świąteczne', 'okolicznościowe', 'własne'];
 
 export function formatDuration(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -19,15 +21,25 @@ export function formatDuration(sec: number): string {
 
 export function LibraryScreen() {
   const p = useStore(progressStore);
+  const userLibrary = useStore(userSongsStore);
   const [level, setLevel] = useState<Level | 0>(0);
   const [cat, setCat] = useState<SongCategory | 'wszystkie'>('wszystkie');
+  const [importOpen, setImportOpen] = useState(false);
   const songs = useMemo(() => SONGS.map((d) => buildSong(d)), []);
+  const userSongs = useMemo(() => userLibrary.songs.map((d) => buildSong(d)), [userLibrary.songs]);
 
   const filtered = songs
     .filter((s) => (level === 0 || s.level === level) && (cat === 'wszystkie' || s.category === cat))
     .sort((a, b) => difficultyOf(a.id) - difficultyOf(b.id));
+  const userFiltered = userSongs
+    .filter((s) => (level === 0 || s.level === level) && (cat === 'wszystkie' || s.category === cat))
+    .sort((a, b) => difficultyOf(a.id) - difficultyOf(b.id));
   const byLevel = new Map<Level, typeof filtered>();
   for (const s of filtered) byLevel.set(s.level, [...(byLevel.get(s.level) ?? []), s]);
+
+  const deleteUserSong = (song: Song) => {
+    if (confirm(`Usunąć „${song.title}”?`)) removeUserSong(song.id);
+  };
 
   return (
     <div className="screen">
@@ -56,9 +68,48 @@ export function LibraryScreen() {
             </option>
           ))}
         </select>
+        <button className="chip" onClick={() => setImportOpen(true)}>
+          <Icon name="plus" /> Importuj MIDI
+        </button>
       </div>
       <div className="scroll" style={{ flex: 1 }}>
         <div className="song-grid">
+          {userFiltered.length > 0 && (
+            <>
+              <div className="group-title">
+                <b>Moje utwory</b>
+                <span>Zaimportowane z plików MIDI · {userFiltered.length}</span>
+              </div>
+              {userFiltered.map((s) => (
+                <div key={s.id} className="mi-user-card">
+                  <button className="song-card" onClick={() => go(`/utwor/${s.id}`)}>
+                    <div className="meta">
+                      <LevelBars level={s.level} color={LEVEL_COLORS[s.level]} />
+                      <span title="trudność 1–100">{difficultyOf(s.id)}</span>·<span>{s.category}</span>
+                      <span className="spacer" />
+                      {songStars(p, s.id) > 0 && <Stars n={songStars(p, s.id)} />}
+                    </div>
+                    <h3>{s.title}</h3>
+                    <div className="muted" style={{ fontSize: '0.82rem' }}>
+                      {s.composer}
+                    </div>
+                    <div className="meta">
+                      <span>{s.keyName}</span>·<span>{s.timeSig.join('/')}</span>·<span>{formatDuration(s.stats.seconds)}</span>·
+                      <span>{s.hands.length > 1 ? 'obie ręce' : s.hands[0] === 'L' ? 'lewa ręka' : 'prawa ręka'}</span>
+                    </div>
+                  </button>
+                  <button
+                    className="icon-btn mi-delete"
+                    onClick={() => deleteUserSong(s)}
+                    aria-label={`Usuń utwór ${s.title}`}
+                    title="Usuń z biblioteki"
+                  >
+                    <Icon name="close" />
+                  </button>
+                </div>
+              ))}
+            </>
+          )}
           {[...byLevel.entries()].map(([lvl, list]) => (
             <Group key={lvl} lvl={lvl} count={list.length}>
               {list.map((s) => (
@@ -81,9 +132,10 @@ export function LibraryScreen() {
               ))}
             </Group>
           ))}
-          {filtered.length === 0 && <p className="muted">Brak utworów dla wybranych filtrów.</p>}
+          {filtered.length === 0 && userFiltered.length === 0 && <p className="muted">Brak utworów dla wybranych filtrów.</p>}
         </div>
       </div>
+      {importOpen && <ImportMidiDialog onClose={() => setImportOpen(false)} />}
     </div>
   );
 }

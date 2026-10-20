@@ -37,7 +37,7 @@ export function Home() {
             <h1>Pianople</h1>
           </div>
           <p className="lead">Postaw telefon na pulpicie pianina i graj. Aplikacja słucha, pokazuje wciskane klawisze i prowadzi przez ćwiczenia.</p>
-          <div className="stats">
+          <button className="stats" onClick={() => go('/statystyki')} title="Statystyki i odznaki">
             <div className="stat">
               <b>{streak(p)}</b>
               <span>dni z rzędu</span>
@@ -55,7 +55,10 @@ export function Home() {
               </b>
               <span>gwiazdek</span>
             </div>
-          </div>
+            <span className="stats-more">
+              Statystyki <Icon name="trophy" />
+            </span>
+          </button>
         </div>
         <div className="actions">
           <button className="action featured" onClick={() => go(`/lekcja/${nextId}`)}>
@@ -94,13 +97,13 @@ export function Home() {
               <p>Podgląd klawiszy, stroik, akordy</p>
             </span>
           </button>
-          <button className="action" onClick={() => go('/ustawienia')}>
+          <button className="action" onClick={() => go('/trening')}>
             <span className="ico" style={{ background: 'var(--star)' }}>
-              <Icon name="mic" />
+              <Icon name="notes" />
             </span>
             <span className="txt">
-              <h3>Mikrofon i ustawienia</h3>
-              <p>Test, strojenie, czułość</p>
+              <h3>Trening</h3>
+              <p>Czytanie nut i słuch</p>
             </span>
           </button>
         </div>

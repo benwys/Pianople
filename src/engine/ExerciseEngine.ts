@@ -9,6 +9,17 @@ export interface NoteMark {
   grade?: Grade;
   /** Błąd czasu w sekundach (dodatni = za późno). */
   error?: number;
+  /** Czas uderzenia w zegarze AudioContext (sekundy); tylko dla trafionych nut. */
+  time?: number;
+}
+
+export interface WrongNote {
+  midi: number;
+  time: number;
+  /** Pozycja w ćwierćnutach: w tempie czas zdarzenia, w trybie czekania początek bieżącego kroku. */
+  beat: number;
+  /** Indeks bieżącego kroku (w tempie kroki nie są zaliczane, więc zostaje 0). */
+  step: number;
 }
 
 export interface Feedback {
@@ -77,9 +88,17 @@ export class ExerciseEngine {
   private recentHits: { midi: number; time: number }[] = [];
   private lastWrong = new Map<number, number>();
   /** Błędne dźwięki (do podglądu po ćwiczeniu). */
-  readonly wrongLog: { midi: number; time: number }[] = [];
+  readonly wrongLog: WrongNote[] = [];
+  /**
+   * Czas zakończenia każdego kroku w trybie „czekaj na mnie” (indeks = krok).
+   * `NaN` oznacza krok jeszcze nieukończony.
+   */
+  readonly stepDoneAt: number[];
+  /** Czas, w którym krok stał się bieżący (tryb „czekaj na mnie”); `NaN` = jeszcze nie zaczął się. */
+  readonly stepStartedAt: number[];
   private beganAt = 0;
   private finishedAt = 0;
+  private pausedAt = Number.NaN;
   private readonly otherHand: NoteEvent[];
 
   constructor(song: Song, opts: EngineOptions) {
@@ -91,6 +110,8 @@ export class ExerciseEngine {
     this.bpm = song.bpm * opts.tempo;
     this.countInBeats = opts.mode === 'tempo' && opts.countIn ? song.barLength : 0;
     for (const n of this.notes) this.marks.set(n.id, { state: 'pending' });
+    this.stepDoneAt = new Array(this.steps.length).fill(Number.NaN);
+    this.stepStartedAt = new Array(this.steps.length).fill(Number.NaN);
     this.stats = { total: this.notes.length, hits: 0, missed: 0, wrong: 0, perfect: 0, good: 0, ok: 0, streak: 0, bestStreak: 0 };
     this.displayBeat = (this.steps[0]?.start ?? 0) - (opts.mode === 'tempo' ? this.countInBeats : 0);
     this.loadStep(0);
@@ -115,12 +136,15 @@ export class ExerciseEngine {
     if (this.opts.mode === 'tempo') {
       const first = this.steps[0]?.start ?? 0;
       this.startTime = now + (this.countInBeats - first) * this.secondsPerBeat + 0.25;
+    } else if (this.steps.length) {
+      this.stepStartedAt[0] = now;
     }
   }
 
   pause(now: number): void {
     if (!this.started || this.paused || this.done) return;
     this.paused = true;
+    this.pausedAt = now;
     this.pauseBeat = this.timeToBeat(now);
   }
 
@@ -128,6 +152,10 @@ export class ExerciseEngine {
     if (!this.paused) return;
     this.paused = false;
     if (this.opts.mode === 'tempo') this.startTime = now - (this.pauseBeat - 1) * this.secondsPerBeat;
+    // w trybie czekania pauza nie jest szukaniem dźwięku — przesuwamy początek bieżącego kroku
+    else if (Number.isFinite(this.pausedAt) && Number.isFinite(this.stepStartedAt[this.stepIndex])) {
+      this.stepStartedAt[this.stepIndex] += Math.max(0, now - this.pausedAt);
+    }
     this.lastUpdate = now;
   }
 
@@ -209,16 +237,18 @@ export class ExerciseEngine {
     return fb;
   }
 
-  private loadStep(i: number): void {
+  private loadStep(i: number, at?: number): void {
     this.stepIndex = i;
     this.pending = new Set(this.steps[i]?.notes.map((n) => n.midi) ?? []);
+    if (at !== undefined && i < this.stepStartedAt.length) this.stepStartedAt[i] = at;
   }
 
-  private registerHit(n: NoteEvent, grade: Grade, error = 0): void {
+  private registerHit(n: NoteEvent, grade: Grade, time: number, error = 0): void {
     const mark = this.marks.get(n.id)!;
     mark.state = 'hit';
     mark.grade = grade;
     mark.error = error;
+    mark.time = time;
     this.stats.hits++;
     this.stats[grade]++;
     this.stats.streak++;
@@ -245,7 +275,13 @@ export class ExerciseEngine {
   private registerWrong(midi: number, time: number): Feedback {
     if (this.isArtifact(midi, time)) return { kind: 'ignored', midi };
     this.lastWrong.set(midi, time);
-    this.wrongLog.push({ midi, time });
+    const stepStart = this.steps[this.stepIndex]?.start ?? this.song.totalBeats;
+    this.wrongLog.push({
+      midi,
+      time,
+      beat: this.opts.mode === 'tempo' ? this.timeToBeat(time) : stepStart,
+      step: this.stepIndex,
+    });
     this.stats.wrong++;
     this.stats.streak = 0;
     return { kind: 'wrong', midi };
@@ -256,10 +292,12 @@ export class ExerciseEngine {
     if (!step) return { kind: 'ignored', midi };
     if (this.pending.has(midi)) {
       const n = step.notes.find((x) => x.midi === midi)!;
-      this.registerHit(n, 'perfect');
+      this.registerHit(n, 'perfect', time);
       this.pending.delete(midi);
       if (this.pending.size === 0) {
-        this.loadStep(this.stepIndex + 1);
+        const done = this.stepIndex;
+        this.stepDoneAt[done] = time;
+        this.loadStep(done + 1, time);
         if (this.stepIndex >= this.steps.length) this.finish(time);
       }
       return { kind: 'hit', midi, noteId: n.id, grade: 'perfect' };
@@ -284,7 +322,7 @@ export class ExerciseEngine {
     if (best) {
       const a = Math.abs(bestErr);
       const grade: Grade = a <= WINDOW.perfect ? 'perfect' : a <= WINDOW.good ? 'good' : 'ok';
-      this.registerHit(best, grade, bestErr);
+      this.registerHit(best, grade, time, bestErr);
       return { kind: 'hit', midi, noteId: best.id, grade };
     }
     return this.registerWrong(midi, time);

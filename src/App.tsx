@@ -5,13 +5,18 @@ import { useStore } from './store/store';
 import { Icon } from './ui/Icons';
 import { toggleMic } from './ui/MicChip';
 import { onToast } from './ui/toast';
+import { CalibrationScreen } from './ui/screens/CalibrationScreen';
+import { EarTrainingScreen } from './ui/screens/EarTrainingScreen';
 import { FreePlay } from './ui/screens/FreePlay';
 import { Home } from './ui/screens/Home';
 import { LessonScreen } from './ui/screens/LessonScreen';
 import { LibraryScreen } from './ui/screens/LibraryScreen';
+import { NoteQuizScreen } from './ui/screens/NoteQuizScreen';
 import { PathScreen } from './ui/screens/PathScreen';
 import { SettingsScreen } from './ui/screens/SettingsScreen';
 import { SongScreen } from './ui/screens/SongScreen';
+import { StatsScreen } from './ui/screens/StatsScreen';
+import { TrainingScreen } from './ui/screens/TrainingScreen';
 
 function Screen() {
   const [first, second] = useRoute();
@@ -28,6 +33,14 @@ function Screen() {
       return <FreePlay />;
     case 'ustawienia':
       return <SettingsScreen />;
+    case 'kalibracja':
+      return <CalibrationScreen />;
+    case 'statystyki':
+      return <StatsScreen />;
+    case 'trening':
+      if (second === 'nuty') return <NoteQuizScreen />;
+      if (second === 'sluch') return <EarTrainingScreen />;
+      return <TrainingScreen />;
     default:
       return <Home />;
   }

@@ -1,0 +1,1096 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { audio, type MicState } from '../../audio/AudioEngine';
+import {
+  checkChord,
+  estimateA4,
+  estimateLatency,
+  median,
+  percentile,
+  recommendSensitivity,
+  type ChordCheck,
+  type LatencyEstimate,
+} from '../../audio/calibration';
+import type { FrameMessage } from '../../audio/protocol';
+import { noteName } from '../../music/theory';
+import { goUp } from '../../router';
+import { settingsStore } from '../../store/settings';
+import { useStore } from '../../store/store';
+import { Icon } from '../Icons';
+import { useMicState } from '../MicChip';
+import { toast } from '../toast';
+import '../calibration.css';
+
+const STEPS = [
+  {
+    label: 'Mikrofon',
+    title: 'Ustaw mikrofon',
+    instruction: 'Połóż telefon poziomo na pulpicie nutowym, mikrofonem w stronę strun. Kreator potrzebuje prawdziwego mikrofonu — tryb pokazowy nie wystarczy.',
+  },
+  {
+    label: 'Cisza',
+    title: 'Zmierz szum tła',
+    instruction: 'Przez 4 sekundy nie graj, nie mów i nie dotykaj telefonu. Zmierzymy rozkład poziomu tła i policzymy fałszywe dźwięki.',
+  },
+  {
+    label: 'Dźwięki',
+    title: 'Zagraj trzy pojedyncze dźwięki',
+    instruction: 'Zagraj pojedynczo C4, G4 i C5. Na każdy dźwięk czekamy do 8 sekund i sprawdzamy wysokość oraz poziom.',
+  },
+  {
+    label: 'Akord',
+    title: 'Zagraj akord C-dur',
+    instruction: 'Zagraj razem C4, E4 i G4. Akord przejdzie, jeśli detektor usłyszy wszystkie trzy dźwięki jednocześnie w ciągu 1,5 s.',
+  },
+  {
+    label: 'Rytm',
+    title: 'Graj z kliknięciami',
+    instruction: 'Usłyszysz 4 kliknięcia przygotowawcze, potem 8 kliknięć w tempie 80 BPM. Graj dowolny klawisz równo z kliknięciami.',
+  },
+  {
+    label: 'Wynik',
+    title: 'Podsumowanie kalibracji',
+    instruction: 'Porównaj propozycje z obecnymi ustawieniami. Zastosuj zmiany, gdy pasują, albo powtórz pomiar.',
+  },
+] as const;
+
+const CHORD = [60, 64, 67];
+const NOTE_TARGETS = [60, 67, 72];
+const NOISE_SECONDS = 4;
+const NOTE_WAIT = 8;
+const NOTE_HOLD = 1.2;
+const BPM = 80;
+const BEAT = 60 / BPM;
+const COUNT_IN = 4;
+const PLAY_CLICKS = 8;
+// Kliknięcia planujemy z wyprzedzeniem, ale tylko na najbliższy takt. Dzięki temu
+// wyjście z ekranu nie zostawia całej sekwencji zaplanowanej w syntezatorze.
+const LOOKAHEAD = 0.03;
+
+interface NoteAttempt {
+  midi: number;
+  ok: boolean;
+  peakDb: number | null;
+}
+
+interface NoiseResult {
+  medianDb: number;
+  p90Db: number;
+  falseEvents: number;
+  frames: number;
+}
+
+interface Session {
+  noise: NoiseResult | null;
+  notes: NoteAttempt[];
+  cents: number[];
+  notesDone: boolean;
+  /** Strój, względem którego zebrano centy (ważne po zastosowaniu nowego A4). */
+  a4Base: number | null;
+  /** Czułość obowiązująca w chwili pomiaru — punkt startowy rekomendacji. */
+  sensitivityBase: number | null;
+  chord: ChordCheck | null;
+  chordDone: boolean;
+  latency: LatencyEstimate | null;
+  latencyDone: boolean;
+}
+
+interface RhythmInfo {
+  phase: 'count' | 'play';
+  step: number;
+}
+
+interface NoiseRun {
+  kind: 'noise';
+  start: number;
+  levels: number[];
+  falseEvents: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  tick: ReturnType<typeof setInterval> | null;
+  done: boolean;
+}
+
+interface NotesRun {
+  kind: 'notes';
+  index: number;
+  start: number;
+  success: boolean;
+  hits: number;
+  peakDb: number | null;
+  cents: number[];
+  results: NoteAttempt[];
+  deadline: ReturnType<typeof setTimeout> | null;
+  hold: ReturnType<typeof setTimeout> | null;
+  tick: ReturnType<typeof setInterval> | null;
+  done: boolean;
+}
+
+interface ChordRun {
+  kind: 'chord';
+  start: number;
+  firstHeard: number | null;
+  heard: Set<number>;
+  sets: number[][];
+  overall: ReturnType<typeof setTimeout> | null;
+  window: ReturnType<typeof setTimeout> | null;
+  done: boolean;
+}
+
+interface RhythmRun {
+  kind: 'rhythm';
+  start: number;
+  totalTimes: number[];
+  playTimes: number[];
+  events: number[];
+  next: number;
+  timers: ReturnType<typeof setTimeout>[];
+  finish: ReturnType<typeof setTimeout> | null;
+  tick: ReturnType<typeof setInterval> | null;
+  currentLatencyMs: number;
+  done: boolean;
+}
+
+type Run = NoiseRun | NotesRun | ChordRun | RhythmRun;
+
+function emptySession(): Session {
+  return {
+    noise: null,
+    notes: [],
+    cents: [],
+    notesDone: false,
+    a4Base: null,
+    sensitivityBase: null,
+    chord: null,
+    chordDone: false,
+    latency: null,
+    latencyDone: false,
+  };
+}
+
+function formatDb(v: number): string {
+  return Number.isFinite(v) ? `${Math.max(-90, v).toFixed(0)} dB` : '—';
+}
+
+function micHint(mic: MicState, loopback: boolean, errorText: string): string {
+  if (mic === 'on') {
+    return loopback
+      ? 'Trwa tryb pokazowy (analiza syntezatora). Kreator wymaga prawdziwego mikrofonu — kliknij „Włącz mikrofon”.'
+      : 'Słucham pianina. Możesz przejść dalej.';
+  }
+  if (mic === 'starting') return 'Przeglądarka czeka na zgodę na dostęp do mikrofonu…';
+  if (mic === 'denied') return 'Brak zgody na mikrofon. Zezwól na dostęp w ustawieniach przeglądarki i spróbuj ponownie.';
+  if (mic === 'insecure') return 'Mikrofon wymaga HTTPS albo localhost. Otwórz aplikację przez bezpieczny adres.';
+  if (mic === 'unsupported') return 'Ta przeglądarka nie udostępnia mikrofonu.';
+  if (mic === 'error') return errorText || 'Nie udało się uruchomić mikrofonu.';
+  return 'Kliknij „Włącz mikrofon” i zezwól na dostęp.';
+}
+
+function noiseComment(n: NoiseResult): string {
+  if (n.falseEvents >= 2) return 'W tle pojawiają się dźwięki — w podsumowaniu obniżymy czułość.';
+  if (n.p90Db > -35) return 'Tło jest dość głośne. Zamknij okno lub wyłącz wentylator, żeby poprawić detekcję.';
+  return 'Tło jest ciche — to dobre warunki do dalszych pomiarów.';
+}
+
+function outputLatencySeconds(): number {
+  const ctx = audio.ctx;
+  if (!ctx) return 0;
+  const c = ctx as AudioContext & { outputLatency?: number; baseLatency?: number };
+  const out = c.outputLatency;
+  if (typeof out === 'number' && Number.isFinite(out) && out > 0) return out;
+  const base = c.baseLatency;
+  return typeof base === 'number' && Number.isFinite(base) && base > 0 ? base : 0;
+}
+
+function LiveMonitor({ ready }: { ready: boolean }) {
+  const s = useStore(settingsStore);
+  const [db, setDb] = useState(-90);
+  const [active, setActive] = useState<number[]>([]);
+
+  useEffect(() => {
+    let raf = 0;
+    let last = 0;
+    const loop = () => {
+      raf = requestAnimationFrame(loop);
+      const wall = performance.now();
+      if (wall - last < 100) return;
+      last = wall;
+      const f = audio.lastFrame;
+      if (f && audio.now() - f.time < 0.5) {
+        setDb(f.levelDb);
+        setActive(f.active);
+      } else {
+        setDb(-90);
+        setActive([]);
+      }
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const pct = Math.max(0, Math.min(100, ((db + 70) / 60) * 100));
+  const notes = active.slice(0, 6).map((m) => noteName(m, { system: s.naming, octave: true }));
+  return (
+    <div className="cal-live" aria-label="Poziom mikrofonu i słyszane dźwięki">
+      <Icon name={ready ? 'wave' : 'micOff'} />
+      <div className="cal-meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+        <i style={{ width: `${pct}%` }} />
+      </div>
+      <span className="cal-db">{ready ? `${Math.max(-90, db).toFixed(0)} dB` : '—'}</span>
+      <div className="cal-notes">
+        {notes.length ? (
+          notes.map((n, i) => (
+            <span key={active[i]} className="cal-note">
+              {n}
+            </span>
+          ))
+        ) : (
+          <span className="cal-faint">{ready ? 'cisza' : 'mikrofon wyłączony'}</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function CalibrationScreen() {
+  const settings = useStore(settingsStore);
+  const mic = useMicState();
+  const micReady = mic === 'on' && !audio.loopback;
+
+  const [step, setStep] = useState(0);
+  const [maxStep, setMaxStep] = useState(0);
+  const [session, setSession] = useState<Session>(() => emptySession());
+  const [applied, setApplied] = useState(false);
+
+  const [noiseRunning, setNoiseRunning] = useState(false);
+  const [noiseLeft, setNoiseLeft] = useState(0);
+  const [notesRunning, setNotesRunning] = useState(false);
+  const [noteIndex, setNoteIndex] = useState(0);
+  const [noteLeft, setNoteLeft] = useState(0);
+  const [noteHit, setNoteHit] = useState(false);
+  const [chordListening, setChordListening] = useState(false);
+  const [chordHeard, setChordHeard] = useState<number[]>([]);
+  const [rhythmRunning, setRhythmRunning] = useState(false);
+  const [rhythmInfo, setRhythmInfo] = useState<RhythmInfo | null>(null);
+
+  const runRef = useRef<Run | null>(null);
+  const frameRef = useRef<(f: FrameMessage) => void>(() => {});
+  const cancelRef = useRef<() => void>(() => {});
+
+  function cancelRun(updateUi = true): void {
+    const run = runRef.current;
+    runRef.current = null;
+    if (run && !run.done) {
+      run.done = true;
+      if (run.kind === 'noise') {
+        if (run.timer) clearTimeout(run.timer);
+        if (run.tick) clearInterval(run.tick);
+      } else if (run.kind === 'notes') {
+        if (run.deadline) clearTimeout(run.deadline);
+        if (run.hold) clearTimeout(run.hold);
+        if (run.tick) clearInterval(run.tick);
+      } else if (run.kind === 'chord') {
+        if (run.overall) clearTimeout(run.overall);
+        if (run.window) clearTimeout(run.window);
+      } else {
+        for (const id of run.timers) clearTimeout(id);
+        if (run.finish) clearTimeout(run.finish);
+        if (run.tick) clearInterval(run.tick);
+      }
+    }
+    if (updateUi) {
+      setNoiseRunning(false);
+      setNoiseLeft(0);
+      setNotesRunning(false);
+      setNoteHit(false);
+      setNoteLeft(0);
+      setChordListening(false);
+      setChordHeard([]);
+      setRhythmRunning(false);
+      setRhythmInfo(null);
+    }
+    audio.setExpected([]);
+  }
+  cancelRef.current = () => cancelRun(false);
+
+  async function startRealMic(): Promise<void> {
+    const wasLoopback = audio.loopback;
+    const s = settingsStore.get();
+    settingsStore.set({ micWanted: true });
+    await audio.startMic({ a4: s.a4, sensitivity: s.sensitivity, latencyMs: s.latencyMs });
+    if (audio.micState !== 'on') toast(audio.errorText || 'Nie udało się włączyć mikrofonu.');
+    else if (wasLoopback) toast('Tryb pokazowy wyłączony — kreator słucha mikrofonu.');
+  }
+
+  function finishNoise(run: NoiseRun): void {
+    if (runRef.current !== run || run.done) return;
+    run.done = true;
+    if (run.timer) clearTimeout(run.timer);
+    if (run.tick) clearInterval(run.tick);
+    runRef.current = null;
+    setNoiseRunning(false);
+    setNoiseLeft(0);
+    if (run.levels.length < 10) {
+      toast('Brak danych z mikrofonu — spróbuj jeszcze raz.');
+      return;
+    }
+    const result: NoiseResult = {
+      medianDb: median(run.levels),
+      p90Db: percentile(run.levels, 0.9),
+      falseEvents: run.falseEvents,
+      frames: run.levels.length,
+    };
+    setSession((s) => ({ ...s, noise: result }));
+  }
+
+  function startNoise(): void {
+    if (!micReady) {
+      toast('Najpierw włącz mikrofon.');
+      return;
+    }
+    setApplied(false);
+    cancelRun(true);
+    setSession((s) => ({ ...s, noise: null, sensitivityBase: settingsStore.get().sensitivity }));
+    const start = audio.now();
+    const run: NoiseRun = { kind: 'noise', start, levels: [], falseEvents: 0, timer: null, tick: null, done: false };
+    runRef.current = run;
+    setNoiseRunning(true);
+    setNoiseLeft(NOISE_SECONDS);
+    run.timer = setTimeout(() => finishNoise(run), NOISE_SECONDS * 1000);
+    run.tick = setInterval(() => {
+      if (runRef.current !== run || run.done) return;
+      setNoiseLeft(Math.max(0, NOISE_SECONDS - (audio.now() - start)));
+    }, 100);
+  }
+
+  function markNoteHeard(f: FrameMessage): void {
+    const run = runRef.current;
+    if (!run || run.kind !== 'notes' || run.done || run.success) return;
+    run.success = true;
+    run.peakDb = Math.max(run.peakDb ?? -Infinity, f.levelDb);
+    if (run.deadline) {
+      clearTimeout(run.deadline);
+      run.deadline = null;
+    }
+    setNoteHit(true);
+    setNoteLeft(0);
+    run.hold = setTimeout(() => finishTarget(run, true), NOTE_HOLD * 1000);
+  }
+
+  function armTarget(run: NotesRun, index: number): void {
+    run.index = index;
+    run.start = audio.now();
+    run.success = false;
+    run.hits = 0;
+    run.peakDb = null;
+    setNoteIndex(index);
+    setNoteHit(false);
+    setNoteLeft(NOTE_WAIT);
+    run.deadline = setTimeout(() => finishTarget(run, false), NOTE_WAIT * 1000);
+  }
+
+  function finishTarget(run: NotesRun, ok: boolean): void {
+    if (runRef.current !== run || run.done) return;
+    if (run.deadline) {
+      clearTimeout(run.deadline);
+      run.deadline = null;
+    }
+    if (run.hold) {
+      clearTimeout(run.hold);
+      run.hold = null;
+    }
+    const result: NoteAttempt = { midi: NOTE_TARGETS[run.index], ok, peakDb: run.peakDb };
+    const results = [...run.results, result];
+    run.results = results;
+    setSession((s) => ({ ...s, notes: results, cents: run.cents.slice() }));
+    if (run.index + 1 < NOTE_TARGETS.length) {
+      armTarget(run, run.index + 1);
+      return;
+    }
+    run.done = true;
+    runRef.current = null;
+    if (run.tick) clearInterval(run.tick);
+    setNotesRunning(false);
+    setNoteHit(false);
+    setNoteLeft(0);
+    setSession((s) => ({ ...s, notes: results, cents: run.cents.slice(), notesDone: true }));
+  }
+
+  function startNotes(): void {
+    if (!micReady) {
+      toast('Najpierw włącz mikrofon.');
+      return;
+    }
+    setApplied(false);
+    cancelRun(true);
+    setSession((s) => ({
+      ...s,
+      notes: [],
+      cents: [],
+      notesDone: false,
+      a4Base: settingsStore.get().a4,
+      sensitivityBase: settingsStore.get().sensitivity,
+    }));
+    const run: NotesRun = {
+      kind: 'notes',
+      index: 0,
+      start: 0,
+      success: false,
+      hits: 0,
+      peakDb: null,
+      cents: [],
+      results: [],
+      deadline: null,
+      hold: null,
+      tick: null,
+      done: false,
+    };
+    runRef.current = run;
+    setNotesRunning(true);
+    armTarget(run, 0);
+    run.tick = setInterval(() => {
+      if (runRef.current !== run || run.done || run.success) return;
+      setNoteLeft(Math.max(0, NOTE_WAIT - (audio.now() - run.start)));
+    }, 100);
+  }
+
+  function finishChord(run: ChordRun, explicitOk = false): void {
+    if (runRef.current !== run || run.done) return;
+    run.done = true;
+    if (run.overall) clearTimeout(run.overall);
+    if (run.window) clearTimeout(run.window);
+    runRef.current = null;
+    const result = checkChord(CHORD, run.sets);
+    const final: ChordCheck = { ok: result.ok || explicitOk, heard: result.heard, missing: result.missing };
+    setChordListening(false);
+    setChordHeard(final.heard);
+    setSession((s) => ({ ...s, chord: final, chordDone: true }));
+    audio.setExpected([]);
+  }
+
+  function startChord(): void {
+    if (!micReady) {
+      toast('Najpierw włącz mikrofon.');
+      return;
+    }
+    setApplied(false);
+    cancelRun(true);
+    const run: ChordRun = {
+      kind: 'chord',
+      start: audio.now(),
+      firstHeard: null,
+      heard: new Set<number>(),
+      sets: [],
+      overall: null,
+      window: null,
+      done: false,
+    };
+    runRef.current = run;
+    setSession((s) => ({ ...s, chord: null, chordDone: false, sensitivityBase: settingsStore.get().sensitivity }));
+    setChordListening(true);
+    setChordHeard([]);
+    audio.setExpected(CHORD);
+    run.overall = setTimeout(() => finishChord(run, false), 8000);
+  }
+
+  function scheduleNext(run: RhythmRun): void {
+    if (runRef.current !== run || run.done) return;
+    const now = audio.now();
+    while (run.next < run.totalTimes.length && run.totalTimes[run.next] - now <= LOOKAHEAD) {
+      const i = run.next++;
+      const when = run.totalTimes[i];
+      const accent = i === 0 || i === COUNT_IN || i === COUNT_IN + 4;
+      audio.synth?.click(Math.max(when, now), accent, Math.max(0.55, settingsStore.get().metronomeVolume));
+    }
+    if (run.next >= run.totalTimes.length) return;
+    const delay = Math.max(0, (run.totalTimes[run.next] - audio.now() - LOOKAHEAD) * 1000);
+    run.timers.push(setTimeout(() => scheduleNext(run), delay));
+  }
+
+  function updateRhythmInfo(run: RhythmRun): void {
+    if (runRef.current !== run || run.done) return;
+    const now = audio.now();
+    if (now < run.start) {
+      setRhythmInfo({ phase: 'count', step: 0 });
+      return;
+    }
+    const firstPlay = run.playTimes[0];
+    if (now < firstPlay) {
+      setRhythmInfo({ phase: 'count', step: Math.min(COUNT_IN, Math.floor((now - run.start) / BEAT) + 1) });
+      return;
+    }
+    setRhythmInfo({ phase: 'play', step: Math.min(PLAY_CLICKS, Math.floor((now - firstPlay) / BEAT) + 1) });
+  }
+
+  function finishRhythm(run: RhythmRun): void {
+    if (runRef.current !== run || run.done) return;
+    run.done = true;
+    if (run.finish) clearTimeout(run.finish);
+    if (run.tick) clearInterval(run.tick);
+    for (const id of run.timers) clearTimeout(id);
+    runRef.current = null;
+    setRhythmRunning(false);
+    setRhythmInfo(null);
+    const result = estimateLatency({
+      clickTimes: run.playTimes,
+      eventTimes: run.events,
+      outputLatency: outputLatencySeconds(),
+      currentLatencyMs: run.currentLatencyMs,
+    });
+    setSession((s) => ({ ...s, latency: result, latencyDone: true }));
+    if (!result) toast('Za mało par klik–dźwięk. Powtórz krok, grając równo z kliknięciami.');
+    else toast(`Opóźnienie: ${result.latencyMs} ms (${result.pairs} par).`);
+  }
+
+  function startRhythm(): void {
+    if (!micReady) {
+      toast('Najpierw włącz mikrofon.');
+      return;
+    }
+    setApplied(false);
+    cancelRun(true);
+    const s = settingsStore.get();
+    const start = audio.now() + 0.5;
+    const totalTimes = Array.from({ length: COUNT_IN + PLAY_CLICKS }, (_, i) => start + i * BEAT);
+    const run: RhythmRun = {
+      kind: 'rhythm',
+      start,
+      totalTimes,
+      playTimes: totalTimes.slice(COUNT_IN),
+      events: [],
+      next: 0,
+      timers: [],
+      finish: null,
+      tick: null,
+      currentLatencyMs: s.latencyMs,
+      done: false,
+    };
+    runRef.current = run;
+    setSession((state) => ({ ...state, latency: null, latencyDone: false }));
+    setRhythmRunning(true);
+    setRhythmInfo({ phase: 'count', step: 0 });
+    scheduleNext(run);
+    const last = totalTimes[totalTimes.length - 1];
+    run.finish = setTimeout(() => finishRhythm(run), Math.max(0, (last - audio.now() + 1.3) * 1000));
+    run.tick = setInterval(() => updateRhythmInfo(run), 100);
+  }
+
+  frameRef.current = (f) => {
+    const run = runRef.current;
+    if (!run || run.done) return;
+
+    if (run.kind === 'noise') {
+      if (f.time >= run.start && f.time <= run.start + NOISE_SECONDS) {
+        // Cyfrowa cisza daje -180 dBFS; pokazujemy i liczymy sensowne minimum -90 dBFS.
+        run.levels.push(Math.max(-90, f.levelDb));
+        for (const e of f.events) {
+          if (e.type === 'on' && e.time >= run.start && e.time <= run.start + NOISE_SECONDS) run.falseEvents++;
+        }
+      }
+      return;
+    }
+
+    if (run.kind === 'notes') {
+      if (f.time < run.start - 0.1) return;
+      const target = NOTE_TARGETS[run.index];
+      if (f.pitch && f.active.length === 1 && Math.abs(f.pitch.cents) < 60) run.cents.push(f.pitch.cents);
+      if (f.active.includes(target)) {
+        run.peakDb = Math.max(run.peakDb ?? -Infinity, f.levelDb);
+        if (!run.success) {
+          run.hits++;
+          if (run.hits >= 3) markNoteHeard(f);
+        }
+      }
+      for (const e of f.events) {
+        if (e.type === 'on' && e.midi === target) markNoteHeard(f);
+      }
+      return;
+    }
+
+    if (run.kind === 'chord') {
+      const active = CHORD.filter((m) => f.active.includes(m));
+      if (!active.length) return;
+      run.sets.push(active);
+      const before = run.heard.size;
+      for (const m of active) run.heard.add(m);
+      if (run.heard.size !== before) setChordHeard([...run.heard].sort((a, b) => a - b));
+      if (run.firstHeard === null) {
+        run.firstHeard = f.time;
+        if (run.overall) {
+          clearTimeout(run.overall);
+          run.overall = null;
+        }
+        run.window = setTimeout(() => finishChord(run, false), 1500);
+      }
+      if (CHORD.every((m) => f.active.includes(m))) finishChord(run, true);
+      return;
+    }
+
+    const first = run.playTimes[0];
+    const last = run.playTimes[run.playTimes.length - 1];
+    for (const e of f.events) {
+      if (e.type === 'on' && e.time >= first - 0.25 && e.time <= last + 0.25) run.events.push(e.time);
+    }
+  };
+
+  useEffect(() => {
+    const off = audio.onFrame((f) => frameRef.current(f));
+    return () => {
+      off();
+      cancelRef.current();
+      audio.setExpected([]);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (step === 3 && micReady) audio.setExpected(CHORD);
+    else audio.setExpected([]);
+    return () => audio.setExpected([]);
+  }, [step, micReady]);
+
+  useEffect(() => {
+    if (!micReady) cancelRun(true);
+  }, [micReady]);
+
+  function cancelAndGo(to: number): void {
+    if (to < 0 || to >= STEPS.length || to === step) return;
+    cancelRun(true);
+    setStep(to);
+    setMaxStep((m) => Math.max(m, to));
+  }
+
+  function next(): void {
+    cancelAndGo(Math.min(STEPS.length - 1, step + 1));
+  }
+
+  function skip(): void {
+    if (step < STEPS.length - 1) cancelAndGo(step + 1);
+  }
+
+  function goTo(i: number): void {
+    if (i === step || i > maxStep) return;
+    cancelRun(true);
+    setStep(i);
+  }
+
+  function restart(): void {
+    cancelRun(true);
+    setSession(emptySession());
+    setApplied(false);
+    setStep(0);
+    setMaxStep(0);
+  }
+
+  const noteLevels = session.notes.flatMap((n) => (n.ok && n.peakDb !== null ? [n.peakDb] : []));
+  const chordMisses = session.chordDone && session.chord && !session.chord.ok ? Math.max(1, session.chord.missing.length) : 0;
+  const misses = session.notes.filter((n) => !n.ok).length + chordMisses;
+  // A4 liczymy względem stroju z chwili pomiaru, a czułość od wartości obowiązującej
+  // wtedy, gdy zbieraliśmy dane. Dzięki temu „Zastosuj” nie zmienia propozycji.
+  const a4Estimate = estimateA4(session.cents, session.a4Base ?? settings.a4);
+  const recommendedSensitivity = recommendSensitivity({
+    noiseMedianDb: session.noise?.medianDb ?? NaN,
+    noiseP90Db: session.noise?.p90Db ?? NaN,
+    noteLevelsDb: noteLevels,
+    falseEvents: session.noise?.falseEvents ?? 0,
+    misses,
+    current: session.sensitivityBase ?? settings.sensitivity,
+  });
+  const recommendedA4 = a4Estimate ?? settings.a4;
+  const recommendedLatency = session.latency?.latencyMs ?? settings.latencyMs;
+
+  function apply(): void {
+    settingsStore.set({ sensitivity: recommendedSensitivity, a4: recommendedA4, latencyMs: recommendedLatency });
+    audio.configure({ a4: recommendedA4, sensitivity: recommendedSensitivity, latencyMs: recommendedLatency });
+    setApplied(true);
+    toast(`Zapisano: czułość ${recommendedSensitivity.toFixed(2)}, A4 ${recommendedA4.toFixed(1)} Hz, opóźnienie ${recommendedLatency} ms.`);
+  }
+
+  const sensitivityReason = (() => {
+    const parts: string[] = [];
+    if (session.noise) {
+      parts.push(`tło: mediana ${session.noise.medianDb.toFixed(0)} dB, P90 ${session.noise.p90Db.toFixed(0)} dB`);
+      parts.push(`${session.noise.falseEvents} fałszywych dźwięków`);
+      if (noteLevels.length) parts.push(`zapas ${Math.round(median(noteLevels) - session.noise.p90Db)} dB`);
+    } else if (noteLevels.length) {
+      parts.push('brak pomiaru tła');
+    }
+    if (misses) parts.push(`pominięte: ${misses}`);
+    return parts.length ? parts.join(' · ') : 'za mało danych — zostaje bieżąca wartość';
+  })();
+
+  const a4Reason =
+    a4Estimate === null
+      ? `za mało próbek (${session.cents.length}/15) — zostaje bieżące A4`
+      : `mediana ${median(session.cents).toFixed(0)} centów z ${session.cents.length} próbek`;
+
+  const latencyReason = session.latency
+    ? `${session.latency.pairs} par · rozrzut ${session.latency.spreadMs.toFixed(0)} ms`
+    : session.latencyDone
+      ? 'za mało par (minimum 5) — zostaje bieżąca wartość'
+      : 'pominięto pomiar — zostaje bieżąca wartość';
+
+  const recRows = [
+    {
+      label: 'Czułość',
+      now: settings.sensitivity.toFixed(2),
+      next: recommendedSensitivity.toFixed(2),
+      reason: sensitivityReason,
+      changed: Math.abs(recommendedSensitivity - settings.sensitivity) >= 0.001,
+    },
+    {
+      label: 'A4',
+      now: `${settings.a4.toFixed(1)} Hz`,
+      next: a4Estimate === null ? 'bez zmian' : `${a4Estimate.toFixed(1)} Hz`,
+      reason: a4Reason,
+      changed: a4Estimate !== null && Math.abs(a4Estimate - settings.a4) >= 0.05,
+    },
+    {
+      label: 'Opóźnienie',
+      now: `${settings.latencyMs} ms`,
+      next: session.latency ? `${session.latency.latencyMs} ms` : 'bez zmian',
+      reason: latencyReason,
+      changed: session.latency !== null && session.latency.latencyMs !== settings.latencyMs,
+    },
+  ];
+
+  const doneFlags = [micReady, session.noise !== null, session.notesDone, session.chordDone, session.latencyDone, applied];
+
+  let content: ReactNode;
+  if (step === 0) {
+    content = (
+      <>
+        <div className={`cal-status ${micReady ? 'ok' : ''}`}>
+          <span className={`cal-dot ${micReady ? 'ok' : mic === 'starting' ? 'wait' : 'bad'}`} />
+          <div>
+            <b>{micReady ? 'Mikrofon aktywny' : mic === 'starting' ? 'Włączam mikrofon…' : 'Mikrofon nieaktywny'}</b>
+            <div className="cal-muted">{micHint(mic, audio.loopback, audio.errorText)}</div>
+          </div>
+        </div>
+        <ul className="cal-list">
+          <li>Połóż telefon poziomo na pulpicie nutowym, mikrofonem w stronę strun.</li>
+          <li>Odsuń telefon od głośników, wentylatora i okna — liczy się cichy, stabilny sygnał.</li>
+          <li>Nie dotykaj telefonu w trakcie pomiarów; do tego kroku możesz wrócić w każdej chwili.</li>
+        </ul>
+      </>
+    );
+  } else if (step === 1) {
+    content = noiseRunning ? (
+      <>
+        <div className="cal-big">Cisza… {Math.ceil(noiseLeft)} s</div>
+        <div className="cal-bar">
+          <i style={{ width: `${((NOISE_SECONDS - noiseLeft) / NOISE_SECONDS) * 100}%` }} />
+        </div>
+        <p className="cal-muted">Nie graj, nie mów i nie dotykaj telefonu.</p>
+      </>
+    ) : session.noise ? (
+      <>
+        <div className="cal-stats">
+          <div>
+            <span>Mediana</span>
+            <b>{formatDb(session.noise.medianDb)}</b>
+          </div>
+          <div>
+            <span>90. percentyl</span>
+            <b>{formatDb(session.noise.p90Db)}</b>
+          </div>
+          <div>
+            <span>Fałszywe dźwięki</span>
+            <b className={session.noise.falseEvents >= 2 ? 'cal-bad' : 'cal-ok'}>{session.noise.falseEvents}</b>
+          </div>
+        </div>
+        <p className="cal-muted">{noiseComment(session.noise)}</p>
+        <p className="cal-faint">Zebrano {session.noise.frames} ramek.</p>
+      </>
+    ) : (
+      <>
+        <div className="cal-big">4 sekundy ciszy</div>
+        <p className="cal-muted">Naciśnij „Zacznij pomiar” i odłóż ręce od klawiszy. Zmierzymy poziom tła i policzymy fałszywe dźwięki.</p>
+      </>
+    );
+  } else if (step === 2) {
+    content = notesRunning ? (
+      <>
+        <div className="cal-target">
+          <div className="cal-target-note">{noteName(NOTE_TARGETS[noteIndex], { system: settings.naming, octave: true })}</div>
+          <div>
+            <div className="cal-big">{noteHit ? 'Usłyszałem!' : 'Nasłuchuję…'}</div>
+            <div className="cal-muted">{noteHit ? 'Przytrzymaj dźwięk jeszcze chwilę.' : `Zagraj ten dźwięk — pozostało ${Math.ceil(noteLeft)} s.`}</div>
+          </div>
+        </div>
+        <div className="cal-dots">
+          {NOTE_TARGETS.map((m, i) => {
+            const r = session.notes[i];
+            return (
+              <span key={m} className={`cal-dot-label ${i === noteIndex ? 'active' : ''} ${r?.ok ? 'ok' : r ? 'bad' : ''}`}>
+                {noteName(m, { system: settings.naming, octave: true })}
+              </span>
+            );
+          })}
+        </div>
+        <p className="cal-faint">Kolejność: C4 → G4 → C5.</p>
+      </>
+    ) : session.notesDone ? (
+      <>
+        <div className="cal-note-results">
+          {NOTE_TARGETS.map((m, i) => {
+            const r = session.notes[i];
+            return (
+              <div key={m} className={`cal-note-result ${r?.ok ? 'ok' : 'bad'}`}>
+                <b>{noteName(m, { system: settings.naming, octave: true })}</b>
+                <span>{r?.ok ? '✓' : '–'}</span>
+                <small>{r?.ok && r.peakDb !== null ? `${r.peakDb.toFixed(0)} dB` : 'nie usłyszałem'}</small>
+              </div>
+            );
+          })}
+        </div>
+        <p className="cal-muted">
+          {session.cents.length >= 15
+            ? `Zebrano ${session.cents.length} próbek stroju — A4 policzymy w podsumowaniu.`
+            : `Za mało próbek stroju (${session.cents.length}/15) — A4 zostanie bez zmian.`}
+        </p>
+      </>
+    ) : (
+      <>
+        <div className="cal-big">C4 → G4 → C5</div>
+        <p className="cal-muted">Zagraj pojedynczo trzy dźwięki. Na każdy czekamy do 8 sekund; liczy się poprawna wysokość i oktawa.</p>
+      </>
+    );
+  } else if (step === 3) {
+    const heard = chordListening ? chordHeard : (session.chord?.heard ?? []);
+    const chordOk = session.chord?.ok ?? false;
+    content = (
+      <>
+        <div className="cal-chord">
+          {CHORD.map((m) => (
+            <span key={m} className={`cal-chord-note ${heard.includes(m) ? 'ok' : ''}`}>
+              {noteName(m, { system: settings.naming, octave: true })}
+            </span>
+          ))}
+        </div>
+        {chordListening ? (
+          <p className="cal-muted">
+            Nasłuchuję… {heard.length ? `Słyszę już: ${heard.map((m) => noteName(m, { system: settings.naming, octave: true })).join(', ')}.` : 'Zagraj akord jednym ruchem.'}
+          </p>
+        ) : session.chordDone ? (
+          <p className={`cal-muted ${chordOk ? 'cal-ok' : 'cal-bad'}`}>
+            {chordOk
+              ? 'Akord rozpoznany — wszystkie trzy dźwięki zabrzmiały razem.'
+              : session.chord?.missing.length
+                ? `Brakuje: ${session.chord.missing.map((m) => noteName(m, { system: settings.naming, octave: true })).join(', ')}.`
+                : 'Słyszałem wszystkie dźwięki, ale nie jednocześnie. Zagraj je jednym ruchem.'}
+          </p>
+        ) : (
+          <p className="cal-muted">Zagraj razem C4, E4 i G4. Detektor dostaje podpowiedź, których dźwięków szukać.</p>
+        )}
+        <p className="cal-faint">Zaliczenie: wszystkie trzy dźwięki aktywne jednocześnie w ciągu 1,5 s od pierwszego.</p>
+      </>
+    );
+  } else if (step === 4) {
+    content = rhythmRunning ? (
+      <>
+        <div className="cal-big">
+          {rhythmInfo?.phase === 'play' ? `Graj: ${rhythmInfo.step}/8` : rhythmInfo?.step ? `Przygotowanie: ${5 - rhythmInfo.step}` : 'Za chwilę…'}
+        </div>
+        <div className="cal-beats">
+          {Array.from({ length: PLAY_CLICKS }, (_, i) => (
+            <i key={i} className={rhythmInfo?.phase === 'play' && i < rhythmInfo.step ? 'on' : ''} />
+          ))}
+        </div>
+        <p className="cal-muted">Graj dowolny klawisz równo z kliknięciami. Nie przestawaj po pierwszym.</p>
+      </>
+    ) : session.latencyDone ? (
+      session.latency ? (
+        <>
+          <div className="cal-stats">
+            <div>
+              <span>Pary</span>
+              <b>{session.latency.pairs}</b>
+            </div>
+            <div>
+              <span>Rozrzut</span>
+              <b>{session.latency.spreadMs.toFixed(0)} ms</b>
+            </div>
+            <div>
+              <span>Propozycja</span>
+              <b className="cal-ok">{session.latency.latencyMs} ms</b>
+            </div>
+          </div>
+          <p className="cal-muted">
+            Obecnie {settings.latencyMs} ms. Nowa wartość pojawi się w podsumowaniu.
+          </p>
+        </>
+      ) : (
+        <p className="cal-bad">Za mało par klik–dźwięk (minimum 5). Powtórz krok i graj równo z kliknięciami.</p>
+      )
+    ) : (
+      <>
+        <div className="cal-big">4 + 8 kliknięć</div>
+        <p className="cal-muted">Najpierw 4 kliknięcia przygotowawcze, potem 8 kliknięć w tempie 80 BPM. Graj dowolny klawisz równo z każdym kliknięciem.</p>
+      </>
+    );
+  } else {
+    content = (
+      <>
+        <table className="cal-table">
+          <thead>
+            <tr>
+              <th>Parametr</th>
+              <th>Teraz</th>
+              <th>Propozycja</th>
+            </tr>
+          </thead>
+          <tbody>
+            {recRows.map((row) => (
+              <tr key={row.label}>
+                <th scope="row">{row.label}</th>
+                <td>{row.now}</td>
+                <td>
+                  <b className={row.changed ? 'cal-ok' : ''}>{row.next}</b>
+                  <small>{row.reason}</small>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="cal-faint">Zastosowanie zapisze wartości w ustawieniach i od razu przekonfiguruje detektor.</p>
+      </>
+    );
+  }
+
+  function startButton(running: boolean, done: boolean, label: string, onStart: () => void, runningLabel = 'Słucham…'): ReactNode {
+    if (running) {
+      return (
+        <button className="btn primary" disabled>
+          {runningLabel}
+        </button>
+      );
+    }
+    if (done) {
+      return (
+        <button className="btn primary" onClick={next}>
+          Dalej
+        </button>
+      );
+    }
+    if (!micReady) {
+      return (
+        <button className="btn primary" onClick={() => void startRealMic()} disabled={mic === 'starting'}>
+          {mic === 'starting' ? 'Włączam…' : 'Włącz mikrofon'}
+        </button>
+      );
+    }
+    return (
+      <button className="btn primary" onClick={onStart}>
+        {label}
+      </button>
+    );
+  }
+
+  return (
+    <div className="screen cal-screen">
+      <div className="topbar">
+        <button className="icon-btn" onClick={() => goUp('/ustawienia')} aria-label="Wróć do ustawień">
+          <Icon name="back" />
+        </button>
+        <div className="titles">
+          <h1>Kreator kalibracji</h1>
+          <div className="sub">Szum tła, strój, akord i opóźnienie — krok po kroku</div>
+        </div>
+        <span className="cal-progress hide-narrow">
+          Krok {step + 1} / {STEPS.length}
+        </span>
+      </div>
+
+      <div className="cal-body">
+        <nav className="cal-steps scroll" aria-label="Kroki kalibracji">
+          {STEPS.map((item, i) => {
+            const done = doneFlags[i];
+            const active = i === step;
+            const reachable = i <= maxStep;
+            return (
+              <button
+                key={item.label}
+                className={`cal-step ${active ? 'active' : ''} ${done ? 'done' : ''}`}
+                onClick={() => goTo(i)}
+                disabled={!reachable || active}
+                aria-current={active ? 'step' : undefined}
+              >
+                <span className="cal-step-num">{i + 1}</span>
+                <span className="cal-step-label">{item.label}</span>
+                <span className={`cal-step-status ${done ? 'ok' : ''}`}>{done ? '✓' : '–'}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <section className="cal-panel" aria-labelledby="cal-title">
+          <div className="cal-head">
+            <div>
+              <div className="cal-kicker">Krok {step + 1}</div>
+              <h2 id="cal-title" className="cal-title">
+                {STEPS[step].title}
+              </h2>
+            </div>
+          </div>
+          <p className="cal-instruction">{STEPS[step].instruction}</p>
+          <LiveMonitor ready={micReady} />
+          <div className="cal-content scroll">{content}</div>
+          <div className="cal-actions">
+            <div className="cal-actions-main">
+              {step === 0 &&
+                (micReady ? (
+                  <button className="btn primary" onClick={next}>
+                    Dalej
+                  </button>
+                ) : (
+                  <button className="btn primary" onClick={() => void startRealMic()} disabled={mic === 'starting'}>
+                    {mic === 'starting' ? 'Włączam…' : 'Włącz mikrofon'}
+                  </button>
+                ))}
+              {step === 1 && startButton(noiseRunning, session.noise !== null, 'Zacznij pomiar', startNoise)}
+              {step === 2 && startButton(notesRunning, session.notesDone, 'Zacznij nasłuch', startNotes)}
+              {step === 3 && startButton(chordListening, session.chordDone, 'Nasłuchuj akordu', startChord)}
+              {step === 4 && startButton(rhythmRunning, session.latencyDone, 'Zagraj z kliknięciami', startRhythm, 'Trwa…')}
+              {step === 5 && (
+                <button className="btn primary" onClick={apply}>
+                  <Icon name="check" /> Zastosuj
+                </button>
+              )}
+              {applied && step === 5 && <span className="cal-ok cal-applied">Zapisano ✓</span>}
+            </div>
+            <div className="cal-actions-side">
+              {step === 1 && session.noise !== null && !noiseRunning && (
+                <button className="btn ghost" onClick={startNoise}>
+                  Powtórz
+                </button>
+              )}
+              {step === 2 && session.notesDone && !notesRunning && (
+                <button className="btn ghost" onClick={startNotes}>
+                  Powtórz
+                </button>
+              )}
+              {step === 3 && session.chordDone && !chordListening && (
+                <button className="btn ghost" onClick={startChord}>
+                  Powtórz
+                </button>
+              )}
+              {step === 4 && session.latencyDone && !rhythmRunning && (
+                <button className="btn ghost" onClick={startRhythm}>
+                  Powtórz
+                </button>
+              )}
+              {step === 5 && (
+                <button className="btn ghost" onClick={restart}>
+                  Powtórz
+                </button>
+              )}
+              {step < 5 && (
+                <button className="btn ghost" onClick={skip}>
+                  Pomiń
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,307 @@
+/* ───────── statystyki ───────── */
+.st-scroll {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 4px;
+}
+
+.st-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+.st-tiles {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.st-tile {
+  min-width: 0;
+  padding: 8px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.st-tile b {
+  display: block;
+  overflow: hidden;
+  font-size: 1.12rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.st-tile span {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.st-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(240px, 0.65fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+.st-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+}
+
+.st-card h3 {
+  font-size: 1rem;
+}
+
+.st-chart-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.st-chart-head .faint {
+  overflow: hidden;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.st-chart,
+.st-spark {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.st-axis {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.st-bar {
+  fill: var(--teal);
+  opacity: 0.72;
+}
+
+.st-bar.today {
+  fill: var(--accent);
+  opacity: 1;
+}
+
+.st-day,
+.st-max {
+  fill: var(--faint);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.st-day.today {
+  fill: var(--accent);
+  font-weight: 700;
+}
+
+.st-line {
+  fill: none;
+  stroke: var(--teal);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.st-dot {
+  fill: var(--teal);
+}
+
+.st-dot.last {
+  fill: var(--accent);
+  stroke: var(--bg2);
+  stroke-width: 1.5;
+}
+
+.st-spark-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.st-spark-meta b {
+  color: var(--text);
+}
+
+/* ───────── najlepsze wyniki ───────── */
+.st-best {
+  display: flex;
+  flex-direction: column;
+}
+
+.st-best-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.st-best-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.st-best-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.88rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.st-best-title small {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 0.72rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
+.st-best-acc {
+  color: var(--teal);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ───────── odznaki ───────── */
+.st-achievements {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+  gap: 8px;
+}
+
+.st-ach {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--bg2);
+}
+
+.st-ach.on {
+  border-color: rgba(140, 155, 255, 0.4);
+  background: linear-gradient(135deg, rgba(140, 155, 255, 0.14), rgba(63, 208, 176, 0.08));
+}
+
+.st-ach.locked {
+  opacity: 0.52;
+}
+
+.st-ico {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--surface2);
+  color: var(--faint);
+}
+
+.st-ach.on .st-ico {
+  background: linear-gradient(135deg, var(--accent), var(--teal));
+  color: #0b0e22;
+}
+
+.st-ico svg {
+  width: 19px;
+  height: 19px;
+}
+
+.st-ach-txt {
+  min-width: 0;
+}
+
+.st-ach h4 {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.25;
+}
+
+.st-ach p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.3;
+}
+
+.st-ach time {
+  display: block;
+  margin-top: 3px;
+  color: var(--accent);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+/* ───────── kopia zapasowa ───────── */
+.st-backup {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.st-backup p {
+  margin-top: 2px;
+  font-size: 0.82rem;
+}
+
+.st-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .st-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .st-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .st-backup {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 480px) {
+  .st-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -1,0 +1,305 @@
+/* ───────── szczegóły wykonania (ResultsDetails) ───────── */
+.rd-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 40px;
+}
+
+.rd-cap {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.rd-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg2);
+  overflow: hidden;
+}
+
+.rd-cell {
+  flex: 1 1 0;
+  min-width: 2px;
+  max-width: 30px;
+  border-radius: 3px;
+  background: var(--surface3);
+}
+
+.rd-ok {
+  background: var(--ok);
+}
+
+.rd-good {
+  background: var(--star);
+}
+
+.rd-warn {
+  background: #f59e42;
+}
+
+.rd-bad {
+  background: var(--bad);
+}
+
+.rd-more {
+  flex: none;
+  height: 40px;
+  padding: 0 12px;
+  font-size: 0.85rem;
+}
+
+/* ───────── pełnoekranowy arkusz ───────── */
+.rd-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: calc(10px + var(--safe-t)) calc(10px + var(--safe-r)) calc(10px + var(--safe-b)) calc(10px + var(--safe-l));
+  background: rgba(8, 10, 22, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+.rd-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 100%);
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.rd-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px 10px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.rd-head h2 {
+  font-size: 1.1rem;
+}
+
+.rd-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px 18px 18px;
+}
+
+.rd-sec h3 {
+  margin-bottom: 8px;
+  color: var(--faint);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* pasek taktów z numerami */
+.rd-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface3) transparent;
+}
+
+.rd-bar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 22px;
+}
+
+.rd-bar-cell {
+  display: block;
+  width: 100%;
+  min-width: 20px;
+  height: 26px;
+  border-radius: 4px;
+}
+
+.rd-bar-num {
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.rd-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 8px;
+  color: var(--faint);
+  font-size: 0.72rem;
+}
+
+.rd-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rd-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+/* wskaźnik tempa */
+.rd-gauge {
+  position: relative;
+  height: 12px;
+  margin: 8px 0 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--bad), var(--star) 28%, var(--ok) 50%, var(--star) 72%, var(--bad));
+}
+
+.rd-gauge-band {
+  position: absolute;
+  top: -2px;
+  height: 16px;
+  border: 1px solid rgba(238, 240, 255, 0.4);
+  border-radius: 999px;
+  background: rgba(238, 240, 255, 0.22);
+}
+
+.rd-gauge-zero {
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.rd-gauge-mark {
+  position: absolute;
+  top: -5px;
+  width: 4px;
+  height: 22px;
+  border-radius: 2px;
+  background: var(--text);
+  box-shadow: 0 0 0 2px rgba(13, 16, 32, 0.55);
+  transform: translateX(-2px);
+}
+
+.rd-gauge-labels {
+  display: flex;
+  justify-content: space-between;
+  color: var(--faint);
+  font-size: 0.68rem;
+}
+
+.rd-timing-main {
+  margin-top: 6px;
+  font-size: 0.92rem;
+}
+
+.rd-timing-main b {
+  color: var(--text);
+}
+
+.rd-timing-sub {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+/* trudne dźwięki i wskazówki */
+.rd-troubles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rd-troubles li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bg2);
+}
+
+.rd-trouble-name {
+  font-weight: 700;
+}
+
+.rd-trouble-meta {
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-align: right;
+}
+
+.rd-tips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.rd-tips li::marker {
+  color: var(--accent);
+}
+
+.rd-empty {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.rd-foot {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 480px) {
+  .rd-body {
+    padding: 12px 14px 14px;
+  }
+
+  .rd-foot {
+    padding: 10px 14px;
+  }
+
+  .rd-foot .btn {
+    width: 100%;
+  }
+}
