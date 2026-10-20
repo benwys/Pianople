@@ -9,6 +9,8 @@ export interface LessonDef {
   kind: 'exercise' | 'piece';
   intro: string;
   tips?: string[];
+  /** Plan pracy nad utworem końcowym: kolejne fragmenty i tempo (pokazywany jako pierwsza wskazówka). */
+  plan?: string;
   /** Ćwiczenie zapisane na miejscu albo id utworu z biblioteki. */
   song: SongDef | string;
   hands?: HandSelection;

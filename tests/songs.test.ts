@@ -57,6 +57,18 @@ describe('baza utworów', () => {
     });
   }
 
+  it('każdy utwór ma udokumentowane źródło i dozwoloną licencję', () => {
+    const allowed = new Set(['domena publiczna', 'CC BY-SA 2.5', 'CC BY-SA 3.0', 'CC BY-SA 4.0', 'opracowanie własne']);
+    for (const def of SONGS) {
+      expect(def.source, def.id).toBeDefined();
+      expect(def.source!.ref.trim().length, def.id).toBeGreaterThan(5);
+      expect(allowed.has(def.source!.license), def.id).toBe(true);
+      if (def.source!.license.startsWith('CC') || def.source!.ref.startsWith('Mutopia')) {
+        expect(def.source!.url, def.id).toMatch(/^https:\/\//);
+      }
+    }
+  });
+
   it('ma utwory na każdym poziomie', () => {
     for (const lvl of [1, 2, 3, 4, 5]) expect(SONGS.some((s) => s.level === lvl)).toBe(true);
     expect(new Set(SONGS.map((s) => s.id)).size).toBe(SONGS.length);

@@ -1,0 +1,444 @@
+/* ───────── Technika i a vista: wybór ćwiczenia ───────── */
+.drill-screen {
+  overflow: hidden;
+}
+
+.ds-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 96rem;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(15rem, 1fr);
+  gap: 0.9rem;
+}
+
+.ds-main {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.05rem;
+  padding-top: 0.5rem;
+}
+
+.ds-group {
+  padding: 0.9rem 0.7rem 0.6rem;
+}
+
+.ds-kinds {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.ds-row {
+  display: grid;
+  grid-template-columns: 4.6rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ds-row-label {
+  font-size: 0.72rem;
+}
+
+.ds-chips {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.ds-chip {
+  min-height: 2rem;
+  padding: 0.2rem 0.65rem;
+  font-family: var(--f-pixel);
+  font-size: 0.95rem;
+  line-height: 1;
+  background: var(--paper-hi);
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  box-shadow: 2px 2px 0 var(--ink);
+  transition:
+    transform 0.08s ease-out,
+    box-shadow 0.08s ease-out,
+    background-color 0.15s;
+}
+
+.ds-chip.on {
+  background: var(--pine);
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--ink);
+}
+
+.ds-chip:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--ink);
+}
+
+.ds-chip:disabled {
+  opacity: 0.35;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.ds-keys .ds-chip {
+  min-width: 2.6rem;
+  padding: 0.2rem 0.4rem;
+}
+
+.ds-side {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.75rem 0.85rem;
+}
+
+.ds-side-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.ds-ico {
+  flex: none;
+  width: 2.4rem;
+  height: 2.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--leaf-lt);
+  background-image: var(--dots);
+  background-blend-mode: multiply;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+}
+
+.ds-ico svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.ds-side-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.ds-side-title h2 {
+  font-size: 1.25rem;
+  line-height: 1.05;
+}
+
+.ds-desc {
+  flex: 1 1 auto;
+  min-height: 0;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+
+.ds-tip {
+  display: flex;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+
+.ds-tip svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  color: var(--pine-dk);
+}
+
+.ds-stats {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.ds-lcd {
+  height: 1.8rem;
+  min-width: 3.4rem;
+  font-size: 0.95rem;
+}
+
+.ds-count {
+  margin-left: auto;
+  font-size: 0.85rem;
+}
+
+.ds-start {
+  width: 100%;
+}
+
+/* ───────── a vista: poziomy ───────── */
+.sr-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 96rem;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.sr-top {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.sr-stage {
+  font-size: 0.8rem;
+}
+
+.sr-levels {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.sr-level {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+  padding: 0.6rem 0.65rem;
+  text-align: left;
+  background: var(--paper-hi);
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  box-shadow: var(--sh) var(--sh) 0 var(--ink);
+  overflow: hidden;
+  transition:
+    transform 0.08s ease-out,
+    box-shadow 0.08s ease-out,
+    background-color 0.15s;
+}
+
+.sr-level.on {
+  background: var(--pine-lt);
+  transform: translate(var(--sh), var(--sh));
+  box-shadow: 0 0 0 var(--ink);
+}
+
+.sr-level.rec::after {
+  content: 'polecany';
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  padding: 0.1em 0.4em;
+  font-family: var(--f-pixel);
+  font-size: 0.66rem;
+  background: var(--leaf-lt);
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r);
+}
+
+.sr-level-num {
+  font-size: 1.9rem;
+  line-height: 1;
+}
+
+.sr-level-title {
+  font-family: var(--f-pixel);
+  font-size: 1rem;
+  line-height: 1.05;
+}
+
+.sr-level-desc {
+  font-size: 0.74rem;
+  line-height: 1.3;
+  color: var(--ink-2);
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+}
+
+.sr-level-meta {
+  margin-top: auto;
+  font-size: 0.66rem;
+}
+
+.sr-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.sr-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.74rem;
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+
+.sr-start {
+  min-width: 11rem;
+}
+
+/* ───────── słowniczek ───────── */
+.gl-wrap {
+  gap: 0.5rem;
+}
+
+.gl-grid {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.gl-cards {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.gl-card {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.55rem 0.7rem;
+  background: var(--paper-hi);
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  box-shadow: 2px 2px 0 var(--ink);
+  overflow: hidden;
+}
+
+.gl-card h3 {
+  font-family: var(--f-pixel);
+  font-size: 1.02rem;
+  line-height: 1.05;
+  padding-right: 3.6rem;
+}
+
+.gl-card p {
+  font-size: 0.76rem;
+  line-height: 1.32;
+  color: var(--ink-2);
+}
+
+.gl-stage {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.6rem;
+  font-size: 0.62rem;
+}
+
+@media (max-height: 430px) {
+  .ds-main {
+    gap: 0.8rem;
+    padding-top: 0.35rem;
+  }
+
+  .ds-chip {
+    min-height: 1.75rem;
+    font-size: 0.86rem;
+  }
+
+  .ds-desc {
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+}
+
+@media (min-width: 1100px) and (min-height: 680px) {
+  .ds-body {
+    gap: 1.4rem;
+  }
+
+  .ds-main {
+    gap: 1.6rem;
+  }
+
+  .ds-group {
+    padding: 1.3rem 1.1rem 1rem;
+  }
+
+  .ds-chip {
+    min-height: 2.6rem;
+    font-size: 1.1rem;
+    padding: 0.3rem 0.9rem;
+  }
+
+  .ds-keys .ds-chip {
+    min-width: 3.3rem;
+  }
+
+  .ds-row {
+    grid-template-columns: 6rem minmax(0, 1fr);
+  }
+
+  .ds-side {
+    padding: 1.1rem 1.2rem;
+    gap: 0.8rem;
+  }
+
+  .ds-side-title h2 {
+    font-size: 1.7rem;
+  }
+
+  .ds-desc {
+    font-size: 0.95rem;
+  }
+
+  .sr-levels {
+    max-height: 30rem;
+  }
+
+  .sr-level {
+    padding: 1rem;
+    gap: 0.5rem;
+  }
+
+  .sr-level-num {
+    font-size: 2.8rem;
+  }
+
+  .sr-level-title {
+    font-size: 1.3rem;
+  }
+
+  .sr-level-desc {
+    font-size: 0.92rem;
+  }
+
+  .gl-card {
+    padding: 0.9rem 1rem;
+    gap: 0.5rem;
+  }
+
+  .gl-card h3 {
+    font-size: 1.3rem;
+  }
+
+  .gl-card p {
+    font-size: 0.95rem;
+  }
+}

@@ -37,6 +37,11 @@ export function SongScreen({ id }: { id: string }) {
     `${def.keyName}, metrum ${def.timeSig.join('/')}, ${def.bpm} BPM, ${formatDuration(st.seconds)}`,
     `Zakres ${nm(song.range[0])}–${nm(song.range[1])}, ${st.noteCount} dźwięków, do ${st.maxChord} naraz`,
   ];
+  const src = def.source;
+  if (src) {
+    const lic = src.license === 'opracowanie własne' ? 'opracowanie Pianople' : src.license === 'domena publiczna' ? 'domena publiczna' : `licencja ${src.license}`;
+    info.push(`Nuty: ${src.ref}${src.changes ? ` (${src.changes})` : ''} — ${lic}.`);
+  }
   const skills = def.skills?.length ? `Ćwiczysz: ${def.skills.join(', ')}.` : '';
   const levelLine = `Poziom ${def.level} (${LEVELS[def.level].name}) · trudność ${difficultyOf(id)}/100`;
 

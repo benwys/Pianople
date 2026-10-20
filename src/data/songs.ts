@@ -69,6 +69,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'Melodia tradycyjna (Anglia)', license: 'opracowanie własne' },
     description: 'Tylko trzy dźwięki — E, D i C. Idealny pierwszy utwór.',
     skills: ['3 palce prawej ręki', 'ósemki'],
     R: `E4q@3 D4q@2 C4h@1 | E4q@3 D4q@2 C4h@1 | C4e@1 C4e C4e C4e D4e@2 D4e D4e D4e | E4q@3 D4q@2 C4h@1 |`,
@@ -83,6 +84,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [3, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'Melodia ludowa wg zapisu w Wikipedii (pl)', url: 'https://pl.wikipedia.org/wiki/Wlaz%C5%82_kotek_na_p%C5%82otek', license: 'CC BY-SA 4.0', changes: 'bas własny' },
     description: 'Najbardziej znana polska piosenka dziecięca — cała w pozycji C.',
     skills: ['pozycja C', 'metrum 3/4'],
     R: `G4q@5 E4q@3 E4q | F4q@4 D4q@2 D4q | C4q@1 E4q@3 G4q@5 |
@@ -102,6 +104,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'Melodia tradycyjna (USA, XIX w.)', license: 'opracowanie własne' },
     description: 'Krokami po sąsiednich klawiszach, z jednym skokiem do G.',
     skills: ['pozycja C', 'półnuty'],
     R: `E4q@3 D4q@2 C4q@1 D4q@2 | E4q@3 E4q E4h | D4q@2 D4q D4h | E4q@3 G4q@5 G4h |
@@ -121,6 +124,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'L. van Beethoven, IX Symfonia op. 125 (1824), temat finału', license: 'opracowanie własne', changes: 'melodia w pozycji C, prosty bas' },
     description: 'Hymn Europy w wersji na pięć palców, z prostym basem.',
     skills: ['pozycja C', 'rytm punktowany', 'bas w lewej ręce'],
     R: `E4q@3 E4q F4q@4 G4q@5 | G4q F4q E4q D4q@2 | C4q@1 C4q D4q E4q | E4q.@3 D4e@2 D4h |
@@ -141,6 +145,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'Melodia tradycyjna (Francja, XVIII w.)', license: 'opracowanie własne' },
     description: 'Rozszerzona pozycja prawej ręki: piąty palec sięga do A.',
     skills: ['rozszerzona pozycja', 'ósemki'],
     R: `C4q@1 D4q@2 E4q@3 C4q@1 | C4q D4q E4q C4q | E4q@3 F4q@4 G4h@5 | E4q@3 F4q@4 G4h@5 |
@@ -157,6 +162,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'Melodia tradycyjna (Francja, XVIII w.)', license: 'opracowanie własne', changes: 'środkowa fraza w lewej ręce' },
     description: 'Ręce na zmianę: zwrotki gra prawa, środkową frazę lewa.',
     skills: ['ręce na zmianę', 'klucz basowy'],
     R: `C4q@1 C4q C4q D4q@2 | E4h@3 D4h@2 | C4q@1 E4q@3 D4q@2 D4q | C4w@1 |
@@ -178,6 +184,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'Melodia francuska „Ah! vous dirai-je, maman” (XVIII w.)', license: 'opracowanie własne' },
     description: 'Melodia, na której Mozart napisał 12 wariacji. Lewa ręka gra bas.',
     skills: ['ręce razem', 'skok o kwintę'],
     R: `C4q@1 C4q G4q@4 G4q | A4q@5 A4q G4h@4 | F4q@4 F4q E4q@3 E4q | D4q@2 D4q C4h@1 |
@@ -198,6 +205,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'Melodia tradycyjna (Anglia)', license: 'opracowanie własne' },
     description: 'Wesoła piosenka z rytmem punktowanym.',
     skills: ['rytm punktowany', 'ręce razem'],
     R: `G4q. A4e G4q F4q | E4q F4q G4h | D4q E4q F4h | E4q F4q G4h |
@@ -215,6 +223,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [6, 8],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'Melodia tradycyjna (E.O. Lyte, 1881)', license: 'opracowanie własne' },
     description: 'Kołyszące metrum 6/8 i skok o oktawę.',
     skills: ['metrum 6/8', 'oktawa'],
     R: `C4q.@1 C4q. | C4q D4e@2 E4q.@3 | E4q@3 D4e@2 E4q@3 F4e@4 | G4h.@5 |
@@ -233,6 +242,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 1,
     keyName: 'G-dur',
+    source: { ref: 'J.L. Pierpont, „Jingle Bells” (1857), refren', license: 'opracowanie własne', changes: 'transpozycja do G-dur, bas G–D' },
     description: 'Pozycja G w prawej ręce, bas G–D w lewej.',
     skills: ['pozycja G', 'ósemki', 'rytm punktowany'],
     R: `B4q@3 B4q B4h | B4q B4q B4h | B4q@3 D5q@5 G4q.@1 A4e@2 | B4w@3 |
@@ -252,6 +262,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [3, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'Melodia ludowa', license: 'opracowanie własne', changes: 'akordy C, F, G7 w lewej ręce' },
     description: 'Melodia w prawej ręce, trójdźwięki C, F i G7 w lewej.',
     skills: ['akordy C–F–G7', 'zmiana pozycji'],
     R: `G4q@3 E4h@1 | G4q@3 E4h@1 | G4q@3 A4e@4 G4e@3 F4e@2 E4e@1 | F4h.@2 |
@@ -274,6 +285,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [3, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'M.J. Hill, P. Hill, „Good Morning to All” (1893)', license: 'opracowanie własne' },
     description: 'Przedtakt i rytm punktowany; melodia sięga oktawy wyżej.',
     skills: ['przedtakt', 'rytm punktowany', 'zmiana pozycji'],
     R: `G4e. G4s | A4q G4q C5q | B4h G4e. G4s | A4q G4q D5q | C5h G4e. G4s |
@@ -291,6 +303,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [3, 4],
     keySig: 1,
     keyName: 'G-dur',
+    source: { ref: 'Melodia tradycyjna (Anglia)', license: 'opracowanie własne' },
     description: 'Tonacja G-dur z krzyżykiem przy F i przedtaktem.',
     skills: ['krzyżyk (Fis)', 'przedtakt', 'ósemki'],
     R: `D4q | G4q G4e A4e G4e F#4e | E4q C4q E4q | A4q A4e B4e A4e G4e | F#4q D4q F#4q |
@@ -308,6 +321,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'L. van Beethoven, IX Symfonia op. 125 (1824), temat finału', license: 'opracowanie własne', changes: 'akordy C i G7 w lewej ręce' },
     description: 'Ta sama melodia, ale z pełnymi akordami C i G7 w lewej ręce.',
     skills: ['akordy C–G7', 'ręce razem'],
     R: `E4q@3 E4q F4q@4 G4q@5 | G4q F4q E4q D4q@2 | C4q@1 C4q D4q E4q | E4q.@3 D4e@2 D4h |
@@ -332,7 +346,8 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [6, 8],
     keySig: 0,
     keyName: 'C-dur',
-    description: 'Kolęda w metrum 6/8. Prawa ręka wędruje od C1 do F2.',
+    source: { ref: 'F.X. Gruber, „Stille Nacht” (1818)', license: 'opracowanie własne', changes: 'transpozycja do C-dur, bas własny' },
+    description: 'Kolęda w metrum 6/8. Prawa ręka wędruje od C4 do F5.',
     skills: ['metrum 6/8', 'zmiany pozycji', 'rytm punktowany'],
     R: `G4q.@3 A4e@4 G4q@3 | E4h.@1 | G4q.@3 A4e@4 G4q@3 | E4h.@1 |
         D5h@5 D5q | B4h.@3 | C5h@4 C5q | G4h.@1 |
@@ -355,6 +370,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'Melodia tradycyjna (Francja, XVIII w.)', license: 'opracowanie własne', changes: 'kanon na dwie ręce' },
     description: 'Lewa ręka powtarza melodię dwa takty później — pierwsze prawdziwe dwugłosowe granie.',
     skills: ['niezależność rąk', 'kanon'],
     R: `C4q@1 D4q@2 E4q@3 C4q@1 | C4q D4q E4q C4q | E4q@3 F4q@4 G4h@5 | E4q F4q G4h |
@@ -372,6 +388,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [3, 4],
     keySig: 0,
     keyName: 'a-moll',
+    source: { ref: 'Melodia tradycyjna (Anglia, XVI w.)', license: 'opracowanie własne', changes: 'bas w całych taktach' },
     description: 'Tonacja a-moll z podwyższonymi stopniami Fis i Gis.',
     skills: ['tonacja molowa', 'krzyżyki', 'przedtakt'],
     R: `A4q |
@@ -396,7 +413,8 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 0,
     keyName: 'C-dur',
-    description: 'Słynny bas ostinato w lewej ręce i trzy pierwsze wariacje w prawej.',
+    source: { ref: 'J. Pachelbel, Kanon D-dur (ok. 1700)', license: 'opracowanie własne', changes: 'transpozycja do C-dur, temat i jedna wariacja' },
+    description: 'Słynny bas ostinato w lewej ręce, a w prawej temat i jedna wariacja w ćwierćnutach.',
     skills: ['ostinato', 'niezależność rąk', 'wariacje'],
     R: `E5h D5h | C5h B4h | A4h G4h | A4h B4h |
         C5h B4h | A4h G4h | F4h E4h | F4h G4h |
@@ -417,6 +435,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [3, 4],
     keySig: 1,
     keyName: 'G-dur',
+    source: { ref: 'Notatnik Anny Magdaleny Bach (1725), BWV Anh. 114 — wydanie Bach-Gesellschaft', license: 'domena publiczna', changes: 'bez powtórzeń' },
     description: 'Klasyk każdego ucznia: dwie części po 16 taktów (bez powtórzeń).',
     skills: ['ósemki', 'polifonia', 'G-dur i D-dur'],
     R: `D5q@5 G4e@1 A4e@2 B4e@3 C5e@4 | D5q@5 G4q@1 G4q | E5q@5 C5e@1 D5e@2 E5e@3 F#5e@4 | G5q@5 G4q@1 G4q |
@@ -446,6 +465,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: 0,
     keyName: 'C-dur',
+    source: { ref: 'J.S. Bach, Das Wohltemperierte Klavier I (1722), BWV 846 — wydanie Bach-Gesellschaft', license: 'domena publiczna' },
     description: 'Cały utwór zbudowany z jednego wzoru rozłożonych akordów — 35 taktów harmonii.',
     skills: ['szesnastki', 'rozłożone akordy', 'długie dźwięki w lewej ręce'],
     R: PRELUDE.R,
@@ -462,6 +482,7 @@ const CORE_SONGS: SongDef[] = [
     timeSig: [3, 8],
     keySig: 0,
     keyName: 'a-moll',
+    source: { ref: 'L. van Beethoven, Für Elise WoO 59 — wydanie Breitkopf & Härtel (1888)', license: 'domena publiczna', changes: 'części A i B, powtórzenia rozpisane' },
     description: 'Temat i pierwszy epizod, z powtórzeniami zapisanymi w całości.',
     skills: ['szesnastki', 'przekładanie rąk', 'pedał (opcjonalnie)'],
     R: `E5s D#5s | ${ELISE_A_R} A4q E5s D#5s | ${ELISE_A_R} A4e rs B4s C5s D5s |

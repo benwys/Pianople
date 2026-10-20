@@ -7,16 +7,20 @@ import { Logo, Mascot } from './ui/kit';
 import { MicChip, toggleMic } from './ui/MicChip';
 import { onToast, type ToastMsg } from './ui/toast';
 import { CalibrationScreen } from './ui/screens/CalibrationScreen';
+import { DrillScreen } from './ui/screens/DrillScreen';
 import { EarTrainingScreen } from './ui/screens/EarTrainingScreen';
 import { FreePlay } from './ui/screens/FreePlay';
+import { GlossaryScreen } from './ui/screens/GlossaryScreen';
 import { Home } from './ui/screens/Home';
 import { LessonScreen } from './ui/screens/LessonScreen';
 import { LibraryScreen } from './ui/screens/LibraryScreen';
 import { NoteQuizScreen } from './ui/screens/NoteQuizScreen';
 import { PathScreen } from './ui/screens/PathScreen';
+import { SightReadingScreen } from './ui/screens/SightReadingScreen';
 import { SettingsScreen } from './ui/screens/SettingsScreen';
 import { SongScreen } from './ui/screens/SongScreen';
 import { StatsScreen } from './ui/screens/StatsScreen';
+import { TechniqueScreen } from './ui/screens/TechniqueScreen';
 import { TrainingScreen } from './ui/screens/TrainingScreen';
 import { KitScreen } from './ui/screens/KitScreen';
 
@@ -41,7 +45,12 @@ function Screen({ first, second }: { first?: string; second?: string }) {
     case 'trening':
       if (second === 'nuty') return <NoteQuizScreen />;
       if (second === 'sluch') return <EarTrainingScreen />;
+      if (second === 'technika') return <TechniqueScreen />;
+      if (second === 'a-vista') return <SightReadingScreen />;
+      if (second === 'slowniczek') return <GlossaryScreen />;
       return <TrainingScreen />;
+    case 'cwiczenie':
+      return <DrillScreen id={second ?? ''} />;
     case 'dev':
       return import.meta.env.DEV ? <KitScreen /> : <Home />;
     default:
@@ -174,7 +183,7 @@ function ToastHost() {
 export function App() {
   const [first, second] = useRoute();
   const rail = hasRail(first, second);
-  const section = first === 'lekcja' ? 'sciezka' : first === 'utwor' ? 'biblioteka' : first === 'kalibracja' ? 'ustawienia' : (first ?? '');
+  const section = first === 'lekcja' ? 'sciezka' : first === 'utwor' ? 'biblioteka' : first === 'kalibracja' ? 'ustawienia' : first === 'cwiczenie' ? 'trening' : (first ?? '');
   return (
     <div className={`app ${rail ? 'has-rail' : ''}`}>
       {rail && <Rail section={section} />}

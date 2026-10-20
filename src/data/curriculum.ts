@@ -115,6 +115,7 @@ const CORE_STAGES: StageDef[] = [
       },
       {
         id: 's1-final',
+        plan: 'takty 1–4 → 5–8 → 9–12 (tu pierwszy dźwięk lewej ręki) → 13–16 → całość.',
         title: 'Oda do radości',
         kind: 'piece',
         intro:
@@ -192,6 +193,7 @@ const CORE_STAGES: StageDef[] = [
       },
       {
         id: 's2-final',
+        plan: 'frazy prawej ręki (takty 1–3 i 7–9) → frazy lewej (4–6 i 10–12) → całość, ręce na zmianę.',
         title: 'Wlazł kotek na płotek',
         kind: 'piece',
         intro:
@@ -268,6 +270,7 @@ const CORE_STAGES: StageDef[] = [
       },
       {
         id: 's3-final',
+        plan: 'zwrotka prawą ręką (takty 1–8) → środkowa fraza lewą (9–12) → całość z nut, bez podpisów.',
         title: 'W świetle księżyca',
         kind: 'piece',
         intro:
@@ -341,6 +344,7 @@ const CORE_STAGES: StageDef[] = [
       },
       {
         id: 's4-final',
+        plan: 'prawa ręka sama → lewa sama (C, F, G) → takty 1–4 razem → całość.',
         title: 'Mrugaj, gwiazdko',
         kind: 'piece',
         intro: 'Utwór końcowy: melodia w prawej ręce z sięgnięciem piątym palcem do A i bas C–F–G w lewej.',
@@ -418,6 +422,7 @@ const CORE_STAGES: StageDef[] = [
       },
       {
         id: 's5-final',
+        plan: 'refren prawą ręką w pozycji G → bas G–D lewą → takty 1–8 razem → całość.',
         title: 'Dzwonki sań',
         kind: 'piece',
         intro: 'Utwór końcowy: refren „Jingle Bells”. Prawa ręka zostaje w pozycji G, lewa gra bas G–D z jedną wycieczką do C.',
@@ -492,9 +497,10 @@ const CORE_STAGES: StageDef[] = [
       },
       {
         id: 's6-final',
+        plan: 'takty 1–8 → 9–16 → 17–24, każdy fragment najpierw prawą ręką, potem razem → całość.',
         title: 'Cicha noc',
         kind: 'piece',
-        intro: 'Utwór końcowy: kolęda w metrum 6/8 — liczymy „raz-dwa-trzy, cztery-pięć-sześć”. Prawa ręka kilka razy zmienia pozycję.',
+        intro: 'Utwór końcowy: kolęda w metrum 6/8 — liczymy sześć ósemek „raz-dwa-trzy, cztery-pięć-sześć”, a metronom stuka dwa razy w takcie: na „raz” i na „cztery”. Prawa ręka kilka razy zmienia pozycję.',
         song: 'cicha-noc',
         hands: 'both',
         labels: true,
@@ -561,6 +567,7 @@ const CORE_STAGES: StageDef[] = [
       },
       {
         id: 's7-final',
+        plan: 'same akordy lewej ręki (C, G7, F) → sama melodia → takty 1–8 razem → całość.',
         title: 'Sto lat',
         kind: 'piece',
         intro: 'Utwór końcowy: „Sto lat” z akordami C, F i G7 w lewej ręce — przyda się na każdych urodzinach!',
@@ -639,6 +646,7 @@ const CORE_STAGES: StageDef[] = [
       },
       {
         id: 's8-final',
+        plan: 'takty 1–8 każdą ręką osobno → 1–16 razem w 70% tempa → 17–32 tak samo → całość, potem tempo +5%.',
         title: 'Menuet G-dur',
         kind: 'piece',
         intro: 'Utwór końcowy kursu: cały Menuet G-dur, obie części po 16 taktów. Gratulacje — to już prawdziwa literatura fortepianowa!',

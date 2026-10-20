@@ -3,7 +3,8 @@
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: calc(var(--gap) * 1.6);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: var(--gap) calc(var(--gap) * 1.6);
 }
 
 .game {
@@ -26,6 +27,14 @@
 
 .game.leaf {
   --tone: var(--leaf-lt);
+}
+
+.game.pine {
+  --tone: var(--pine-lt);
+}
+
+.game.peach {
+  --tone: var(--peach);
 }
 
 @media (hover: hover) {
@@ -114,9 +123,15 @@
 }
 
 @media (max-height: 430px) {
+  /* cztery karty na niskim ekranie: opis zastępują znaczniki */
   .game-text {
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
+    display: none;
+  }
+
+  /* znaczniki, które się nie mieszczą, spadają do ukrytego drugiego wiersza zamiast być ucinane */
+  .game-tags {
+    max-height: calc(1.25rem + 2 * var(--bw));
+    overflow: hidden;
   }
 
   .game-title {

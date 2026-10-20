@@ -35,6 +35,19 @@ export interface SongDef {
   L?: string | string[];
   description?: string;
   skills?: string[];
+  /** Pochodzenie zapisu nut (wymagane w bibliotece wbudowanej). */
+  source?: SongSource;
+}
+
+export type SourceLicense = 'domena publiczna' | 'CC BY-SA 2.5' | 'CC BY-SA 3.0' | 'CC BY-SA 4.0' | 'opracowanie własne';
+
+/** Skąd pochodzą nuty: zbiór albo plik, z którego je przepisano, i jego licencja. Same kompozycje są w domenie publicznej. */
+export interface SongSource {
+  ref: string;
+  url?: string;
+  license: SourceLicense;
+  /** Zmiany w Pianople: transpozycja, uproszczenie, dopisany bas, skrót. */
+  changes?: string;
 }
 
 export interface Song extends SongDef {

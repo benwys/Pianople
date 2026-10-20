@@ -47,7 +47,7 @@ export function LessonScreen({ id }: { id: string }) {
       intro={{
         heading: lesson.title,
         text: (locked ? 'Ta lekcja jest jeszcze zablokowana — możesz ją przećwiczyć, ale najpierw zalicz poprzednią. ' : '') + lesson.intro,
-        tips: lesson.tips,
+        tips: [...(lesson.plan ? [`Plan pracy: ${lesson.plan}`] : []), ...(lesson.tips ?? [])],
         badge: lesson.kind === 'piece' ? `Utwór końcowy etapu ${stage.n}` : `Etap ${stage.n} · ćwiczenie ${idx + 1} z ${stage.lessons.length - 1}`,
       }}
       onResult={(r) => recordLesson(id, r)}

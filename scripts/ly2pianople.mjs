@@ -35,7 +35,7 @@ const DUR_NAMES = { 4: 'w', 2: 'h', 1: 'q', 0.5: 'e', 0.25: 's' };
 function isPitchToken(t) {
   if (!/^[a-g]/.test(t ?? '')) return false;
   let i = 1;
-  const m = /^(?:isis|eses|is|es|ss|ff|s|f)/.exec(t.slice(1));
+  const m = /^(?:isis|eses|ses|is|es|ss|ff|s|f)/.exec(t.slice(1));
   if (m) i += m[0].length;
   if (t[i] === '!' || t[i] === '?') i++;
   while (t[i] === "'" || t[i] === ',') i++;
@@ -623,9 +623,15 @@ class Parser {
     let acc = 0;
     let accName = '';
     const suffix = this.english ? ENGLISH : DUTCH;
-    // najdłuższy pasujący przyrostek
+    // najdłuższy pasujący przyrostek; po holendersku As i Es to „as”/„es”, a Asas i Eses to „ases”/„eses”
     const keys = Object.keys(suffix).sort((a, b) => b.length - a.length);
-    for (const k of keys) {
+    const short = !this.english && (letter === 'a' || letter === 'e') ? /^(ses|s)(?!is|es)/.exec(tok.slice(1)) : null;
+    if (short) {
+      acc = short[1] === 'ses' ? -2 : -1;
+      accName = acc === -2 ? 'bb' : 'b';
+      i += short[1].length;
+    }
+    for (const k of short ? [] : keys) {
       if (tok.startsWith(k, i)) {
         acc = suffix[k];
         accName = acc > 0 ? (acc === 2 ? '##' : '#') : acc < 0 ? (acc === -2 ? 'bb' : 'b') : '';

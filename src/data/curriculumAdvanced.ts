@@ -132,6 +132,7 @@ export const ADVANCED_STAGES: StageDef[] = [
       },
       {
         id: 's9-final',
+        plan: 'takty 1–16 razem w 70% tempa → 17–32 (melodia wyżej) osobno → całość, potem tempo +5%.',
         title: 'Greensleeves',
         kind: 'piece',
         intro:
@@ -230,10 +231,11 @@ export const ADVANCED_STAGES: StageDef[] = [
       },
       {
         id: 's10-final',
+        plan: 'sam bas ostinato → temat (takty 1–8) razem → wariacja (9–12) → całość.',
         title: 'Kanon',
         kind: 'piece',
         intro:
-          'Utwór końcowy etapu: cały uproszczony Kanon Pachelbela. Bas ostinato powtarza się przez większość utworu, a prawa ręka gra melodię i jej wariacje. Słuchaj powtarzającej się progresji i pozwól, żeby ręce oddychały razem.',
+          'Utwór końcowy etapu: uproszczony Kanon Pachelbela — temat i jedna wariacja. Bas ostinato powtarza się przez cały utwór, a prawa ręka gra melodię i jej odmianę. Słuchaj powtarzającej się progresji i pozwól, żeby ręce oddychały razem.',
         tips: ['Graj wolniej, jeśli bas i melodia zaczynają się rozpadać.', 'Ostatni akord to C-dur — przygotuj go wcześniej.'],
         song: 'kanon-pachelbel',
         hands: 'both',
@@ -312,6 +314,7 @@ export const ADVANCED_STAGES: StageDef[] = [
       },
       {
         id: 's11-final',
+        plan: 'po cztery takty w 60% tempa (1–4, 5–8…) → takty 1–19 → 20–35 → całość.',
         title: 'Preludium C-dur',
         kind: 'piece',
         intro:
@@ -426,6 +429,7 @@ export const ADVANCED_STAGES: StageDef[] = [
       },
       {
         id: 's12-final',
+        plan: 'temat A (takty 1–8) → część B z przekazaniem melodii osobno → A i B razem → całość bez przyspieszania.',
         title: 'Dla Elizy',
         kind: 'piece',
         intro:

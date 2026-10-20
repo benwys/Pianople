@@ -56,6 +56,26 @@ const EXPECTATIONS: Expectation[] = [
     bars: 25, pickup: 1, timeSig: [2, 2], keySig: 1, keyName: 'e-moll',
     firstR: [[59]], firstL: [[55, 59, 64], [52, 54, 59]], notesR: 77, notesL: 521,
   },
+  {
+    id: 'preludium-a-dur',
+    bars: 16, pickup: 1, timeSig: [3, 4], keySig: 3, keyName: 'A-dur',
+    firstR: [[64], [61, 70]], firstL: [[40]], notesR: 101, notesL: 66,
+  },
+  {
+    id: 'preludium-c-moll',
+    bars: 13, pickup: 0, timeSig: [4, 4], keySig: -3, keyName: 'c-moll',
+    firstR: [[55, 60, 63, 67], [55, 59]], firstL: [[36, 48]], notesR: 186, notesL: 100,
+  },
+  {
+    id: 'burgmuller-szczerosc',
+    bars: 38, pickup: 0, timeSig: [4, 4], keySig: 0, keyName: 'C-dur',
+    firstR: [[79], [75]], firstL: [[48, 52, 55]], notesR: 249, notesL: 159,
+  },
+  {
+    id: 'burgmuller-arabeska',
+    bars: 55, pickup: 0, timeSig: [2, 4], keySig: 0, keyName: 'a-moll',
+    firstR: [[69]], firstL: [[57, 60, 64]], notesR: 180, notesL: 300,
+  },
 ];
 
 function voicesOf(def: SongDef, hand: Hand): string[] {
@@ -88,8 +108,8 @@ function overlaps(def: SongDef): string[] {
 }
 
 describe('klasyka — transkrypcje z Mutopia', () => {
-  it('ma 7 utworów na poziomach 3–5, wyłącznie w kategorii klasyka', () => {
-    expect(CLASSICAL_SONGS).toHaveLength(7);
+  it('ma 11 utworów na poziomach 3–5, wyłącznie w kategorii klasyka', () => {
+    expect(CLASSICAL_SONGS).toHaveLength(11);
     for (const def of CLASSICAL_SONGS) {
       expect(def.category).toBe('klasyka');
       expect(def.level).toBeGreaterThanOrEqual(3);

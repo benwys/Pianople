@@ -1,5 +1,6 @@
 import { earTrainingStore } from '../../games/earTrainingStore';
 import { noteQuizStore } from '../../games/noteQuizStore';
+import { drillsStore } from '../../store/drills';
 import { go } from '../../router';
 import { useStore } from '../../store/store';
 import { Icon, type IconName } from '../Icons';
@@ -17,7 +18,7 @@ function Game({
   i,
 }: {
   icon: IconName;
-  tone: 'sea' | 'leaf';
+  tone: 'sea' | 'leaf' | 'pine' | 'peach';
   title: string;
   text: string;
   record: string;
@@ -56,9 +57,16 @@ export function TrainingScreen() {
   const ear = useStore(earTrainingStore);
   const quizBest = Math.max(0, ...Object.values(quiz.best).map((b) => b.score));
   const earBest = Math.max(0, ...Object.values(ear.best));
+  const drills = useStore(drillsStore);
+  const techDone = Object.values(drills.tech).filter((d) => d.stars > 0).length;
+  const sightPlays = Object.values(drills.levels).reduce((n, l) => n + l.plays, 0);
   return (
     <div className="screen training-screen">
-      <TopBar title="Trening" sub="Krótkie gry, które uzupełniają lekcje" />
+      <TopBar title="Trening" sub="Krótkie gry, które uzupełniają lekcje">
+        <button className="btn sm" onClick={() => go('/trening/slowniczek')}>
+          <Icon name="book" /> Słowniczek
+        </button>
+      </TopBar>
       <div className="games">
         <Game
           i={0}
@@ -79,6 +87,26 @@ export function TrainingScreen() {
           tags={['dźwięki', 'interwały', 'melodie']}
           record={earBest > 0 ? `Najlepiej: ${earBest}%` : 'Bez rekordu'}
           path="/trening/sluch"
+        />
+        <Game
+          i={2}
+          icon="hand"
+          tone="pine"
+          title="Technika"
+          text="Pozycje pięciopalcowe, gamy ze standardowym palcowaniem, przewroty, pasaże, kadencje i Hanon — w 14 tonacjach."
+          tags={['14 tonacji', 'gamy', 'pasaże']}
+          record={techDone > 0 ? `Zaliczone: ${techDone}` : 'Bez wyników'}
+          path="/trening/technika"
+        />
+        <Game
+          i={3}
+          icon="eye"
+          tone="peach"
+          title="A vista"
+          text="Za każdym razem nowa melodia albo rytm, dopasowane do etapu kursu. Czytasz z nut i grasz bez zatrzymywania."
+          tags={['5 poziomów', 'rytm', 'nowe nuty']}
+          record={sightPlays > 0 ? `Zagrane: ${sightPlays}` : 'Bez wyników'}
+          path="/trening/a-vista"
         />
       </div>
     </div>

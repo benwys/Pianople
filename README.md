@@ -85,7 +85,13 @@ i proponuje czułość, A4 i kompensację opóźnienia.
 - **Analiza wykonania** — po ćwiczeniu pasek skuteczności taktów, „Szczegóły” z tendencją rytmu (za wcześnie / za późno),
   najtrudniejszymi dźwiękami, wskazówkami i przyciskiem „Ćwicz takty X–Y”.
 - **Trening** — gra „Czytanie nut” (klucz wiolinowy i basowy, 5 poziomów, nauka adaptacyjna, odpowiedź graniem albo nazwą)
-  i „Trening słuchu” (powtórz dźwięk, interwały, echo melodii, dur czy moll).
+  i „Trening słuchu” (powtórz dźwięk, interwały, echo melodii, dur czy moll), a do tego ćwiczenia generowane
+  (`src/music/gen/`, deterministycznie z identyfikatora, więc wyniki zapisują się jak przy utworach):
+  - **Technika** — pozycje pięciopalcowe, gamy na jedną i dwie oktawy, ruch przeciwny, trójdźwięki z przewrotami,
+    pasaże, kadencja I–IV–I–V7–I i Hanon nr 1 w 14 tonacjach (8 durowych, 6 molowych), ze standardowym palcowaniem;
+  - **A vista** — za każdym razem nowa melodia do przeczytania z nut (5 poziomów powiązanych z etapami ścieżki)
+    i ćwiczenia rytmiczne (4 poziomy, od ćwierćnut do 6/8);
+  - **Słowniczek** — 48 pojęć (zapis nut, rytm i metrum, gamy i akordy, gra) z etapem, w którym pojawiają się na ścieżce.
 - **Statystyki** — czas ćwiczeń z 14 dni, dokładność z ostatnich sesji, najlepsze wyniki, 18 odznak,
   kopia zapasowa postępów (eksport/import JSON).
 - **Moje utwory** — import plików MIDI (wybór ścieżek i rąk, kwantyzacja, łuki przez kreski taktowe, do dwóch głosów na rękę).
@@ -107,16 +113,22 @@ i proponuje czułość, A4 i kompensację opóźnienia.
 | 11 | Akordy łamane, szesnastki, dwa głosy w lewej ręce | Preludium C-dur (Bach, BWV 846) |
 | 12 | Metrum 3/8, chromatyka E–Dis, przekazywanie melodii między rękami | Dla Elizy (Beethoven) |
 
-## Biblioteka — 34 utwory, 5 poziomów
+## Biblioteka — 47 utworów, 5 poziomów
 
 Poziomy: 1 Pierwsze kroki · 2 Początkujący · 3 Łatwy · 4 Średni · 5 Zaawansowany. W obrębie poziomu utwory są
 uszeregowane wg trudności 1–100 wyliczanej z nut (gęstość, akordy w jednej ręce, zmiany pozycji, znaki chromatyczne,
-zakres, najkrótsze wartości). Wszystkie utwory należą do domeny publicznej:
+zakres, najkrótsze wartości). Wszystkie kompozycje należą do domeny publicznej, a każdy utwór ma opisane źródło,
+licencję zapisu i wprowadzone zmiany (pole `source`, widoczne na ekranie utworu):
 
 - klasyka (`src/data/songs.ts`, `src/data/library/classical.ts`) — m.in. Menuety BWV Anh. 114, 115 i 116, Musette D-dur,
-  Menuet KV 2 Mozarta, Chorał poranny Czajkowskiego, Sonatina op. 36 nr 1 Clementiego, Preludia Bacha (C-dur)
-  i Chopina (e-moll), Dla Elizy — zapisane wg źródeł LilyPond z Mutopia Project (repetycje rozpisane);
-- piosenki ludowe, dziecięce i kolędy (`src/data/library/folk.ts`) — sprawdzone z zapisami nutowymi, źródła w komentarzach.
+  Menuet KV 2 Mozarta, Poranna modlitwa Czajkowskiego, Sonatina op. 36 nr 1 Clementiego, „Szczerość” i „Arabeska”
+  Burgmüllera (op. 100), Preludium C-dur Bacha, Preludia Chopina (e-moll, A-dur, c-moll), Dla Elizy — zapisane wg źródeł
+  LilyPond z Mutopia Project (repetycje rozpisane);
+- piosenki ludowe, dziecięce i kolędy (`src/data/library/folk.ts`) — m.in. Bóg się rodzi, Wśród nocnej ciszy, Gdy się
+  Chrystus rodzi, Dzisiaj w Betlejem, Jezus malusieńki i mazurek „Uciekła mi przepióreczka”, przepisane z zapisów
+  w polskiej Wikipedii (CC BY-SA 4.0) z własnym basem.
+
+Pełna lista źródeł i licencji: [docs/tresci.md](docs/tresci.md).
 
 Nowe utwory z LilyPond można przygotować konwerterem (podzbiór składni, bez zależności):
 
