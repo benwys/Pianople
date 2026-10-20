@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useMemo, useState } from 'react';
 import type { EngineResult, ExerciseEngine } from '../engine/ExerciseEngine';
 import { analyzeRun, troubleName, type BarAnalysis, type RunAnalysis, type TimingAnalysis } from '../engine/analysis';
 import type { NamingSystem } from '../music/theory';
 import { settingsStore } from '../store/settings';
 import { useStore } from '../store/store';
 import { Icon } from './Icons';
+import { Empty, Sheet, Tabs } from './kit';
 import './results.css';
 
 export interface ResultsDetailsProps {
@@ -15,11 +15,13 @@ export interface ResultsDetailsProps {
   onPracticeBars?: (fromBar: number, toBar: number) => void;
 }
 
-/** Poniżej tylu ocenionych nut szczegóły tylko zaśmiecają dialog. */
+/** Poniżej tylu ocenionych nut szczegóły tylko zaśmiecają okno. */
 const MIN_GRADED = 4;
 /** Zakres wskaźnika tempa: całe okno zaliczenia nuty (±300 ms). */
 const GAUGE_MS = 300;
 const BIAS_MS = 35;
+
+type Tab = 'bars' | 'timing' | 'notes' | 'tips';
 
 function barClass(accuracy: number): string {
   if (accuracy >= 0.95) return 'rd-ok';
@@ -51,8 +53,7 @@ function TimingGauge({ timing }: { timing: TimingAnalysis }) {
   const abs = Math.round(Math.abs(timing.meanMs));
   const verdict = abs < BIAS_MS ? 'praktycznie równo' : timing.meanMs > 0 ? 'za późno' : 'za wcześnie';
   return (
-    <section className="rd-sec">
-      <h3>Wyczucie tempa</h3>
+    <div className="rd-timing">
       <div className="rd-gauge" aria-hidden="true">
         <span className="rd-gauge-band" style={{ left: `${bandFrom}%`, width: `${Math.max(1.5, bandTo - bandFrom)}%` }} />
         <span className="rd-gauge-zero" />
@@ -70,7 +71,7 @@ function TimingGauge({ timing }: { timing: TimingAnalysis }) {
         Rozrzut ±{Math.round(timing.sdMs)} ms · {Math.round(timing.earlyShare * 100)}% za wcześnie · {Math.round(timing.lateShare * 100)}% za późno ·{' '}
         {timing.n} {timing.n === 1 ? 'uderzenie' : timing.n < 5 ? 'uderzenia' : 'uderzeń'}
       </p>
-    </section>
+    </div>
   );
 }
 
@@ -87,24 +88,25 @@ function DetailsSheet({
 }) {
   const { bars, timing, troubleNotes, tips, worstRange } = analysis;
   const practice = worstRange && onPracticeBars ? worstRange : null;
-  return createPortal(
-    <div className="rd-sheet">
-      <div className="rd-panel" role="dialog" aria-modal="true" aria-labelledby="rd-sheet-title">
-        <div className="rd-head">
-          <h2 id="rd-sheet-title">Szczegóły wykonania</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Zamknij szczegóły">
-            <Icon name="close" />
-          </button>
-        </div>
-        <div className="rd-body scroll">
-          <section className="rd-sec">
-            <h3>Skuteczność w taktach</h3>
-            <div className="rd-bars">
-              {bars.map((row) => (
-                <div className="rd-bar" key={row.bar} title={barTitle(row)}>
-                  <span className={`rd-bar-cell ${barClass(row.accuracy)}`} aria-label={barTitle(row)} role="img" />
-                  <span className="rd-bar-num">{row.bar}</span>
-                </div>
+  const [tab, setTab] = useState<Tab>('bars');
+  const tabs: { v: Tab; label: string; icon: 'flag' | 'metronome' | 'notes' | 'bulb' }[] = [
+    { v: 'bars', label: 'Takty', icon: 'flag' },
+    ...(timing ? [{ v: 'timing' as Tab, label: 'Rytm', icon: 'metronome' as const }] : []),
+    { v: 'notes', label: 'Dźwięki', icon: 'notes' },
+    ...(tips.length ? [{ v: 'tips' as Tab, label: 'Rady', icon: 'bulb' as const }] : []),
+  ];
+  const dense = bars.length > 48;
+  return (
+    <Sheet title="Szczegóły wykonania" onClose={onClose} fixed className="rd-sheet">
+      <Tabs tabs={tabs} value={tab} onChange={setTab} label="Szczegóły" />
+      <div className="panel tab-panel rd-panel">
+        {tab === 'bars' && (
+          <div className="rd-pane" key="bars">
+            <div className={`rd-bars ${dense ? 'dense' : ''}`}>
+              {bars.map((row, i) => (
+                <span key={row.bar} className={`rd-bar ${barClass(row.accuracy)}`} title={barTitle(row)} aria-label={barTitle(row)} role="img" style={{ ['--i' as string]: Math.min(i, 40) }}>
+                  {!dense && <b>{row.bar}</b>}
+                </span>
               ))}
             </div>
             <p className="rd-legend">
@@ -121,16 +123,19 @@ function DetailsSheet({
                 <i className="rd-dot rd-bad" />&lt;60%
               </span>
             </p>
-          </section>
-
-          {timing && <TimingGauge timing={timing} />}
-
-          <section className="rd-sec">
-            <h3>Najtrudniejsze dźwięki</h3>
+          </div>
+        )}
+        {tab === 'timing' && timing && (
+          <div className="rd-pane" key="timing">
+            <TimingGauge timing={timing} />
+          </div>
+        )}
+        {tab === 'notes' && (
+          <div className="rd-pane" key="notes">
             {troubleNotes.length ? (
               <ul className="rd-troubles">
-                {troubleNotes.map((t) => (
-                  <li key={t.midi}>
+                {troubleNotes.slice(0, 6).map((t, i) => (
+                  <li key={t.midi} className="enter" style={{ ['--i' as string]: i }}>
                     <span className="rd-trouble-name">{troubleName(t, naming)}</span>
                     <span className="rd-trouble-meta">
                       {[t.misses ? `pominięcia: ${t.misses}` : '', t.wrong ? `pomyłki: ${t.wrong}` : ''].filter(Boolean).join(' · ')}
@@ -139,67 +144,61 @@ function DetailsSheet({
                 ))}
               </ul>
             ) : (
-              <p className="rd-empty">Brak powtarzających się problemów.</p>
+              <Empty mood="happy" title="Bez powtarzających się błędów">
+                Żaden dźwięk nie sprawiał kłopotu.
+              </Empty>
             )}
-          </section>
-
-          {tips.length > 0 && (
-            <section className="rd-sec">
-              <h3>Co poprawić</h3>
-              <ul className="rd-tips">
-                {tips.map((tip) => (
-                  <li key={tip}>{tip}</li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </div>
-        {practice && (
-          <div className="rd-foot">
-            <button
-              className="btn primary big"
-              onClick={() => {
-                onClose();
-                onPracticeBars?.(practice.fromBar, practice.toBar);
-              }}
-            >
-              {practice.fromBar === practice.toBar ? `Ćwicz takt ${practice.fromBar}` : `Ćwicz takty ${practice.fromBar}–${practice.toBar}`}
-            </button>
+          </div>
+        )}
+        {tab === 'tips' && (
+          <div className="rd-pane" key="tips">
+            <ul className="rd-tips">
+              {tips.slice(0, 4).map((tip, i) => (
+                <li key={tip} className="enter" style={{ ['--i' as string]: i }}>
+                  {tip}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>
-    </div>,
-    document.body,
+      {practice && (
+        <div className="rd-foot">
+          <span className="rd-foot-text">Najsłabszy fragment:</span>
+          <button
+            className="btn primary"
+            onClick={() => {
+              onClose();
+              onPracticeBars?.(practice.fromBar, practice.toBar);
+            }}
+          >
+            <Icon name="loop" />
+            {practice.fromBar === practice.toBar ? `Ćwicz takt ${practice.fromBar}` : `Ćwicz takty ${practice.fromBar}–${practice.toBar}`}
+          </button>
+        </div>
+      )}
+    </Sheet>
   );
 }
 
-/** Szczegółowa analiza wykonania pod podsumowaniem ćwiczenia. */
+/** Pasek taktów pod podsumowaniem ćwiczenia + okno ze szczegółową analizą. */
 export function ResultsDetails(props: ResultsDetailsProps) {
   const settings = useStore(settingsStore);
   const [open, setOpen] = useState(false);
   const analysis = useMemo(() => analyzeRun(props.engine, { naming: settings.naming }), [props.engine, settings.naming]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
-
   if (props.result.hits + props.result.missed < MIN_GRADED) return null;
 
   return (
     <div className="rd-summary">
-      <span className="rd-cap">Takty</span>
+      <span className="label">Takty</span>
       <div className="rd-strip">
-        {analysis.bars.map((row) => (
-          <span key={row.bar} className={`rd-cell ${barClass(row.accuracy)}`} title={barTitle(row)} aria-label={barTitle(row)} role="img" />
+        {analysis.bars.map((row, i) => (
+          <span key={row.bar} className={`rd-cell ${barClass(row.accuracy)}`} title={barTitle(row)} aria-label={barTitle(row)} role="img" style={{ ['--i' as string]: Math.min(i, 30) }} />
         ))}
       </div>
-      <button className="btn ghost rd-more" onClick={() => setOpen(true)} aria-label="Pokaż szczegóły wykonania">
-        <Icon name="info" /> Szczegóły
+      <button className="btn sm ghost rd-more" onClick={() => setOpen(true)} aria-label="Pokaż szczegóły wykonania">
+        <Icon name="search" /> Szczegóły
       </button>
       {open && <DetailsSheet analysis={analysis} naming={settings.naming} onClose={() => setOpen(false)} onPracticeBars={props.onPracticeBars} />}
     </div>

@@ -3,6 +3,7 @@
 Asystent nauki gry na pianinie. Telefon stoi poziomo na pulpicie pianina, słucha przez mikrofon,
 pokazuje w czasie rzeczywistym wciskane klawisze i prowadzi przez ćwiczenia — od środkowego C do „Dla Elizy”.
 Działa też na laptopie (wersja pokazowa: klawiatura komputera, mysz, pianino USB-MIDI albo tryb „Pokaz”).
+Prowadzi Pino — pikselowy ananas (Pianople to prawie *pineapple*).
 
 ## Uruchomienie
 
@@ -35,6 +36,29 @@ gry, import MIDI, układ pięciolinii, statystyki):
 npm test
 ```
 
+## Wygląd: „papier i tusz”
+
+Interfejs wygląda jak analogowe urządzenie narysowane pikselem: kremowy papier z fakturą, brązowy tusz, twarde
+cienie i wciskane przyciski, przerywane ramki z etykietami, wyświetlacze z kropek, pokrętła i przełączniki
+segmentowe; ananasowy żółty to kolor głównej akcji. Każdy ekran mieści się w oknie **bez przewijania**
+(listy są stronicowane — przeciąganie palcem, strzałki, kółko myszy), a ekrany przechodzą płynnie (View Transitions).
+Układ jest dopasowany do iPhone'a 14 w poziomie (844 × 390 z wcięciami) i laptopa (~1745 × 950); rozmiar bazowy
+skaluje się płynnie od 14 do 19 px.
+
+Ikona aplikacji i logo w szynie to pikselowe urządzenie z ekranem i klawiszami; Start wygląda jak jego przedni
+panel (Pino w wyświetlaczu LCD, wskaźnik wychyłowy dziennego celu, liczniki mechaniczne). Ikony generuje
+`npm run icons` (`scripts/make-icons.mjs`, wymaga `rsvg-convert`).
+
+Zasady, paleta, kroje i komponenty: [docs/design-system.md](docs/design-system.md). Komponenty są w `src/ui/kit/`,
+kolory canvasów w `src/ui/theme.ts`, galeria komponentów w trybie deweloperskim pod `#/dev/kit`.
+Kroje: Tiny5 (etykiety), Sometype Mono (tekst), Doto (wyświetlacze) — wszystkie na licencji SIL OFL, dołączone
+przez `@fontsource`. Ikony: [pixelarticons](https://github.com/halfmage/pixelarticons) (MIT) plus kilka własnych;
+po zmianach w `scripts/build-icons.mjs`:
+
+```bash
+node scripts/build-icons.mjs
+```
+
 ## Jak to działa
 
 | Warstwa | Plik | Rola |
@@ -45,7 +69,7 @@ npm test
 | Silnik ćwiczeń | `src/engine/ExerciseEngine.ts` | tryb „czekaj na mnie” i „w tempie”, ocena czasu (±80/160/300 ms), gwiazdki |
 | Nuty | `src/music/notation.ts` | zwięzły zapis: `E4q E4q F4q G4q \| [C3 E3 G3]h.@5,3,1` (walidacja długości taktów) |
 | Analiza | `src/engine/analysis.ts` | skuteczność w taktach, tendencja rytmu, najtrudniejsze dźwięki, wskazówki |
-| Widok | `src/ui/render/*.ts` | canvas: spadające nuty z efektami trafień i pozycją dłoni, pięciolinia z belkami, pauzami, łukami i dwoma głosami |
+| Widok | `src/ui/render/*.ts` | canvas: spadające nuty jak wycinanki z papieru, pikselowe efekty trafień i pozycja dłoni, pięciolinia z belkami, pauzami, łukami i dwoma głosami |
 | Gry | `src/games/*.ts` | czytanie nut i trening słuchu (czysta logika, testowana w Node) |
 | Import | `src/music/midifile.ts`, `midiToSong.ts` | parser plików MIDI, kwantyzacja i zamiana na zapis nut |
 

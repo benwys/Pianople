@@ -12,7 +12,9 @@ import {
   emptyStats,
   keyboardRange,
   levelDef,
+  levelRange,
   noteLabel,
+  notesForLevel,
   pickNote,
   summarize,
   updateWeights,
@@ -27,16 +29,18 @@ import {
 import { bestFor, noteQuizStore, recordBest, saveWeights, weightsFor } from '../../games/noteQuizStore';
 import { input, type InputSource } from '../../input/InputHub';
 import type { Level } from '../../music/types';
-import type { NamingSystem } from '../../music/theory';
+import { noteName, type NamingSystem } from '../../music/theory';
 import { goUp } from '../../router';
 import { recordPractice } from '../../store/progress';
 import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
 import { useWakeLock } from '../hooks';
 import { Icon } from '../Icons';
-import { MicChip } from '../MicChip';
-import { COLORS, drawPiano, hitTest, layoutKeys, type KeyLayout } from '../render/piano';
+import { Mascot, Seg, Sheet, Toggle, TopBar } from '../kit';
+import { MicChip, useMicState } from '../MicChip';
+import { drawPiano, hitTest, layoutKeys, type KeyLayout } from '../render/piano';
 import { drawQuizStaff } from '../render/quizStaff';
+import { alpha, PLAY } from '../theme';
 import '../noteQuiz.css';
 
 type Phase = 'setup' | 'playing' | 'done';
@@ -44,6 +48,7 @@ type Phase = 'setup' | 'playing' | 'done';
 interface Feedback {
   correct: boolean;
   label: string;
+  note: QuizNote;
   flash: { midi: number; color: string; t: number } | null;
   highlight: QuizNote | null;
 }
@@ -54,10 +59,15 @@ interface SessionSummary extends QuizSummary {
   timeUp: boolean;
 }
 
-const CLEFS: { v: ClefSetting; label: string }[] = [
-  { v: 'treble', label: 'Wiolinowy' },
-  { v: 'bass', label: 'Basowy' },
-  { v: 'both', label: 'Oba' },
+interface NamePick {
+  letter: number;
+  acc: number;
+}
+
+const CLEFS: { v: ClefSetting; label: string; title: string }[] = [
+  { v: 'treble', label: 'Wiolinowy', title: 'Klucz wiolinowy' },
+  { v: 'bass', label: 'Basowy', title: 'Klucz basowy' },
+  { v: 'both', label: 'Oba', title: 'Oba klucze na zmianę' },
 ];
 const CLEF_LABEL: Record<ClefSetting, string> = { treble: 'Wiolinowy', bass: 'Basowy', both: 'Oba klucze' };
 const LEVELS: Level[] = [1, 2, 3, 4, 5];
@@ -67,9 +77,9 @@ const MODES: { v: QuizMode; label: string; title: string }[] = [
 ];
 const LETTERS = [0, 1, 2, 3, 4, 5, 6];
 const ACCIDENTALS: { v: number; label: string; name: string }[] = [
+  { v: -1, label: '♭', name: 'Bemol' },
   { v: 0, label: '♮', name: 'Kasownik' },
   { v: 1, label: '♯', name: 'Krzyżyk' },
-  { v: -1, label: '♭', name: 'Bemol' },
 ];
 
 function fmt1(n: number): string {
@@ -81,18 +91,52 @@ function formatTime(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+function rangeText(level: Level, clef: QuizClef, naming: NamingSystem): string {
+  const [lo, hi] = levelRange(level, clef);
+  const name = (midi: number) => noteName(midi, { system: naming, octave: true });
+  return `${name(lo)}–${name(hi)}`;
+}
+
+function levelTitle(level: Level, clef: ClefSetting, naming: NamingSystem): string {
+  if (clef === 'both') {
+    return `Poziom ${level}: wiolinowy ${rangeText(level, 'treble', naming)}, basowy ${rangeText(level, 'bass', naming)}`;
+  }
+  return `Poziom ${level}: ${rangeText(level, clef, naming)}`;
+}
+
+function HudStat({ value, label, title }: { value: string | number; label: string; title: string }) {
+  return (
+    <div className="stat" title={title}>
+      <b>{value}</b>
+      <span>{label}</span>
+    </div>
+  );
+}
+
+function Source({ icon, label, on, title }: { icon: string; label: string; on: boolean; title: string }) {
+  return (
+    <span className={`nq-source ${on ? 'on' : ''}`} title={title}>
+      <Icon name={icon} />
+      <span>{label}</span>
+    </span>
+  );
+}
+
 export function NoteQuizScreen() {
   const settings = useStore(settingsStore);
   const quizState = useStore(noteQuizStore);
+  const micState = useMicState();
   const [phase, setPhase] = useState<Phase>('setup');
   const [cfg, setCfg] = useState<QuizConfig>({ clef: 'treble', level: 1, mode: 'training', answer: 'instrument' });
   const [question, setQuestion] = useState<QuizNote | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [picked, setPicked] = useState<NamePick | null>(null);
   const [stats, setStats] = useState<QuizStats>(emptyStats);
   const [summary, setSummary] = useState<SessionSummary | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [selectedAcc, setSelectedAcc] = useState(0);
   const [anyOctave, setAnyOctave] = useState(() => noteQuizStore.get().lastSource === 'mic');
+  const [midiCount, setMidiCount] = useState(input.midiInputs.length);
 
   const phaseRef = useRef<Phase>('setup');
   const cfgRef = useRef(cfg);
@@ -124,11 +168,14 @@ export function NoteQuizScreen() {
     questionRef.current = note;
     questionAtRef.current = performance.now();
     feedbackRef.current = false;
+    setFeedback(null);
+    setPicked(null);
+    setSelectedAcc(0);
     setQuestion(note);
   }, []);
 
   const handleAnswer = useCallback(
-    (correct: boolean, answerMidi?: number) => {
+    (correct: boolean, answerMidi?: number, pick?: NamePick) => {
       if (feedbackRef.current || phaseRef.current !== 'playing') return;
       const q = questionRef.current;
       if (!q) return;
@@ -140,16 +187,17 @@ export function NoteQuizScreen() {
       setStats(nextStats);
       const level = cfgRef.current.level;
       saveWeights(q.clef, level, updateWeights(weightsFor(q.clef, level), q, correct, response));
-      setSelectedAcc(0);
+      setPicked(pick ?? null);
       setFeedback({
         correct,
         label,
+        note: q,
         flash: correct
-          ? { midi: q.midi, color: COLORS.ok, t: audio.now() }
+          ? { midi: q.midi, color: PLAY.ok, t: audio.now() }
           : answerMidi !== undefined
-            ? { midi: answerMidi, color: COLORS.bad, t: audio.now() }
+            ? { midi: answerMidi, color: PLAY.bad, t: audio.now() }
             : null,
-        highlight: correct ? null : q,
+        highlight: !correct || cfgRef.current.answer === 'name' ? q : null,
       });
       window.clearTimeout(feedbackTimerRef.current);
       feedbackTimerRef.current = window.setTimeout(() => {
@@ -182,6 +230,7 @@ export function NoteQuizScreen() {
     }
     setSummary({ ...base, best, isRecord, timeUp });
     setFeedback(null);
+    setPicked(null);
     setPhase('done');
     audio.setExpected([]);
   }, []);
@@ -202,6 +251,7 @@ export function NoteQuizScreen() {
     setStats(st);
     setSummary(null);
     setFeedback(null);
+    setPicked(null);
     setSelectedAcc(0);
     setElapsed(0);
     recordedRef.current = false;
@@ -225,6 +275,8 @@ export function NoteQuizScreen() {
     questionRef.current = null;
     setQuestion(null);
     setFeedback(null);
+    setPicked(null);
+    setSelectedAcc(0);
     setSummary(null);
     setPhase('setup');
   }, []);
@@ -249,16 +301,23 @@ export function NoteQuizScreen() {
     });
   }, [handleAnswer]);
 
+  // lista urządzeń MIDI (wskaźnik źródła w trybie „na instrumencie”)
+  useEffect(() => {
+    const sync = () => setMidiCount(input.midiInputs.length);
+    sync();
+    return input.onMidiChange(sync);
+  }, []);
+
   // zegar rundy „Na czas”
   useEffect(() => {
-    if (phase !== 'playing') return;
+    if (phase !== 'playing' || cfg.mode !== 'timed') return;
     const id = window.setInterval(() => {
       const seconds = (performance.now() - startedAtRef.current) / 1000;
       setElapsed(seconds);
-      if (cfgRef.current.mode === 'timed' && seconds >= TIMED_SECONDS) finishSession(true);
+      if (seconds >= TIMED_SECONDS) finishSession(true);
     }, 200);
     return () => window.clearInterval(id);
-  }, [phase, finishSession]);
+  }, [phase, cfg.mode, finishSession]);
 
   // mikrofon dostaje cel, dopóki nuta (bez odpowiedzi) jest na pięciolinii
   useEffect(() => {
@@ -286,34 +345,39 @@ export function NoteQuizScreen() {
   const total = stats.correct + stats.wrong;
   const best = quizState.best[bestKey(cfg.clef, cfg.level, cfg.mode)]?.score ?? 0;
   const timeLeft = Math.max(0, TIMED_SECONDS - elapsed);
+  const lowTime = cfg.mode === 'timed' && timeLeft <= 10;
 
   const handleName = (letter: number) => {
     if (feedbackRef.current || phaseRef.current !== 'playing') return;
     const q = questionRef.current;
     if (!q) return;
-    handleAnswer(checkNameAnswer(q, letter, cfgRef.current.level >= 5 ? selectedAcc : 0));
+    const acc = cfgRef.current.level >= 5 ? selectedAcc : 0;
+    handleAnswer(checkNameAnswer(q, letter, acc), undefined, { letter, acc });
   };
 
   const cfgSub = `${CLEF_LABEL[cfg.clef]} · poziom ${cfg.level} · ${cfg.mode === 'timed' ? 'Na czas' : 'Trening'}`;
-  const noteColor = feedback ? (feedback.correct ? COLORS.ok : COLORS.bad) : undefined;
+  const noteColor = feedback ? (feedback.correct ? PLAY.ok : PLAY.bad) : undefined;
+  const answerAcc = cfg.level >= 5 ? selectedAcc : 0;
+  const micOn = micState === 'on';
+  const micTitle =
+    micState === 'on'
+      ? 'Mikrofon nasłuchuje'
+      : micState === 'starting'
+        ? 'Włączam mikrofon…'
+        : micState === 'off'
+          ? 'Mikrofon wyłączony'
+          : 'Mikrofon niedostępny';
 
   return (
     <div className="screen nq-screen">
-      <div className="topbar">
-        <button className="icon-btn" onClick={() => goUp('/trening')} aria-label="Wróć">
-          <Icon name="back" />
-        </button>
-        <div className="titles">
-          <h1>Czytanie nut</h1>
-          <div className="sub">{phase === 'setup' ? 'Zobacz nutę, zagraj ją' : cfgSub}</div>
-        </div>
+      <TopBar title="Czytanie nut" sub={phase === 'setup' ? 'Zobacz nutę, zagraj ją' : cfgSub} onBack={() => goUp('/trening')}>
         {phase === 'playing' && (
           <button className="icon-btn" onClick={() => finishSession(false)} aria-label="Zakończ rundę" title="Zakończ rundę">
             <Icon name="close" />
           </button>
         )}
         <MicChip compact />
-      </div>
+      </TopBar>
 
       {phase === 'setup' && (
         <SetupPanel
@@ -322,115 +386,115 @@ export function NoteQuizScreen() {
           anyOctave={anyOctave}
           setAnyOctave={setOctave}
           best={best}
+          naming={settings.naming}
           onStart={startSession}
         />
       )}
 
       {phase !== 'setup' && (
         <div className="nq-play">
-          <div className="nq-main">
-            <div className={`nq-staff-pane ${feedback ? (feedback.correct ? 'ok' : 'bad') : ''}`}>
-              <StaffCanvas clef={keyboardClef} note={question} color={noteColor} />
+          <div className="nq-board">
+            <section className={`panel nq-staff-pane ${feedback ? (feedback.correct ? 'ok' : 'bad') : ''}`} aria-label="Pięciolinia">
+              <StaffCanvas
+                clef={keyboardClef}
+                note={question}
+                color={noteColor}
+                label={feedback ? `Nuta ${feedback.label}` : 'Pięciolinia z nutą do odczytania'}
+              />
               {feedback && (
-                <p className={`nq-note-name ${feedback.correct ? 'ok' : 'bad'}`}>
-                  {feedback.correct ? 'Dobrze! ' : 'Poprawna: '}
+                <span key={`${feedback.note.step}:${feedback.note.spelling.acc}:${feedback.correct ? 'ok' : 'bad'}`} className={`tag nq-reveal ${feedback.correct ? 'leaf' : 'tomato'}`}>
                   {feedback.label}
-                </p>
+                </span>
               )}
-            </div>
+            </section>
 
             <div className="nq-answer">
               <div className="nq-hud">
-                <span className="nq-pill" title="Punkty">
-                  Pkt <b>{stats.score}</b>
-                </span>
-                <span className="nq-pill" title="Seria poprawnych odpowiedzi">
-                  Seria <b>{stats.streak}</b>
-                </span>
-                <span className="nq-pill" title="Skuteczność">
-                  Celność <b>{total > 0 ? `${Math.round(accuracy(stats) * 100)}%` : '—'}</b>
-                </span>
-                <span className="nq-pill" title="Średni czas odpowiedzi">
-                  Śr. <b>{total > 0 ? `${fmt1(averageResponse(stats))} s` : '—'}</b>
-                </span>
-                {cfg.mode === 'timed' && (
-                  <span className="nq-pill" title="Pozostały czas">
-                    Czas <b>{formatTime(timeLeft)}</b>
-                  </span>
-                )}
+                <HudStat value={stats.score} label="pkt" title="Punkty" />
+                <HudStat value={stats.streak} label="seria" title="Seria poprawnych odpowiedzi" />
+                <HudStat value={total > 0 ? `${Math.round(accuracy(stats) * 100)}%` : '—'} label="celność" title="Skuteczność" />
+                <HudStat value={total > 0 ? `${fmt1(averageResponse(stats))} s` : '—'} label="śr. czas" title="Średni czas odpowiedzi" />
+              </div>
+
+              {cfg.mode === 'timed' && (
+                <div className={`nq-clock ${lowTime ? 'low' : ''}`} role="timer" aria-label={`Pozostało ${formatTime(timeLeft)}`}>
+                  <span className="label">pozostały czas</span>
+                  <span className="lcd">{formatTime(timeLeft)}</span>
+                </div>
+              )}
+
+              <div className={`nq-status ${feedback ? (feedback.correct ? 'ok' : 'bad') : ''}`} role="status" aria-live="polite">
+                {feedback ? (feedback.correct ? 'Dobrze!' : `Poprawna: ${feedback.label}`) : cfg.answer === 'instrument' ? 'Zagraj nutę' : 'Jaka to nuta?'}
               </div>
 
               {cfg.answer === 'instrument' ? (
                 <>
-                  <div className={`nq-hint ${feedback ? (feedback.correct ? 'ok' : 'bad') : ''}`} role="status" aria-live="polite">
-                    {feedback ? (feedback.correct ? 'Dobrze!' : `Poprawna: ${feedback.label}`) : 'Zagraj nutę na pianinie'}
+                  <p className="nq-status-sub clamp-2 nq-instrument-sub">
+                    {feedback && !feedback.correct ? 'Dobra odpowiedź jest podświetlona na klawiaturze.' : 'Mikrofon, MIDI albo klawiatura ekranowa.'}
+                  </p>
+                  <div className="nq-sources" role="group" aria-label="Źródła odpowiedzi">
+                    <Source icon={micOn ? 'mic' : 'micOff'} label="Mikrofon" on={micOn} title={micTitle} />
+                    <Source icon="usb" label={midiCount > 1 ? `MIDI ${midiCount}` : 'MIDI'} on={midiCount > 0} title={midiCount > 0 ? `MIDI: ${input.midiInputs.join(', ')}` : 'MIDI — brak urządzenia'} />
+                    <Source
+                      icon="keys"
+                      label="Ekran"
+                      on={quizState.lastSource === 'touch' || quizState.lastSource === 'keyboard'}
+                      title="Klawiatura ekranowa i klawiatura komputera"
+                    />
                   </div>
-                  <div className="nq-sub">Mikrofon · MIDI · klawiatura ekranowa</div>
-                  <button className={`nq-any ${anyOctave ? 'on' : ''}`} onClick={() => setOctave(!anyOctave)} aria-pressed={anyOctave}>
-                    <Icon name={anyOctave ? 'check' : 'minus'} /> Dowolna oktawa
-                  </button>
-                  <div className="nq-spacer" />
-                  {feedback && !feedback.correct && (
-                    <div className="nq-sub">
-                      Dobra odpowiedź jest podświetlona na klawiaturze. Następna nuta za chwilę…
-                    </div>
-                  )}
+                  <Coach mode="instrument" />
+                  <div className="nq-instrument-foot">
+                    <Toggle on={anyOctave} onChange={setOctave} label="Dowolna oktawa" title="Liczy się nazwa dźwięku, nie oktawa" />
+                    <span className="nq-foot-hint">przy mikrofonie</span>
+                  </div>
                 </>
               ) : (
-                <>
-                  <div className={`nq-hint ${feedback ? (feedback.correct ? 'ok' : 'bad') : ''}`} role="status" aria-live="polite">
-                    {feedback ? (feedback.correct ? 'Dobrze!' : `Poprawna: ${feedback.label}`) : 'Wybierz nazwę nuty'}
-                  </div>
+                <div className="nq-name">
+                  <Coach mode="name" />
                   {cfg.level >= 5 && (
-                    <div className="nq-acc-row" role="group" aria-label="Znak chromatyczny">
-                      {ACCIDENTALS.map((a) => (
-                        <button
-                          key={a.v}
-                          className={selectedAcc === a.v ? 'on' : ''}
-                          onClick={() => setSelectedAcc(a.v)}
-                          aria-pressed={selectedAcc === a.v}
-                          aria-label={a.name}
-                          title={a.name}
-                          disabled={!!feedback}
-                        >
-                          {a.label}
-                        </button>
-                      ))}
+                    <div className="nq-acc-row">
+                      <span className="label">Znak</span>
+                      <Seg
+                        size="sm"
+                        full
+                        value={selectedAcc}
+                        onChange={setSelectedAcc}
+                        disabled={!!feedback}
+                        label="Znak chromatyczny"
+                        options={ACCIDENTALS.map((a) => ({ v: a.v, label: a.label, title: a.name }))}
+                      />
                     </div>
                   )}
-                  <div className="nq-letters">
-                    {LETTERS.map((letter) => (
-                      <button
-                        key={letter}
-                        className="nq-letter"
-                        onClick={() => handleName(letter)}
-                        disabled={!!feedback}
-                        aria-label={`Odpowiedz ${answerLetterLabel(letter, selectedAcc, settings.naming)}`}
-                      >
-                        {answerLetterLabel(letter, selectedAcc, settings.naming)}
-                      </button>
-                    ))}
+                  <div className="nq-letters" role="group" aria-label="Nazwy nut">
+                    {LETTERS.map((letter) => {
+                      const right = !!feedback && feedback.note.spelling.letter === letter && feedback.note.spelling.acc === answerAcc;
+                      const wrong = !!feedback && !feedback.correct && picked?.letter === letter && picked.acc === answerAcc;
+                      return (
+                        <button
+                          key={letter}
+                          className={`nq-letter ${right ? 'right' : ''} ${wrong ? 'wrong' : ''}`}
+                          onClick={() => handleName(letter)}
+                          disabled={!!feedback}
+                          aria-label={`Odpowiedz ${answerLetterLabel(letter, answerAcc, settings.naming)}`}
+                        >
+                          {answerLetterLabel(letter, answerAcc, settings.naming)}
+                        </button>
+                      );
+                    })}
                   </div>
-                </>
+                </div>
               )}
             </div>
           </div>
 
-          <QuizKeyboard
-            lo={kbRange[0]}
-            hi={kbRange[1]}
-            highlight={feedback?.highlight ?? null}
-            flash={feedback?.flash ?? null}
-            naming={settings.naming}
-          />
+          <QuizKeyboard lo={kbRange[0]} hi={kbRange[1]} highlight={feedback?.highlight ?? null} flash={feedback?.flash ?? null} naming={settings.naming} />
         </div>
       )}
 
       {phase === 'done' && summary && (
-        <SummaryDialog
+        <SummarySheet
           summary={summary}
           naming={settings.naming}
-          context={cfgSub}
           onAgain={startSession}
           onSettings={backToSetup}
           onExit={() => goUp('/trening')}
@@ -446,6 +510,7 @@ function SetupPanel({
   anyOctave,
   setAnyOctave,
   best,
+  naming,
   onStart,
 }: {
   cfg: QuizConfig;
@@ -453,189 +518,282 @@ function SetupPanel({
   anyOctave: boolean;
   setAnyOctave: (v: boolean) => void;
   best: number;
+  naming: NamingSystem;
   onStart: () => void;
 }) {
+  const previewNote = useMemo(() => {
+    const clef: QuizClef = cfg.clef === 'bass' ? 'bass' : 'treble';
+    const naturals = notesForLevel(levelDef(cfg.level, clef)).filter((note) => note.spelling.acc === 0);
+    return naturals[Math.floor((naturals.length - 1) / 2)] ?? null;
+  }, [cfg.clef, cfg.level]);
+
+  const visibleRange = cfg.clef === 'both' ? `W ${rangeText(cfg.level, 'treble', naming)} · B ${rangeText(cfg.level, 'bass', naming)}` : rangeText(cfg.level, cfg.clef, naming);
+
+  const fields = [
+    {
+      key: 'clef',
+      label: 'Klucz',
+      control: (
+        <Seg
+          size="sm"
+          full
+          value={cfg.clef}
+          onChange={(v) => setCfg({ clef: v })}
+          label="Klucz"
+          options={CLEFS.map((c) => ({ v: c.v, label: c.label, title: c.title }))}
+        />
+      ),
+      desc: 'Wiolinowy dla prawej ręki, basowy dla lewej.',
+    },
+    {
+      key: 'level',
+      label: 'Poziom',
+      control: (
+        <Seg
+          size="sm"
+          full
+          value={cfg.level}
+          onChange={(v) => setCfg({ level: v })}
+          label="Poziom"
+          options={LEVELS.map((level) => ({ v: level, label: String(level), title: levelTitle(level, cfg.clef, naming) }))}
+        />
+      ),
+      desc: `Zakres: ${visibleRange}${cfg.level >= 5 ? ' · znaki chromatyczne' : ''}`,
+    },
+    {
+      key: 'mode',
+      label: 'Tryb',
+      control: (
+        <Seg
+          size="sm"
+          full
+          value={cfg.mode}
+          onChange={(v) => setCfg({ mode: v })}
+          label="Tryb"
+          options={MODES.map((m) => ({ v: m.v, label: m.label, title: m.title }))}
+        />
+      ),
+      desc: 'Na czas: 60 sekund na jak najwięcej nut.',
+    },
+    {
+      key: 'answer',
+      label: 'Odpowiadaj',
+      control: (
+        <Seg
+          size="sm"
+          full
+          value={cfg.answer}
+          onChange={(v) => setCfg({ answer: v })}
+          label="Sposób odpowiedzi"
+          options={[
+            { v: 'instrument' as const, label: 'Instrument', title: 'Zagraj nutę na pianinie lub klawiaturze' },
+            { v: 'name' as const, label: 'Nazwa', title: 'Wybierz nazwę nuty' },
+          ]}
+        />
+      ),
+      desc: 'Zagraj na instrumencie albo wskaż nazwę.',
+    },
+  ];
+
   return (
-    <div className="nq-setup card scroll">
-      <div className="nq-setup-grid">
-        <div className="nq-field">
-          <span className="nq-label">Klucz</span>
-          <div className="seg" role="group" aria-label="Klucz">
-            {CLEFS.map((c) => (
-              <button key={c.v} className={cfg.clef === c.v ? 'on' : ''} onClick={() => setCfg({ clef: c.v })} aria-pressed={cfg.clef === c.v}>
-                {c.label}
-              </button>
-            ))}
-          </div>
+    <div className="nq-setup">
+      <section className="panel nq-settings-panel" aria-label="Ustawienia rundy">
+        <div className="nq-setup-head">
+          <span className="label">Nowa runda</span>
+          <small>Wybierz zakres i sposób odpowiedzi</small>
         </div>
-        <div className="nq-field">
-          <span className="nq-label">Poziom</span>
-          <div className="seg" role="group" aria-label="Poziom">
-            {LEVELS.map((l) => (
-              <button key={l} className={cfg.level === l ? 'on' : ''} onClick={() => setCfg({ level: l })} aria-pressed={cfg.level === l} aria-label={`Poziom ${l}`}>
-                {l}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="nq-field">
-          <span className="nq-label">Tryb</span>
-          <div className="seg" role="group" aria-label="Tryb">
-            {MODES.map((m) => (
-              <button key={m.v} className={cfg.mode === m.v ? 'on' : ''} onClick={() => setCfg({ mode: m.v })} aria-pressed={cfg.mode === m.v} title={m.title}>
-                {m.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="nq-field">
-          <span className="nq-label">Odpowiadaj</span>
-          <div className="nq-choice" role="group" aria-label="Sposób odpowiedzi">
-            <button className={cfg.answer === 'instrument' ? 'on' : ''} onClick={() => setCfg({ answer: 'instrument' })} aria-pressed={cfg.answer === 'instrument'} title="Graj na instrumencie">
-              <Icon name="hand" /> Graj
-            </button>
-            <button className={cfg.answer === 'name' ? 'on' : ''} onClick={() => setCfg({ answer: 'name' })} aria-pressed={cfg.answer === 'name'} title="Wybierz nazwę">
-              <Icon name="keys" /> Nazwa
-            </button>
-          </div>
-        </div>
-      </div>
 
-      {cfg.answer === 'instrument' && (
+        <div className="nq-fields">
+          {fields.map((field, i) => (
+            <div key={field.key} className="nq-field enter" style={{ ['--i' as string]: i }}>
+              <span className="label">{field.label}</span>
+              {field.control}
+              <span className="nq-field-desc clamp-2">{field.desc}</span>
+            </div>
+          ))}
+        </div>
+
         <div className="nq-octave-row">
-          <div className="lbl">
-            <span>Dowolna oktawa</span>
-            <small>Przydatne przy mikrofonie — telefon może pomylić oktawę.</small>
-          </div>
-          <div className="seg" role="group" aria-label="Zakres oktaw">
-            <button className={!anyOctave ? 'on' : ''} onClick={() => setAnyOctave(false)} aria-pressed={!anyOctave}>
-              Dokładna
-            </button>
-            <button className={anyOctave ? 'on' : ''} onClick={() => setAnyOctave(true)} aria-pressed={anyOctave}>
-              Dowolna
-            </button>
+          <Toggle
+            on={anyOctave}
+            onChange={setAnyOctave}
+            label="Dowolna oktawa"
+            disabled={cfg.answer !== 'instrument'}
+            title={cfg.answer === 'instrument' ? 'Liczy się nazwa dźwięku, nie oktawa' : 'Dostępne przy odpowiedzi na instrumencie'}
+          />
+          <span className="nq-octave-hint">Przy mikrofonie telefon może pomylić oktawę.</span>
+        </div>
+
+        <div className="nq-preview" aria-hidden="true">
+          <StaffCanvas clef={cfg.clef === 'bass' ? 'bass' : 'treble'} note={previewNote} label="Podgląd pięciolinii" />
+          <div className="nq-preview-cap">
+            <span className="label">Podgląd</span>
+            <span>Tak wygląda nuta na pięciolinii.</span>
           </div>
         </div>
-      )}
 
-      <div className="nq-setup-bottom">
-        <span className="nq-best">
-          {best > 0 ? (
-            <>
-              Rekord: <b>{best}</b> pkt
-            </>
-          ) : (
-            'Brak rekordu — pierwsza runda!'
-          )}
-        </span>
-        <button className="btn primary big" onClick={onStart}>
+        <div className="nq-setup-info">
+          <div className="nq-info-row">
+            <Icon name="star" />
+            <span>
+              <span className="label">Punkty</span> 10 punktów plus bonus za serię i szybką odpowiedź.
+            </span>
+          </div>
+          <div className="nq-info-row">
+            <Icon name="heart" />
+            <span>
+              <span className="label">Bez kar</span> Błędna odpowiedź nie odejmuje punktów — próbuj dalej.
+            </span>
+          </div>
+          <div className="nq-info-row">
+            <Icon name="trophy" />
+            <span>
+              <span className="label">Rekord</span> Liczy się osobno dla klucza, poziomu i trybu.
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <aside className="panel nq-start enter" style={{ ['--i' as string]: 4 }} aria-label="Start rundy">
+        <div className="nq-start-hero">
+          <div className="nq-start-bubble">Pokaż, co umiesz!</div>
+          <Mascot mood="wave" className="nq-start-mascot" />
+        </div>
+
+        <div className="nq-start-record">
+          <div className="nq-start-record-text">
+            <span className="label">Rekord</span>
+            <small title={shortConfig(cfg)}>{shortConfig(cfg)}</small>
+          </div>
+          <span className="lcd nq-record-lcd" aria-label={`Rekord: ${best > 0 ? `${best} punktów` : 'brak'}`}>
+            {best > 0 ? best : '—'}
+          </span>
+        </div>
+
+        <button className="btn primary big nq-start-btn" onClick={onStart}>
           <Icon name="play" /> Start
         </button>
-      </div>
-      <p className="nq-tip faint">
-        Graj na pianinie (mikrofon), pianinie cyfrowym (MIDI) albo klawiaturze ekranowej. Możesz też odpowiadać nazwą nuty.
-      </p>
+        <p className="nq-start-tip clamp-2">Zagraj na pianinie, MIDI albo ekranie. Możesz też wybrać nazwę nuty.</p>
+      </aside>
     </div>
   );
 }
 
-function SummaryDialog({
+function shortConfig(cfg: QuizConfig): string {
+  return `${CLEF_LABEL[cfg.clef]} · poziom ${cfg.level} · ${cfg.mode === 'timed' ? 'Na czas' : 'Trening'}`;
+}
+
+/** Dodatkowa podpowiedź na szerokim ekranie — na telefonie się nie mieści. */
+function Coach({ mode }: { mode: 'instrument' | 'name' }) {
+  const steps =
+    mode === 'instrument'
+      ? ['Odczytaj nutę z pięciolinii.', 'Zagraj ją na pianinie, MIDI albo ekranie.', 'Aplikacja sprawdzi wysokość dźwięku.']
+      : ['Spójrz na klucz i położenie nuty.', 'Wybierz pasującą literę.', 'Na poziomie 5 ustaw też znak chromatyczny.'];
+  return (
+    <section className="nq-coach" aria-label="Jak odpowiedzieć">
+      <span className="label">Jak odpowiedzieć</span>
+      <ol>
+        {steps.map((step, i) => (
+          <li key={step}>
+            <span className="nq-step-n">{i + 1}</span>
+            <span>{step}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function SummarySheet({
   summary,
   naming,
-  context,
   onAgain,
   onSettings,
   onExit,
 }: {
   summary: SessionSummary;
   naming: NamingSystem;
-  context: string;
   onAgain: () => void;
   onSettings: () => void;
   onExit: () => void;
 }) {
+  const mood = summary.isRecord ? 'happy' : summary.answered > 0 && summary.accuracy < 0.5 ? 'sad' : 'idle';
   return (
-    <div className="overlay">
-      <div className="dialog nq-summary" role="dialog" aria-modal="true" aria-labelledby="nq-summary-title">
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h2 id="nq-summary-title">{summary.timeUp ? 'Czas minął!' : 'Koniec rundy'}</h2>
+    <Sheet title="Wynik" onClose={onExit} className="nq-summary" closeLabel="Wyjdź">
+      <div className="nq-summary-body">
+        <div className="nq-summary-left">
+          <Mascot mood={mood} className="nq-summary-mascot" label={summary.isRecord ? 'Pino cieszy się z rekordu' : mood === 'sad' ? 'Pino martwi się błędami' : 'Pino podsumowuje rundę'} />
+          <div className="nq-summary-score">
+            <span className="label">{summary.timeUp ? 'Czas minął' : 'Punkty'}</span>
+            <div className="nq-summary-score-line">
+              <span className="lcd big">{summary.score}</span>
+              <span className="nq-summary-unit">pkt</span>
+            </div>
+          </div>
           {summary.isRecord && (
-            <span className="badge nq-record">
+            <span className="badge nq-summary-record">
               <Icon name="trophy" /> Nowy rekord!
             </span>
           )}
-        </div>
-        <p className="muted">{context}</p>
-        <div className="nq-summary-score">
-          <b>{summary.score}</b>
-          <span>punktów</span>
-        </div>
-        <div className="nq-summary-grid">
-          <div className="stat">
-            <b>
-              {summary.correct}/{summary.answered}
-            </b>
-            <span>trafione</span>
-          </div>
-          <div className="stat">
-            <b>{summary.answered > 0 ? `${Math.round(summary.accuracy * 100)}%` : '—'}</b>
-            <span>skuteczność</span>
-          </div>
-          <div className="stat">
-            <b>{summary.answered > 0 ? `${fmt1(summary.averageTime)} s` : '—'}</b>
-            <span>średni czas</span>
-          </div>
-          <div className="stat">
-            <b>{summary.bestStreak}</b>
-            <span>najdłuższa seria</span>
+          <div className="nq-summary-best">
+            <span className="label">Rekord</span>
+            <span className="num">{summary.best > 0 ? `${summary.best} pkt` : '—'}</span>
           </div>
         </div>
-        <div className="nq-summary-record">
-          Rekord: <b>{summary.best > 0 ? `${summary.best} pkt` : '—'}</b>
-        </div>
-        <div>
-          <div className="nq-label">Najczęstsze błędy</div>
-          {summary.mistakes.length === 0 ? (
-            <p className="muted">Brak błędów — świetnie!</p>
-          ) : (
-            <ul className="nq-mistakes">
-              {summary.mistakes.slice(0, 3).map((m) => (
-                <li key={m.key}>
-                  <span>{noteLabel(m.note, naming)}</span>
-                  <b>{m.count}×</b>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <div className="row">
-          <button className="btn primary big" onClick={onAgain}>
-            <Icon name="restart" /> Jeszcze raz
-          </button>
-          <button className="btn big" onClick={onSettings}>
-            Ustawienia
-          </button>
-          <button className="btn ghost big" onClick={onExit}>
-            Wróć
-          </button>
+
+        <div className="nq-summary-right">
+          <div className="nq-summary-stats">
+            <HudStat value={`${summary.correct}/${summary.answered}`} label="trafione" title="Trafione odpowiedzi" />
+            <HudStat value={summary.answered > 0 ? `${Math.round(summary.accuracy * 100)}%` : '—'} label="celność" title="Skuteczność" />
+            <HudStat value={summary.answered > 0 ? `${fmt1(summary.averageTime)} s` : '—'} label="śr. czas" title="Średni czas odpowiedzi" />
+            <HudStat value={summary.bestStreak} label="seria" title="Najdłuższa seria" />
+          </div>
+
+          <div className="nq-summary-mistakes">
+            <span className="label">Najczęstsze błędy</span>
+            <div className="nq-mistake-tags">
+              {summary.mistakes.length === 0 ? (
+                <span className="tag leaf">Bez błędów — tak trzymaj!</span>
+              ) : (
+                summary.mistakes.slice(0, 4).map((m, i) => (
+                  <span key={m.key} className="tag tomato enter" style={{ ['--i' as string]: i }}>
+                    {noteLabel(m.note, naming)} · {m.count}×
+                  </span>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="nq-summary-actions">
+            <button className="btn primary big" onClick={onAgain}>
+              <Icon name="restart" /> Jeszcze raz
+            </button>
+            <button className="btn big" onClick={onSettings}>
+              Ustawienia
+            </button>
+            <button className="btn ghost big" onClick={onExit}>
+              Wyjdź
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </Sheet>
   );
 }
 
-function StaffCanvas({ clef, note, color }: { clef: QuizClef; note: QuizNote | null; color?: string }) {
+function StaffCanvas({ clef, note, color, label }: { clef: QuizClef; note: QuizNote | null; color?: string; label: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const propsRef = useRef({ clef, note, color });
   propsRef.current = { clef, note, color };
 
   useEffect(() => {
     const cv = canvasRef.current;
-    const wrap = cv?.parentElement;
+    const wrap = wrapRef.current;
     if (!cv || !wrap) return;
-    let raf = 0;
-    const loop = () => {
-      raf = requestAnimationFrame(loop);
+    let alive = true;
+    const draw = () => {
+      if (!alive) return;
       const dpr = Math.min(2.5, window.devicePixelRatio || 1);
       const w = wrap.clientWidth;
       const h = wrap.clientHeight;
@@ -649,11 +807,21 @@ function StaffCanvas({ clef, note, color }: { clef: QuizClef; note: QuizNote | n
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawQuizStaff(ctx, { w, h, ...propsRef.current });
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    draw();
+    const ro = new ResizeObserver(draw);
+    ro.observe(wrap);
+    void document.fonts?.ready.then(() => draw());
+    return () => {
+      alive = false;
+      ro.disconnect();
+    };
+  }, [clef, note, color]);
 
-  return <canvas ref={canvasRef} />;
+  return (
+    <div className="nq-staff-canvas" ref={wrapRef}>
+      <canvas ref={canvasRef} role="img" aria-label={label} />
+    </div>
+  );
 }
 
 function QuizKeyboard({
@@ -752,14 +920,15 @@ function QuizKeyboard({
         fingers: false,
         preferFlats: false,
         onlyKeyboard: true,
+        freeColor: PLAY.free,
       });
       if (p.highlight) {
         const k = layout.byMidi.get(p.highlight.midi);
         if (k) {
           const bh = k.black ? h * 0.62 : h;
-          ctx.fillStyle = 'rgba(102,187,106,0.34)';
+          ctx.fillStyle = alpha(PLAY.ok, 0.32);
           ctx.fillRect(k.x, 0, k.w, bh);
-          ctx.strokeStyle = COLORS.ok;
+          ctx.strokeStyle = PLAY.ok;
           ctx.lineWidth = 2;
           ctx.strokeRect(k.x + 1, 1, Math.max(0, k.w - 2), Math.max(0, bh - 2));
         }
@@ -778,7 +947,7 @@ function QuizKeyboard({
   }, []);
 
   return (
-    <div className="nq-keyboard" ref={wrapRef}>
+    <div className="nq-keyboard" ref={wrapRef} role="group" aria-label="Klawiatura ekranowa">
       <canvas ref={canvasRef} />
     </div>
   );

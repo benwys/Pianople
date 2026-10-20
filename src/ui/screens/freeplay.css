@@ -1,0 +1,357 @@
+/* ───────── Wolna gra — moduły urządzenia i klawiatura ───────── */
+
+.fp-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+/* rząd modułów: dźwięk · akord · strój · zakres */
+.fp-modules {
+  flex: none;
+  height: 5.6rem;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr) minmax(0, 1.3fr) minmax(0, 1.9fr);
+  gap: 0.45rem;
+}
+
+.fp-mod {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  padding: 0.95rem 0.45rem 0.28rem;
+  overflow: hidden;
+}
+
+.fp-mod > .label {
+  position: absolute;
+  top: 0.2rem;
+  left: 0.45rem;
+  z-index: 1;
+  font-size: 0.78rem;
+  line-height: 1;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+
+/* ───────── DŹWIĘK ───────── */
+.fp-sound {
+  gap: 0.12rem;
+}
+
+.fp-lcd {
+  max-width: 100%;
+  padding: 0.06em 0.35em 0.08em;
+  font-size: 2.1rem;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform-origin: 50% 60%;
+}
+
+.fp-pop {
+  animation: fp-pop 0.26s var(--spring) both;
+}
+
+.fp-sound-sub {
+  max-width: 100%;
+  font-size: 0.64rem;
+  line-height: 1.15;
+  color: var(--ink-2);
+  text-align: center;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+/* ───────── AKORD ───────── */
+.fp-chord {
+  max-width: 100%;
+  font-family: var(--f-pixel);
+  font-size: 1.85rem;
+  line-height: 0.95;
+  text-align: center;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.fp-chord-desc {
+  display: none;
+  max-width: 100%;
+  margin-top: 0.2rem;
+  font-size: 0.7rem;
+  line-height: 1.2;
+  color: var(--ink-2);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ───────── STRÓJ ───────── */
+.fp-tuner {
+  gap: 0.1rem;
+  padding-bottom: 0.22rem;
+}
+
+.fp-gauge {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fp-gauge-arc {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.fp-gauge-zone {
+  fill: none;
+  stroke: var(--leaf);
+  stroke-width: 5;
+  opacity: 0.85;
+}
+
+.fp-gauge-tick {
+  stroke: var(--ink);
+  stroke-width: 1.2;
+  stroke-linecap: butt;
+}
+
+.fp-gauge-tick.fp-long {
+  stroke-width: 2.2;
+}
+
+.fp-gauge-scale {
+  fill: var(--ink-3);
+  font-family: var(--f-pixel);
+  font-size: 9px;
+}
+
+.fp-needle {
+  transition: opacity 0.25s var(--ease);
+}
+
+.fp-needle line {
+  stroke: var(--ink);
+  stroke-width: 3;
+  stroke-linecap: butt;
+}
+
+.fp-needle.fp-off {
+  opacity: 0.35;
+}
+
+.fp-tune-value {
+  max-width: 100%;
+  font-family: var(--f-pixel);
+  font-size: 0.72rem;
+  line-height: 1.1;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fp-tune-value.fp-live {
+  color: var(--ink);
+}
+
+/* ───────── ZAKRES ───────── */
+.fp-range {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding-left: 0.3rem;
+  padding-right: 0.3rem;
+}
+
+.fp-range-ctrl {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  max-width: 12rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.18rem;
+}
+
+.fp-range-shift {
+  flex-grow: 1.08;
+}
+
+.fp-range-cap {
+  display: none;
+  font-family: var(--f-pixel);
+  font-size: 0.7rem;
+  line-height: 1;
+  color: var(--ink-2);
+}
+
+.fp-step {
+  width: 100%;
+  min-width: 0;
+}
+
+.fp-step .stepper-btn {
+  width: 1.9rem;
+}
+
+.fp-step .stepper-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 0.18em;
+  font-size: 0.92rem;
+}
+
+/* ───────── klawiatura z historią ───────── */
+.fp-keys {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--paper-hi);
+}
+
+.fp-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+@keyframes fp-pop {
+  0% {
+    opacity: 0.25;
+    transform: scale(0.72);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* bardzo niskie okna: mniejsze cyfry, bez podpisów */
+@media (max-height: 430px) {
+  .fp-modules {
+    gap: 0.4rem;
+  }
+
+  .fp-lcd {
+    font-size: 1.95rem;
+  }
+
+  .fp-chord {
+    font-size: 1.65rem;
+  }
+
+  .fp-sound-sub {
+    font-size: 0.62rem;
+  }
+
+  .fp-tune-value {
+    font-size: 0.68rem;
+  }
+
+  .fp-chord-desc,
+  .fp-range-cap {
+    display: none;
+  }
+}
+
+/* laptop: wyższe moduły, większe cyfry, dodatkowe podpisy */
+@media (min-width: 1100px) and (min-height: 680px) {
+  .fp-modules {
+    height: 8rem;
+    gap: 0.7rem;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr) minmax(0, 1.25fr) minmax(0, 1.75fr);
+  }
+
+  .fp-mod {
+    gap: 0.15rem;
+    padding: 1.15rem 0.7rem 0.45rem;
+  }
+
+  .fp-mod > .label {
+    top: 0.3rem;
+    left: 0.7rem;
+    font-size: 0.9rem;
+  }
+
+  .fp-lcd {
+    padding: 0.1em 0.4em 0.12em;
+    font-size: 3rem;
+  }
+
+  .fp-sound-sub {
+    font-size: 0.82rem;
+  }
+
+  .fp-chord {
+    font-size: 2.4rem;
+  }
+
+  .fp-chord-desc {
+    display: block;
+    font-size: 0.8rem;
+  }
+
+  .fp-tune-value {
+    font-size: 0.9rem;
+  }
+
+  .fp-gauge-scale {
+    font-size: 9.5px;
+  }
+
+  .fp-range {
+    gap: 0.6rem;
+    padding-left: 0.7rem;
+    padding-right: 0.7rem;
+  }
+
+  .fp-range-ctrl {
+    max-width: 13rem;
+    gap: 0.25rem;
+  }
+
+  .fp-range-cap {
+    display: block;
+    font-size: 0.78rem;
+  }
+
+  .fp-step .stepper-btn {
+    width: 2.2rem;
+  }
+
+  .fp-step .stepper-value {
+    font-size: 1.15rem;
+  }
+}

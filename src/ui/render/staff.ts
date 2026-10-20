@@ -1,7 +1,7 @@
 import type { NoteMark } from '../../engine/ExerciseEngine';
 import { keySignatureAlterations, noteName, spelledOctave, type NamingSystem } from '../../music/theory';
 import type { Hand, HandSelection, NoteEvent } from '../../music/types';
-import { COLORS } from './piano';
+import { alpha, PAL, pixelFont, PLAY } from '../theme';
 import {
   barSpans,
   beamGroups,
@@ -38,8 +38,29 @@ export interface StaffFrame {
   labels: boolean;
 }
 
-const FG = '#e8ebff';
-const DIM = 'rgba(232,235,255,0.35)';
+const STAFF_LINE = alpha(PAL.ink, 0.55);
+const PAPER_EDGE = alpha(PAL.ink, 0.2);
+const BAR_NUMBER = alpha(PAL.ink, 0.45);
+const DIM_NOTE = alpha(PAL.ink, 0.25);
+const MISSED_NOTE = alpha(PLAY.bad, 0.6);
+const NOW_BAND = alpha(PAL.pine, 0.22);
+const LABEL_BACK = alpha(PAL.paperHi, 0.86);
+
+interface ChordPaint {
+  /** Wypełnienie główki nuty (tusz lub kolor stanu). */
+  fill: string;
+  /** Laseczki, belki, łuki, znaki chromatyczne, kropki i podpisy. */
+  line: string;
+  /** Czy główka dostaje tuszowy obrys (stany kolorowe). */
+  outlined: boolean;
+}
+
+const INK_PAINT: ChordPaint = { fill: PAL.ink, line: PAL.ink, outlined: false };
+const DIM_PAINT: ChordPaint = { fill: DIM_NOTE, line: DIM_NOTE, outlined: false };
+const RH_PAINT: ChordPaint = { fill: PLAY.rh, line: PAL.ink, outlined: true };
+const LH_PAINT: ChordPaint = { fill: PLAY.lh, line: PAL.ink, outlined: true };
+const OK_PAINT: ChordPaint = { fill: PLAY.ok, line: PAL.ink, outlined: true };
+const MISS_PAINT: ChordPaint = { fill: MISSED_NOTE, line: PAL.ink, outlined: true };
 
 export function diatonicStep(n: NoteEvent): number {
   return n.spelling.letter + 7 * spelledOctave(n.midi, n.spelling);
@@ -90,7 +111,7 @@ export function trebleClef(ctx: CanvasRenderingContext2D, cx: number, gy: number
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = FG;
+  ctx.strokeStyle = PAL.ink;
   ctx.lineWidth = u * 0.2;
   ctx.beginPath();
   spline(ctx, [
@@ -99,7 +120,7 @@ export function trebleClef(ctx: CanvasRenderingContext2D, cx: number, gy: number
     P(-0.02, -1.6), P(0.18, 0.6), P(0.28, 2.1), P(0.0, 2.75), P(-0.5, 2.55),
   ]);
   ctx.stroke();
-  ctx.fillStyle = FG;
+  ctx.fillStyle = PAL.ink;
   ctx.beginPath();
   ctx.arc(cx - 0.42 * u, gy + 2.25 * u, u * 0.36, 0, Math.PI * 2);
   ctx.fill();
@@ -111,8 +132,8 @@ export function bassClef(ctx: CanvasRenderingContext2D, cx: number, fy: number, 
   const P = (x: number, y: number): [number, number] => [cx + x * u, fy + y * u];
   ctx.save();
   ctx.lineCap = 'round';
-  ctx.strokeStyle = FG;
-  ctx.fillStyle = FG;
+  ctx.strokeStyle = PAL.ink;
+  ctx.fillStyle = PAL.ink;
   ctx.lineWidth = u * 0.24;
   ctx.beginPath();
   ctx.arc(cx - 0.45 * u, fy + 0.05 * u, u * 0.42, 0, Math.PI * 2);
@@ -222,7 +243,7 @@ interface ChordView {
   ys: number[];
   offsets: number[];
   up: boolean;
-  color: string;
+  paint: ChordPaint;
   visible: boolean;
   beam: BeamView | null;
 }
@@ -230,6 +251,8 @@ interface ChordView {
 interface BeamView {
   up: boolean;
   x0: number;
+  /** Przesunięcie laski względem środka główki (± 0,6 u). */
+  stemDx: number;
   y0: number;
   slope: number;
   events: ChordView[];
@@ -310,21 +333,24 @@ function layoutOf(f: StaffFrame): StaffLayout {
   return layout;
 }
 
-function chordColor(ch: ChordPiece, f: StaffFrame): string {
-  const inHands = f.hands === 'both' || ch.hand === f.hands;
-  if (ch.pieces.some((p) => f.targetIds.has(p.note.id))) return ch.hand === 'R' ? COLORS.rh : COLORS.lh;
-  if (inHands && ch.pieces.every((p) => f.marks.get(p.note.id)?.state === 'hit')) return COLORS.ok;
-  if (inHands && ch.pieces.some((p) => f.marks.get(p.note.id)?.state === 'missed')) return COLORS.bad;
-  return inHands ? FG : DIM;
+function chordPaint(ch: ChordPiece, f: StaffFrame): ChordPaint {
+  if (f.hands !== 'both' && ch.hand !== f.hands) return DIM_PAINT;
+  if (ch.pieces.some((p) => f.targetIds.has(p.note.id))) return ch.hand === 'R' ? RH_PAINT : LH_PAINT;
+  if (ch.pieces.every((p) => f.marks.get(p.note.id)?.state === 'hit')) return OK_PAINT;
+  if (ch.pieces.some((p) => f.marks.get(p.note.id)?.state === 'missed')) return MISS_PAINT;
+  return INK_PAINT;
 }
 
-function drawStem(ctx: CanvasRenderingContext2D, g: ChordView, u: number): void {
+function drawStem(ctx: CanvasRenderingContext2D, g: ChordView, u: number, h: number): void {
   if (g.ch.base >= 4 - LAYOUT_EPS) return;
   const up = g.up;
   const attach = up ? Math.max(...g.ys) : Math.min(...g.ys);
-  const tip = up ? Math.min(...g.ys) - 3.3 * u : Math.max(...g.ys) + 3.3 * u;
+  // laska mieści się na kartce (skrócona najwyżej do 2,2 u)
+  const tip = up
+    ? Math.max(Math.min(...g.ys) - 3.3 * u, Math.min(3, Math.min(...g.ys) - 2.2 * u))
+    : Math.min(Math.max(...g.ys) + 3.3 * u, Math.max(h - 3, Math.max(...g.ys) + 2.2 * u));
   const sx = up ? g.x + 0.6 * u : g.x - 0.6 * u;
-  ctx.strokeStyle = g.color;
+  ctx.strokeStyle = g.paint.line;
   ctx.lineCap = 'butt';
   ctx.lineWidth = Math.max(1.2, u * 0.12);
   ctx.beginPath();
@@ -346,30 +372,37 @@ function drawStem(ctx: CanvasRenderingContext2D, g: ChordView, u: number): void 
 
 function drawBeam(ctx: CanvasRenderingContext2D, beam: BeamView, u: number): void {
   const yAt = (x: number) => beam.y0 + beam.slope * (x - beam.x0);
-  const last = beam.events[beam.events.length - 1];
+  const stemX = (g: ChordView) => g.x + beam.stemDx;
+  const stemW = Math.max(1.2, u * 0.12);
+  const half = stemW / 2;
+  const xFirst = stemX(beam.events[0]);
+  const xLast = stemX(beam.events[beam.events.length - 1]);
   const thickness = Math.max(2, u * 0.38);
   ctx.strokeStyle = beam.color;
   ctx.lineCap = 'butt';
-  ctx.lineWidth = thickness;
-  ctx.beginPath();
-  ctx.moveTo(beam.x0, beam.y0);
-  ctx.lineTo(last.x, yAt(last.x));
-  ctx.stroke();
 
-  ctx.lineWidth = Math.max(1.2, u * 0.12);
+  // laski od główek do belki (końce schowane w belce)
+  ctx.lineWidth = stemW;
   for (const g of beam.events) {
     if (!g.visible) continue;
-    const sx = beam.up ? g.x + 0.6 * u : g.x - 0.6 * u;
+    const sx = stemX(g);
     const attach = beam.up ? Math.max(...g.ys) : Math.min(...g.ys);
     ctx.beginPath();
     ctx.moveTo(sx, attach);
-    ctx.lineTo(sx, yAt(g.x));
+    ctx.lineTo(sx, yAt(sx));
     ctx.stroke();
   }
 
+  // belka główna: od zewnętrznej krawędzi pierwszej laski do zewnętrznej krawędzi ostatniej
+  ctx.lineWidth = thickness;
+  ctx.beginPath();
+  ctx.moveTo(xFirst - half, yAt(xFirst - half));
+  ctx.lineTo(xLast + half, yAt(xLast + half));
+  ctx.stroke();
+
+  // belki szesnastkowe: między sąsiednimi laskami albo krótkie „haczyki”
   const counts = beam.events.map((g) => (g.ch.base <= 0.25 + LAYOUT_EPS ? 2 : 1));
   const offset = (beam.up ? 1 : -1) * thickness * 1.35;
-  ctx.lineWidth = thickness;
   const segment = (x1: number, x2: number) => {
     ctx.beginPath();
     ctx.moveTo(x1, yAt(x1) + offset);
@@ -377,31 +410,32 @@ function drawBeam(ctx: CanvasRenderingContext2D, beam: BeamView, u: number): voi
     ctx.stroke();
   };
   for (let i = 0; i < beam.events.length - 1; i++) {
-    if (counts[i] >= 2 && counts[i + 1] >= 2) segment(beam.events[i].x, beam.events[i + 1].x);
+    if (counts[i] >= 2 && counts[i + 1] >= 2) segment(stemX(beam.events[i]) - half, stemX(beam.events[i + 1]) + half);
   }
+  const hook = Math.max(0.8 * u, Math.min(1.2 * u, (xLast - xFirst) / Math.max(1, beam.events.length - 1) / 2));
   for (let i = 0; i < counts.length; i++) {
     if (counts[i] < 2) continue;
     const previous = i > 0 && counts[i - 1] >= 2;
     const next = i < counts.length - 1 && counts[i + 1] >= 2;
     if (previous || next) continue;
-    if (i < counts.length - 1) segment(beam.events[i].x, beam.events[i].x + 0.8 * u);
-    else segment(beam.events[i].x - 0.8 * u, beam.events[i].x);
+    const sx = stemX(beam.events[i]);
+    if (i < counts.length - 1) segment(sx - half, sx + hook);
+    else segment(sx - hook, sx + half);
   }
 }
 
 function drawChordNotes(ctx: CanvasRenderingContext2D, g: ChordView, f: StaffFrame, u: number): void {
-  const { ch, stave, x, steps, ys, offsets, up, color } = g;
+  const { ch, stave, x, steps, ys, offsets, up, paint } = g;
   const yOfStep = (step: number) => stave.bottom - ((step - stave.base) * u) / 2;
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
   ctx.lineCap = 'butt';
   ctx.lineJoin = 'miter';
 
-  // linie dodane
+  // linie dodane — ten sam tusz i grubość co pięciolinia
   const minStep = Math.min(...steps);
   const maxStep = Math.max(...steps);
   const ledgerHalf = (1.0 + Math.max(...offsets) * 1.15) * u;
-  ctx.lineWidth = Math.max(1, u * 0.1);
+  ctx.strokeStyle = STAFF_LINE;
+  ctx.lineWidth = Math.max(1, u * 0.08);
   for (let s = stave.base - 2; s >= minStep; s -= 2) {
     const y = yOfStep(s);
     ctx.beginPath();
@@ -430,41 +464,81 @@ function drawChordNotes(ctx: CanvasRenderingContext2D, g: ChordView, f: StaffFra
     ctx.beginPath();
     ctx.ellipse(0, 0, 0.66 * u, 0.46 * u, 0, 0, Math.PI * 2);
     if (hollow) {
-      ctx.lineWidth = u * 0.2;
-      ctx.strokeStyle = color;
-      ctx.stroke();
-    } else ctx.fill();
+      if (paint.outlined) {
+        // pusta główka w stanie: tuszowy pierścień z kolorowym środkiem — żółty kontur na papierze ginął
+        ctx.lineWidth = u * 0.36;
+        ctx.strokeStyle = paint.line;
+        ctx.stroke();
+        ctx.lineWidth = u * 0.17;
+        ctx.strokeStyle = paint.fill;
+        ctx.stroke();
+      } else {
+        ctx.lineWidth = u * 0.2;
+        ctx.strokeStyle = paint.line;
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = paint.fill;
+      ctx.fill();
+      if (paint.outlined) {
+        ctx.strokeStyle = paint.line;
+        ctx.lineWidth = Math.max(1, u * 0.12);
+        ctx.stroke();
+      }
+    }
     ctx.restore();
 
     const acc = piece.first ? f.accidentals.get(piece.note.id) : null;
     if (acc !== null && acc !== undefined) {
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
+      ctx.strokeStyle = paint.line;
+      ctx.fillStyle = paint.line;
       drawAccidental(ctx, acc, accidentalX, y, u);
     }
     if (ch.dots > 0) {
       const onLine = (steps[i] - stave.base) % 2 === 0;
       const dotX = Math.max(x, nx) + 1.05 * u;
-      ctx.fillStyle = color;
+      ctx.fillStyle = paint.line;
       for (let d = 0; d < ch.dots; d++) {
         ctx.beginPath();
         ctx.arc(dotX + d * 0.55 * u, y - (onLine ? u / 2 : 0), u * 0.16, 0, Math.PI * 2);
         ctx.fill();
       }
     }
-    if (f.labels && piece.first) {
-      ctx.font = `700 ${u * 0.95}px system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillStyle = color;
-      ctx.fillText(noteName(piece.note.midi, { system: f.naming, spelling: piece.note.spelling }), x, up ? y + 2.3 * u : y - 1.6 * u);
-    }
   });
+
+  if (f.labels) drawChordLabels(ctx, g, f, u);
+}
+
+/** Nazwy dźwięków akordu jednym stosem (od najwyższego), pod główkami przy laskach w górę, nad nimi przy laskach w dół. */
+function drawChordLabels(ctx: CanvasRenderingContext2D, g: ChordView, f: StaffFrame, u: number): void {
+  const items: { y: number; text: string }[] = [];
+  g.ch.pieces.forEach((piece, i) => {
+    if (piece.first) items.push({ y: g.ys[i], text: noteName(piece.note.midi, { system: f.naming, spelling: piece.note.spelling }) });
+  });
+  if (!items.length) return;
+  items.sort((a, b) => a.y - b.y);
+  const size = Math.max(8, u * 0.95);
+  const line = size * 1.12;
+  const n = items.length;
+  const first = g.up ? Math.max(...g.ys) + 1.55 * u + size * 0.5 : Math.min(...g.ys) - 1.25 * u - size * 0.5 - (n - 1) * line;
+  ctx.font = pixelFont(size);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let k = 0; k < n; k++) {
+    const cy = first + k * line;
+    const tw = ctx.measureText(items[k].text).width;
+    ctx.fillStyle = LABEL_BACK;
+    ctx.fillRect(Math.round(g.x - tw / 2 - 2), Math.round(cy - size * 0.55), Math.round(tw + 4), Math.round(size * 1.1));
+    ctx.fillStyle = g.paint === DIM_PAINT ? DIM_NOTE : PAL.ink;
+    ctx.fillText(items[k].text, g.x, cy + 0.5);
+  }
+  ctx.textBaseline = 'alphabetic';
 }
 
 function drawRestSymbol(ctx: CanvasRenderingContext2D, rest: LayoutRest, x: number, bottom: number, u: number): void {
   const mid = bottom - 2 * u;
-  ctx.strokeStyle = FG;
-  ctx.fillStyle = FG;
+  ctx.strokeStyle = PAL.ink;
+  ctx.fillStyle = PAL.ink;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   if (rest.wholeBar || rest.base >= 4) {
@@ -503,12 +577,12 @@ function drawRestSymbol(ctx: CanvasRenderingContext2D, rest: LayoutRest, x: numb
 
 export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
   const { w, h } = f;
+  // Tło zostaje przezroczyste — kremowy papier daje CSS pod canvasem.
   ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = '#0d1022';
-  ctx.fillRect(0, 0, w, h);
 
   const both = f.treble && f.bass;
-  const u = Math.min(both ? h / 19 : h / 12, 16);
+  // odstęp linii: do 16 px na telefonie, na laptopie do 24 px — wykorzystuje wysokość kartki
+  const u = Math.min(both ? h / 19 : h / 12, 24);
   const staves: Stave[] = [];
   if (both) {
     staves.push({ kind: 'treble', bottom: h / 2 - 2.6 * u, base: 30 });
@@ -528,16 +602,12 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
   const botY = staves[staves.length - 1].bottom;
   const layout = layoutOf(f);
 
-  // podświetlenie pozycji odtwarzania
-  const hl = ctx.createLinearGradient(playX - 3 * u, 0, playX + 3 * u, 0);
-  hl.addColorStop(0, 'rgba(140,155,255,0)');
-  hl.addColorStop(0.5, 'rgba(140,155,255,0.16)');
-  hl.addColorStop(1, 'rgba(140,155,255,0)');
-  ctx.fillStyle = hl;
-  ctx.fillRect(playX - 3 * u, 0, 6 * u, h);
+  // kursor „teraz”: płaski pas bez gradientu
+  ctx.fillStyle = NOW_BAND;
+  ctx.fillRect(playX - 2.6 * u, 0, 4.4 * u, h);
 
   // linie pięciolinii
-  ctx.strokeStyle = 'rgba(232,235,255,0.55)';
+  ctx.strokeStyle = STAFF_LINE;
   ctx.lineWidth = Math.max(1, u * 0.08);
   for (const st of staves) {
     for (let i = 0; i < 5; i++) {
@@ -550,7 +620,7 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
   }
 
   // takty
-  ctx.strokeStyle = 'rgba(232,235,255,0.4)';
+  ctx.strokeStyle = PAL.ink;
   ctx.lineWidth = Math.max(1, u * 0.08);
   for (let i = 1; i < layout.spans.length; i++) {
     const x = barX(layout.spans[i].start);
@@ -563,8 +633,8 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
 
   // numery taktów
   const dense = f.barLength * ppb < u * 5;
-  ctx.font = `600 ${u * 0.9}px system-ui, sans-serif`;
-  ctx.fillStyle = 'rgba(232,235,255,0.38)';
+  ctx.font = pixelFont(Math.max(8, u * 0.95));
+  ctx.fillStyle = BAR_NUMBER;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'bottom';
   let visibleNumbers = 0;
@@ -583,8 +653,8 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
   // cienka + gruba kreska końcowa
   const endX = barX(f.totalBeats);
   if (endX >= left && endX <= w) {
-    ctx.strokeStyle = FG;
-    ctx.fillStyle = FG;
+    ctx.strokeStyle = PAL.ink;
+    ctx.fillStyle = PAL.ink;
     ctx.lineWidth = Math.max(1, u * 0.1);
     ctx.beginPath();
     ctx.moveTo(endX, topY);
@@ -621,7 +691,7 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
       ys,
       offsets: secondOffsets(steps),
       up: stemDirection(steps, st.base + 4, ch.voice, layout.multiVoice[ch.hand]),
-      color: chordColor(ch, f),
+      paint: chordPaint(ch, f),
       visible: x >= left - 3 * u && x <= w + 2 * u,
       beam: null,
     };
@@ -639,15 +709,17 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
     if (events.length < 2) continue;
     const first = events[0];
     const up = stemDirection(events.flatMap((g) => g.steps), first.stave.base + 4, first.ch.voice, layout.multiVoice[first.ch.hand]);
-    const x0 = first.x;
-    const xLast = events[events.length - 1].x;
+    // belka łączy laski, nie środki główek — laska stoi 0,6 u obok główki
+    const stemDx = (up ? 0.6 : -0.6) * u;
+    const x0 = first.x + stemDx;
+    const xLast = events[events.length - 1].x + stemDx;
     const tip = (g: ChordView) => (up ? Math.max(...g.ys) - 3.35 * u : Math.min(...g.ys) + 3.35 * u);
     let y0 = tip(first);
     let slope = xLast - x0 > u * 0.1 ? (tip(events[events.length - 1]) - y0) / (xLast - x0) : 0;
     if (Math.abs(slope * (xLast - x0)) > 0.5 * u) slope = (Math.sign(slope) * 0.5 * u) / (xLast - x0);
     let shift = 0;
     for (const g of events) {
-      const line = y0 + slope * (g.x - x0);
+      const line = y0 + slope * (g.x + stemDx - x0);
       if (up) {
         const need = Math.min(...g.ys) - 2.7 * u;
         if (line > need) shift = Math.max(shift, line - need);
@@ -657,7 +729,19 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
       }
     }
     y0 += up ? -shift : shift;
-    const beam: BeamView = { up, x0, y0, slope, events, color: (events.find((g) => g.visible) ?? first).color };
+    // belka nie może wyjść poza kartkę — przy skrajnych nutach skracamy laski (najwyżej do 2,2 u)
+    const half = Math.max(2, u * 0.38) / 2 + 2;
+    const lines = events.map((g) => y0 + slope * (g.x + stemDx - x0));
+    if (up) {
+      const over = half - Math.min(...lines);
+      const room = Math.min(...events.map((g, i) => Math.min(...g.ys) - 2.2 * u - lines[i]));
+      if (over > 0) y0 += Math.max(0, Math.min(over, room));
+    } else {
+      const over = Math.max(...lines) - (h - half);
+      const room = Math.min(...events.map((g, i) => lines[i] - (Math.max(...g.ys) + 2.2 * u)));
+      if (over > 0) y0 -= Math.max(0, Math.min(over, room));
+    }
+    const beam: BeamView = { up, x0, stemDx, y0, slope, events, color: (events.find((g) => g.visible) ?? first).paint.line };
     for (const g of events) {
       g.up = up;
       g.beam = beam;
@@ -666,7 +750,7 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
   }
 
   // laseczki nut pojedynczych i belki
-  for (const g of geoms) if (g.visible && !g.beam) drawStem(ctx, g, u);
+  for (const g of geoms) if (g.visible && !g.beam) drawStem(ctx, g, u, h);
   for (const beam of beams) {
     if (beam.events[beam.events.length - 1].x < left || beam.x0 > w) continue;
     drawBeam(ctx, beam, u);
@@ -685,7 +769,7 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
       if (x2 < left || x1 > w || x2 - x1 < 0.3 * u) continue;
       const direction = g.up ? 1 : -1;
       const y = g.ys[i] + direction * 0.5 * u;
-      ctx.strokeStyle = g.color;
+      ctx.strokeStyle = g.paint.line;
       ctx.lineWidth = Math.max(1, u * 0.1);
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -708,11 +792,11 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
     if (endX < left || startX > w) continue;
     const first = events[0];
     const beamed = events.every((g) => g.beam !== null && g.beam === first.beam);
-    const color = first.color;
+    const color = first.paint.line;
     const mid = (startX + endX) / 2;
     ctx.fillStyle = color;
     ctx.strokeStyle = color;
-    ctx.font = `700 ${u * 1.05}px system-ui, sans-serif`;
+    ctx.font = pixelFont(Math.max(8, u * 1.05));
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (beamed && first.beam) {
@@ -740,9 +824,9 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
   ctx.restore();
 
   // lewa część: klucze, znaki przykluczowe, metrum (na wierzchu, z tłem)
-  ctx.fillStyle = '#0d1022';
+  ctx.fillStyle = PAL.paperHi;
   ctx.fillRect(0, 0, left, h);
-  ctx.strokeStyle = 'rgba(232,235,255,0.55)';
+  ctx.strokeStyle = STAFF_LINE;
   ctx.lineWidth = Math.max(1, u * 0.08);
   for (const st of staves) {
     for (let i = 0; i < 5; i++) {
@@ -753,8 +837,8 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
       ctx.stroke();
     }
   }
-  ctx.strokeStyle = FG;
-  ctx.fillStyle = FG;
+  ctx.strokeStyle = PAL.ink;
+  ctx.fillStyle = PAL.ink;
   if (both) {
     ctx.lineWidth = u * 0.14;
     ctx.beginPath();
@@ -773,7 +857,7 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
       else flat(ctx, x, y, u);
     }
     const tx = u * (3.9 + ksCount * 1.05 + 0.9);
-    ctx.font = `800 ${u * 2.15}px Georgia, 'Times New Roman', serif`;
+    ctx.font = pixelFont(Math.max(10, u * 2.2));
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(f.timeSig[0]), tx, st.bottom - 3 * u);
@@ -781,7 +865,11 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
     ctx.textBaseline = 'alphabetic';
   }
 
-  ctx.strokeStyle = 'rgba(140,155,255,0.8)';
+  // prawa krawędź paska z kluczem — jak brzeg kartki
+  ctx.fillStyle = PAPER_EDGE;
+  ctx.fillRect(Math.round(left) - 1, 0, 1, h);
+
+  ctx.strokeStyle = PAL.pineDk;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(playX - u * 1.6, topY - 1.5 * u);

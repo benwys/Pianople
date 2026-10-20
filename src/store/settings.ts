@@ -14,6 +14,8 @@ export interface Settings {
   unlockAll: boolean;
   micWanted: boolean;
   onboarded: boolean;
+  /** Dzienny cel ćwiczeń w minutach (ekran startowy). */
+  dailyGoalMin: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -29,6 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   unlockAll: false,
   micWanted: true,
   onboarded: false,
+  dailyGoalMin: 10,
 };
 
 export const settingsStore = persistentStore<Settings>('pianople.settings.v1', DEFAULT_SETTINGS);

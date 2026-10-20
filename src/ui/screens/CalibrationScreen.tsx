@@ -16,38 +16,45 @@ import { goUp } from '../../router';
 import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
 import { Icon } from '../Icons';
-import { useMicState } from '../MicChip';
+import { Group, Mascot, TopBar, type Mood } from '../kit';
+import { MicChip, useMicState } from '../MicChip';
 import { toast } from '../toast';
 import '../calibration.css';
 
 const STEPS = [
   {
     label: 'Mikrofon',
+    short: 'Ustawienie i zgoda',
     title: 'Ustaw mikrofon',
     instruction: 'Połóż telefon poziomo na pulpicie nutowym, mikrofonem w stronę strun. Kreator potrzebuje prawdziwego mikrofonu — tryb pokazowy nie wystarczy.',
   },
   {
     label: 'Cisza',
+    short: 'Szum tła',
     title: 'Zmierz szum tła',
     instruction: 'Przez 4 sekundy nie graj, nie mów i nie dotykaj telefonu. Zmierzymy rozkład poziomu tła i policzymy fałszywe dźwięki.',
   },
   {
     label: 'Dźwięki',
+    short: 'Trzy pojedyncze nuty',
     title: 'Zagraj trzy pojedyncze dźwięki',
     instruction: 'Zagraj pojedynczo C4, G4 i C5. Na każdy dźwięk czekamy do 8 sekund i sprawdzamy wysokość oraz poziom.',
   },
   {
     label: 'Akord',
+    short: 'C-dur jednym ruchem',
     title: 'Zagraj akord C-dur',
     instruction: 'Zagraj razem C4, E4 i G4. Akord przejdzie, jeśli detektor usłyszy wszystkie trzy dźwięki jednocześnie w ciągu 1,5 s.',
   },
   {
     label: 'Rytm',
+    short: 'Opóźnienie klik–dźwięk',
     title: 'Graj z kliknięciami',
     instruction: 'Usłyszysz 4 kliknięcia przygotowawcze, potem 8 kliknięć w tempie 80 BPM. Graj dowolny klawisz równo z kliknięciami.',
   },
   {
     label: 'Wynik',
+    short: 'Nowe ustawienia detektora',
     title: 'Podsumowanie kalibracji',
     instruction: 'Porównaj propozycje z obecnymi ustawieniami. Zastosuj zmiany, gdy pasują, albo powtórz pomiar.',
   },
@@ -65,6 +72,8 @@ const PLAY_CLICKS = 8;
 // Kliknięcia planujemy z wyprzedzeniem, ale tylko na najbliższy takt. Dzięki temu
 // wyjście z ekranu nie zostawia całej sekwencji zaplanowanej w syntezatorze.
 const LOOKAHEAD = 0.03;
+const VU_SEGMENTS = 12;
+const PROGRESS_SEGMENTS = 16;
 
 interface NoteAttempt {
   midi: number;
@@ -200,52 +209,127 @@ function outputLatencySeconds(): number {
   return typeof base === 'number' && Number.isFinite(base) && base > 0 ? base : 0;
 }
 
-function LiveMonitor({ ready }: { ready: boolean }) {
+/* ───────── panel „na żywo” ───────── */
+function LiveMonitor({ ready, outcome }: { ready: boolean; outcome: Mood | null }) {
   const s = useStore(settingsStore);
   const [db, setDb] = useState(-90);
   const [active, setActive] = useState<number[]>([]);
+  const vu = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
+    const meter = vu.current;
+    if (!ready) {
+      meter?.style.setProperty('--v', '0');
+      setDb(-90);
+      setActive([]);
+      return;
+    }
     let raf = 0;
     let last = 0;
+    let shown = 0;
     const loop = () => {
       raf = requestAnimationFrame(loop);
+      const f = audio.lastFrame;
+      const fresh = !!f && audio.now() - f.time < 0.5;
+      const level = fresh && f ? Math.max(0, Math.min(1, (Math.max(-90, f.levelDb) + 70) / 60)) : 0;
+      // szybki atak, wolniejsze opadanie — wskazówka nie miga przy każdej ramce
+      shown = level > shown ? level : shown * 0.9 + level * 0.1;
+      meter?.style.setProperty('--v', shown.toFixed(3));
       const wall = performance.now();
       if (wall - last < 100) return;
       last = wall;
-      const f = audio.lastFrame;
-      if (f && audio.now() - f.time < 0.5) {
-        setDb(f.levelDb);
-        setActive(f.active);
-      } else {
+      if (!fresh || !f) {
         setDb(-90);
-        setActive([]);
+        setActive((prev) => (prev.length ? [] : prev));
+        return;
       }
+      setDb(Math.max(-90, f.levelDb));
+      const next = f.active.slice(0, 6);
+      setActive((prev) => (prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next));
     };
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    return () => {
+      cancelAnimationFrame(raf);
+      meter?.style.setProperty('--v', '0');
+    };
+  }, [ready]);
 
   const pct = Math.max(0, Math.min(100, ((db + 70) / 60) * 100));
-  const notes = active.slice(0, 6).map((m) => noteName(m, { system: s.naming, octave: true }));
+  const notes = active.map((m) => noteName(m, { system: s.naming, octave: true }));
+  const heard = active.length > 0;
+  const mood: Mood = outcome ?? (heard ? 'listen' : 'idle');
+
   return (
-    <div className="cal-live" aria-label="Poziom mikrofonu i słyszane dźwięki">
-      <Icon name={ready ? 'wave' : 'micOff'} />
-      <div className="cal-meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-        <i style={{ width: `${pct}%` }} />
+    <Group label="NA ŻYWO" className="cal-monitor">
+      <div className="cal-mon-top">
+        <span className="cal-db">
+          {ready ? Math.max(-90, Math.round(db)) : '—'}
+          <small>dB</small>
+        </span>
+        <span className={`led ${ready ? 'on' : ''}`} aria-hidden="true" />
       </div>
-      <span className="cal-db">{ready ? `${Math.max(-90, db).toFixed(0)} dB` : '—'}</span>
-      <div className="cal-notes">
-        {notes.length ? (
-          notes.map((n, i) => (
-            <span key={active[i]} className="cal-note">
-              {n}
-            </span>
-          ))
-        ) : (
-          <span className="cal-faint">{ready ? 'cisza' : 'mikrofon wyłączony'}</span>
-        )}
+      <div className="cal-mon-main">
+        <span
+          className="cal-vu"
+          ref={vu}
+          role="meter"
+          aria-label="Poziom mikrofonu"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(pct)}
+        >
+          <i className="cal-vu-fill" />
+          {Array.from({ length: VU_SEGMENTS - 1 }, (_, i) => (
+            <i key={i} className="cal-vu-sep" style={{ bottom: `${((i + 1) * 100) / VU_SEGMENTS}%` }} />
+          ))}
+        </span>
+        <div className="cal-mon-side">
+          <span className="label">Słyszę</span>
+          <div className="cal-keys-live" aria-label={notes.length ? `Słyszane dźwięki: ${notes.join(', ')}` : 'Cisza'}>
+            {notes.length ? (
+              notes.map((n, i) => (
+                <span key={active[i]} className="tag ink">
+                  {n}
+                </span>
+              ))
+            ) : (
+              <span className="cal-quiet">{ready ? 'cisza' : 'mikrofon wyłączony'}</span>
+            )}
+          </div>
+        </div>
       </div>
+      <div className="cal-pino">
+        <Mascot mood={mood} className="cal-pino-art" />
+      </div>
+    </Group>
+  );
+}
+
+/* ───────── drobne przyrządy ───────── */
+type KeyState = 'idle' | 'now' | 'ok' | 'bad';
+
+function NoteKey({ label, state, i, detail }: { label: string; state: KeyState; i: number; detail?: string }) {
+  const status = detail ?? (state === 'now' ? 'teraz' : state === 'ok' ? '✓' : state === 'bad' ? '×' : '');
+  return (
+    <span
+      className={`cal-key ${state === 'idle' ? '' : state} enter`}
+      style={{ ['--i' as string]: i }}
+      aria-label={`${label}: ${state === 'now' ? 'bieżący cel' : state === 'ok' ? 'usłyszany' : state === 'bad' ? 'nie usłyszany' : 'czeka'}${detail ? `, ${detail}` : ''}`}
+    >
+      <span className="cal-key-name">{label}</span>
+      <small className="cal-key-status">{status}</small>
+    </span>
+  );
+}
+
+function SegmentBar({ value, label }: { value: number; label: string }) {
+  const v = Math.max(0, Math.min(1, value));
+  const on = Math.round(v * PROGRESS_SEGMENTS);
+  return (
+    <div className="cal-progress" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)}>
+      {Array.from({ length: PROGRESS_SEGMENTS }, (_, i) => (
+        <i key={i} className={i < on ? 'on' : ''} />
+      ))}
     </div>
   );
 }
@@ -752,205 +836,287 @@ export function CalibrationScreen() {
   ];
 
   const doneFlags = [micReady, session.noise !== null, session.notesDone, session.chordDone, session.latencyDone, applied];
+  const runningFlags = [false, noiseRunning, notesRunning, chordListening, rhythmRunning, false];
+
+  function outcomeMood(): Mood | null {
+    if (step === 0) {
+      if (micReady) return 'happy';
+      if (mic === 'denied' || mic === 'error' || mic === 'insecure' || mic === 'unsupported') return 'sad';
+      return null;
+    }
+    if (step === 1) return session.noise ? 'happy' : null;
+    if (step === 2) return session.notesDone ? (session.notes.every((n) => n.ok) ? 'happy' : 'sad') : null;
+    if (step === 3) return session.chordDone ? (session.chord?.ok ? 'happy' : 'sad') : null;
+    if (step === 4) return session.latencyDone ? (session.latency ? 'happy' : 'sad') : null;
+    return applied ? 'happy' : null;
+  }
+  const liveMood = outcomeMood();
+
+  const notesAllOk = session.notes.length === NOTE_TARGETS.length && session.notes.every((n) => n.ok);
+  const missedNotes = session.notes.filter((n) => !n.ok).map((n) => noteName(n.midi, { system: settings.naming, octave: true }));
+  const targetLabel = session.notesDone
+    ? notesAllOk
+      ? 'OK'
+      : noteName(session.notes.find((n) => !n.ok)?.midi ?? NOTE_TARGETS[0], { system: settings.naming, octave: true })
+    : noteName(notesRunning ? NOTE_TARGETS[noteIndex] : NOTE_TARGETS[0], { system: settings.naming, octave: true });
+  const noiseProgress = noiseRunning ? (NOISE_SECONDS - noiseLeft) / NOISE_SECONDS : session.noise ? 1 : 0;
+  const countLit = rhythmInfo ? (rhythmInfo.phase === 'play' ? COUNT_IN : Math.min(COUNT_IN, rhythmInfo.step)) : 0;
+  const playLit = rhythmInfo?.phase === 'play' ? Math.min(PLAY_CLICKS, rhythmInfo.step) : 0;
 
   let content: ReactNode;
   if (step === 0) {
     content = (
       <>
-        <div className={`cal-status ${micReady ? 'ok' : ''}`}>
-          <span className={`cal-dot ${micReady ? 'ok' : mic === 'starting' ? 'wait' : 'bad'}`} />
-          <div>
+        <div className={`cal-mic enter ${micReady ? 'ok' : mic === 'starting' ? 'wait' : 'bad'}`} style={{ ['--i' as string]: 0 }}>
+          <span className={`led ${micReady ? 'on' : mic === 'starting' ? 'wait' : 'bad'}`} aria-hidden="true" />
+          <div className="cal-mic-copy">
             <b>{micReady ? 'Mikrofon aktywny' : mic === 'starting' ? 'Włączam mikrofon…' : 'Mikrofon nieaktywny'}</b>
-            <div className="cal-muted">{micHint(mic, audio.loopback, audio.errorText)}</div>
+            <span className="cal-muted clamp-2">{micHint(mic, audio.loopback, audio.errorText)}</span>
           </div>
         </div>
-        <ul className="cal-list">
-          <li>Połóż telefon poziomo na pulpicie nutowym, mikrofonem w stronę strun.</li>
-          <li>Odsuń telefon od głośników, wentylatora i okna — liczy się cichy, stabilny sygnał.</li>
-          <li>Nie dotykaj telefonu w trakcie pomiarów; do tego kroku możesz wrócić w każdej chwili.</li>
+        <ul className="cal-tips">
+          <li className="cal-tip enter" style={{ ['--i' as string]: 1 }}>
+            <Icon name="phone" />
+            <span className="clamp-2">Połóż telefon poziomo na pulpicie nutowym, mikrofonem w stronę strun.</span>
+          </li>
+          <li className="cal-tip enter" style={{ ['--i' as string]: 2 }}>
+            <Icon name="volume" />
+            <span className="clamp-2">Odsuń telefon od głośników, wentylatora i okna — liczy się cichy, stabilny sygnał.</span>
+          </li>
+          <li className="cal-tip enter" style={{ ['--i' as string]: 3 }}>
+            <Icon name="hand" />
+            <span className="clamp-2">Nie dotykaj telefonu w trakcie pomiarów; do tego kroku możesz wrócić w każdej chwili.</span>
+          </li>
         </ul>
       </>
     );
   } else if (step === 1) {
     content = noiseRunning ? (
       <>
-        <div className="cal-big">Cisza… {Math.ceil(noiseLeft)} s</div>
-        <div className="cal-bar">
-          <i style={{ width: `${((NOISE_SECONDS - noiseLeft) / NOISE_SECONDS) * 100}%` }} />
+        <div className="cal-readout enter" style={{ ['--i' as string]: 0 }}>
+          <span className="lcd big">
+            {Math.ceil(noiseLeft)}
+            <small className="cal-unit">s</small>
+          </span>
         </div>
-        <p className="cal-muted">Nie graj, nie mów i nie dotykaj telefonu.</p>
+        <SegmentBar value={noiseProgress} label="Postęp pomiaru ciszy" />
+        <p className="cal-muted cal-center clamp-2" aria-live="polite">
+          Nie graj, nie mów i nie dotykaj telefonu.
+        </p>
       </>
     ) : session.noise ? (
       <>
-        <div className="cal-stats">
-          <div>
+        <div className="cal-readout enter" style={{ ['--i' as string]: 0 }}>
+          <span className="lcd big">
+            {NOISE_SECONDS}
+            <small className="cal-unit">s</small>
+          </span>
+        </div>
+        <SegmentBar value={1} label="Pomiar ciszy zakończony" />
+        <div className="cal-stats enter" style={{ ['--i' as string]: 1 }}>
+          <div className="stat">
             <span>Mediana</span>
             <b>{formatDb(session.noise.medianDb)}</b>
           </div>
-          <div>
+          <div className="stat">
             <span>90. percentyl</span>
             <b>{formatDb(session.noise.p90Db)}</b>
           </div>
-          <div>
+          <div className="stat">
             <span>Fałszywe dźwięki</span>
             <b className={session.noise.falseEvents >= 2 ? 'cal-bad' : 'cal-ok'}>{session.noise.falseEvents}</b>
           </div>
         </div>
-        <p className="cal-muted">{noiseComment(session.noise)}</p>
-        <p className="cal-faint">Zebrano {session.noise.frames} ramek.</p>
+        <p className="cal-muted cal-center clamp-2">{noiseComment(session.noise)}</p>
+        <p className="cal-faint cal-center cal-frames">Zebrano {session.noise.frames} ramek.</p>
       </>
     ) : (
       <>
-        <div className="cal-big">4 sekundy ciszy</div>
-        <p className="cal-muted">Naciśnij „Zacznij pomiar” i odłóż ręce od klawiszy. Zmierzymy poziom tła i policzymy fałszywe dźwięki.</p>
+        <div className="cal-readout enter" style={{ ['--i' as string]: 0 }}>
+          <span className="lcd big">
+            {NOISE_SECONDS}
+            <small className="cal-unit">s</small>
+          </span>
+        </div>
+        <SegmentBar value={0} label="Postęp pomiaru ciszy" />
+        <p className="cal-muted cal-center clamp-2">Naciśnij „Zacznij pomiar” i odłóż ręce od klawiszy. Zmierzymy poziom tła i policzymy fałszywe dźwięki.</p>
       </>
     );
   } else if (step === 2) {
-    content = notesRunning ? (
+    const noteHeadline = notesRunning
+      ? noteHit
+        ? 'Usłyszałem!'
+        : 'Nasłuchuję…'
+      : session.notesDone
+        ? notesAllOk
+          ? 'Wszystkie trzy dźwięki'
+          : 'Nie wszystko wyszło'
+        : 'C4 → G4 → C5';
+    const noteHint = notesRunning
+      ? noteHit
+        ? 'Przytrzymaj dźwięk jeszcze chwilę.'
+        : `Zagraj ten dźwięk — pozostało ${Math.ceil(noteLeft)} s.`
+      : session.notesDone
+        ? missedNotes.length
+          ? `Spróbuj jeszcze raz: ${missedNotes.join(', ')}.`
+          : 'Możesz przejść dalej.'
+        : 'Zagraj pojedynczo trzy dźwięki. Na każdy czekamy do 8 sekund; liczy się poprawna wysokość i oktawa.';
+    content = (
       <>
-        <div className="cal-target">
-          <div className="cal-target-note">{noteName(NOTE_TARGETS[noteIndex], { system: settings.naming, octave: true })}</div>
-          <div>
-            <div className="cal-big">{noteHit ? 'Usłyszałem!' : 'Nasłuchuję…'}</div>
-            <div className="cal-muted">{noteHit ? 'Przytrzymaj dźwięk jeszcze chwilę.' : `Zagraj ten dźwięk — pozostało ${Math.ceil(noteLeft)} s.`}</div>
-          </div>
-        </div>
-        <div className="cal-dots">
+        <div className="cal-keys">
           {NOTE_TARGETS.map((m, i) => {
             const r = session.notes[i];
-            return (
-              <span key={m} className={`cal-dot-label ${i === noteIndex ? 'active' : ''} ${r?.ok ? 'ok' : r ? 'bad' : ''}`}>
-                {noteName(m, { system: settings.naming, octave: true })}
-              </span>
-            );
+            const state: KeyState = notesRunning && i === noteIndex ? (noteHit ? 'ok' : 'now') : r ? (r.ok ? 'ok' : 'bad') : 'idle';
+            const detail = session.notesDone && r ? (r.ok && r.peakDb !== null ? formatDb(r.peakDb) : r.ok ? '✓' : '—') : undefined;
+            return <NoteKey key={m} i={i} label={noteName(m, { system: settings.naming, octave: true })} state={state} detail={detail} />;
           })}
         </div>
-        <p className="cal-faint">Kolejność: C4 → G4 → C5.</p>
-      </>
-    ) : session.notesDone ? (
-      <>
-        <div className="cal-note-results">
-          {NOTE_TARGETS.map((m, i) => {
-            const r = session.notes[i];
-            return (
-              <div key={m} className={`cal-note-result ${r?.ok ? 'ok' : 'bad'}`}>
-                <b>{noteName(m, { system: settings.naming, octave: true })}</b>
-                <span>{r?.ok ? '✓' : '–'}</span>
-                <small>{r?.ok && r.peakDb !== null ? `${r.peakDb.toFixed(0)} dB` : 'nie usłyszałem'}</small>
-              </div>
-            );
-          })}
+        <div className="cal-target-row enter" style={{ ['--i' as string]: 3 }}>
+          <span className="lcd big">{targetLabel}</span>
+          <span className="cal-time">
+            <span className="label">Czas</span>
+            <b>{notesRunning ? (noteHit ? '✓' : `${Math.ceil(noteLeft)} s`) : session.notesDone ? '—' : `${NOTE_WAIT} s`}</b>
+          </span>
         </div>
-        <p className="cal-muted">
-          {session.cents.length >= 15
-            ? `Zebrano ${session.cents.length} próbek stroju — A4 policzymy w podsumowaniu.`
-            : `Za mało próbek stroju (${session.cents.length}/15) — A4 zostanie bez zmian.`}
+        <p className="cal-status-line" aria-live="polite">
+          {noteHeadline}
         </p>
-      </>
-    ) : (
-      <>
-        <div className="cal-big">C4 → G4 → C5</div>
-        <p className="cal-muted">Zagraj pojedynczo trzy dźwięki. Na każdy czekamy do 8 sekund; liczy się poprawna wysokość i oktawa.</p>
+        <p className="cal-muted cal-center clamp-2">{noteHint}</p>
+        {session.notesDone && (
+          <p className="cal-faint cal-center cal-cents clamp-2">
+            {session.cents.length >= 15
+              ? `Zebrano ${session.cents.length} próbek stroju — A4 policzymy w podsumowaniu.`
+              : `Za mało próbek stroju (${session.cents.length}/15) — A4 zostanie bez zmian.`}
+          </p>
+        )}
       </>
     );
   } else if (step === 3) {
     const heard = chordListening ? chordHeard : (session.chord?.heard ?? []);
     const chordOk = session.chord?.ok ?? false;
+    const missing = session.chordDone && !chordOk ? (session.chord?.missing ?? []) : [];
+    const chordHeadline = chordListening ? 'Nasłuchuję…' : session.chordDone ? (chordOk ? 'Akord rozpoznany' : 'Spróbuj jeszcze raz') : 'C4 + E4 + G4';
+    const chordHint = chordListening
+      ? heard.length
+        ? `Słyszę już: ${heard.map((m) => noteName(m, { system: settings.naming, octave: true })).join(', ')}.`
+        : 'Zagraj akord jednym ruchem.'
+      : session.chordDone
+        ? chordOk
+          ? 'Wszystkie trzy dźwięki zabrzmiały razem. Możesz przejść dalej.'
+          : session.chord?.missing.length
+            ? `Brakuje: ${session.chord.missing.map((m) => noteName(m, { system: settings.naming, octave: true })).join(', ')}.`
+            : 'Słyszałem wszystkie dźwięki, ale nie jednocześnie. Zagraj je jednym ruchem.'
+        : 'Zagraj razem C4, E4 i G4. Detektor dostaje podpowiedź, których dźwięków szukać.';
     content = (
       <>
-        <div className="cal-chord">
-          {CHORD.map((m) => (
-            <span key={m} className={`cal-chord-note ${heard.includes(m) ? 'ok' : ''}`}>
-              {noteName(m, { system: settings.naming, octave: true })}
-            </span>
-          ))}
+        <div className="cal-keys cal-chord">
+          {CHORD.map((m, i) => {
+            const isHeard = heard.includes(m);
+            const isMissing = missing.includes(m);
+            const state: KeyState = isHeard ? 'ok' : isMissing ? 'bad' : 'idle';
+            return <NoteKey key={m} i={i} label={noteName(m, { system: settings.naming, octave: true })} state={state} />;
+          })}
         </div>
-        {chordListening ? (
-          <p className="cal-muted">
-            Nasłuchuję… {heard.length ? `Słyszę już: ${heard.map((m) => noteName(m, { system: settings.naming, octave: true })).join(', ')}.` : 'Zagraj akord jednym ruchem.'}
-          </p>
-        ) : session.chordDone ? (
-          <p className={`cal-muted ${chordOk ? 'cal-ok' : 'cal-bad'}`}>
-            {chordOk
-              ? 'Akord rozpoznany — wszystkie trzy dźwięki zabrzmiały razem.'
-              : session.chord?.missing.length
-                ? `Brakuje: ${session.chord.missing.map((m) => noteName(m, { system: settings.naming, octave: true })).join(', ')}.`
-                : 'Słyszałem wszystkie dźwięki, ale nie jednocześnie. Zagraj je jednym ruchem.'}
-          </p>
-        ) : (
-          <p className="cal-muted">Zagraj razem C4, E4 i G4. Detektor dostaje podpowiedź, których dźwięków szukać.</p>
-        )}
-        <p className="cal-faint">Zaliczenie: wszystkie trzy dźwięki aktywne jednocześnie w ciągu 1,5 s od pierwszego.</p>
+        <p className="cal-status-line" aria-live="polite">
+          {chordHeadline}
+        </p>
+        <p className="cal-muted cal-center clamp-2">{chordHint}</p>
+        <p className="cal-faint cal-center clamp-2">Zaliczenie: wszystkie trzy dźwięki aktywne jednocześnie w ciągu 1,5 s od pierwszego.</p>
       </>
     );
   } else if (step === 4) {
+    const rhythmHeadline = rhythmInfo?.phase === 'play' ? `Graj: ${rhythmInfo.step}/8` : rhythmInfo?.step ? `Przygotowanie: ${5 - rhythmInfo.step}` : 'Za chwilę…';
     content = rhythmRunning ? (
       <>
-        <div className="cal-big">
-          {rhythmInfo?.phase === 'play' ? `Graj: ${rhythmInfo.step}/8` : rhythmInfo?.step ? `Przygotowanie: ${5 - rhythmInfo.step}` : 'Za chwilę…'}
+        <p className="cal-status-line enter" style={{ ['--i' as string]: 0 }} aria-live="polite">
+          {rhythmHeadline}
+        </p>
+        <div className="cal-beats" aria-hidden="true">
+          {Array.from({ length: COUNT_IN + PLAY_CLICKS }, (_, i) => {
+            const prep = i < COUNT_IN;
+            const on = prep ? i < countLit : i - COUNT_IN < playLit;
+            return <i key={i} className={`cal-beat ${prep ? 'prep' : 'play'} ${on ? 'on' : ''}`} />;
+          })}
         </div>
-        <div className="cal-beats">
-          {Array.from({ length: PLAY_CLICKS }, (_, i) => (
-            <i key={i} className={rhythmInfo?.phase === 'play' && i < rhythmInfo.step ? 'on' : ''} />
-          ))}
-        </div>
-        <p className="cal-muted">Graj dowolny klawisz równo z kliknięciami. Nie przestawaj po pierwszym.</p>
+        <p className="cal-muted cal-center clamp-2">Graj dowolny klawisz równo z kliknięciami. Nie przestawaj po pierwszym.</p>
       </>
     ) : session.latencyDone ? (
       session.latency ? (
         <>
-          <div className="cal-stats">
-            <div>
+          <div className="cal-latency enter" style={{ ['--i' as string]: 0 }}>
+            <span className="lcd big">
+              {session.latency.latencyMs}
+              <small className="cal-unit">ms</small>
+            </span>
+            <span className="cal-latency-meta">
+              <span className="label">Propozycja</span>
+              <span className="cal-muted">obecnie {settings.latencyMs} ms</span>
+            </span>
+          </div>
+          <div className="cal-stats enter" style={{ ['--i' as string]: 1 }}>
+            <div className="stat">
               <span>Pary</span>
               <b>{session.latency.pairs}</b>
             </div>
-            <div>
+            <div className="stat">
               <span>Rozrzut</span>
               <b>{session.latency.spreadMs.toFixed(0)} ms</b>
             </div>
-            <div>
-              <span>Propozycja</span>
-              <b className="cal-ok">{session.latency.latencyMs} ms</b>
+            <div className="stat">
+              <span>Teraz</span>
+              <b>{settings.latencyMs} ms</b>
             </div>
           </div>
-          <p className="cal-muted">
-            Obecnie {settings.latencyMs} ms. Nowa wartość pojawi się w podsumowaniu.
-          </p>
+          <p className="cal-muted cal-center clamp-2">Nowa wartość pojawi się w podsumowaniu. Możesz powtórzyć krok, żeby uśrednić wynik.</p>
         </>
       ) : (
-        <p className="cal-bad">Za mało par klik–dźwięk (minimum 5). Powtórz krok i graj równo z kliknięciami.</p>
+        <p className="cal-bad cal-center clamp-3">Za mało par klik–dźwięk (minimum 5). Powtórz krok i graj równo z kliknięciami.</p>
       )
     ) : (
       <>
-        <div className="cal-big">4 + 8 kliknięć</div>
-        <p className="cal-muted">Najpierw 4 kliknięcia przygotowawcze, potem 8 kliknięć w tempie 80 BPM. Graj dowolny klawisz równo z każdym kliknięciem.</p>
+        <p className="cal-status-line enter" style={{ ['--i' as string]: 0 }}>
+          4 + 8 kliknięć
+        </p>
+        <div className="cal-beats" aria-hidden="true">
+          {Array.from({ length: COUNT_IN + PLAY_CLICKS }, (_, i) => (
+            <i key={i} className={`cal-beat ${i < COUNT_IN ? 'prep' : 'play'}`} />
+          ))}
+        </div>
+        <p className="cal-muted cal-center clamp-2">Najpierw 4 kliknięcia przygotowawcze, potem 8 kliknięć w tempie 80 BPM. Graj dowolny klawisz równo z każdym kliknięciem.</p>
       </>
     );
   } else {
     content = (
       <>
-        <table className="cal-table">
+        <table className="cal-results enter" style={{ ['--i' as string]: 0 }}>
           <thead>
             <tr>
-              <th>Parametr</th>
-              <th>Teraz</th>
-              <th>Propozycja</th>
+              <th scope="col">Parametr</th>
+              <th scope="col">Teraz</th>
+              <th scope="col">Propozycja</th>
             </tr>
           </thead>
           <tbody>
             {recRows.map((row) => (
-              <tr key={row.label}>
-                <th scope="row">{row.label}</th>
-                <td>{row.now}</td>
+              <tr key={row.label} className={row.changed ? 'changed' : ''}>
+                <th scope="row">
+                  <span className="cal-res-label">{row.label}</span>
+                  <span className="cal-res-reason clamp-2">{row.reason}</span>
+                </th>
                 <td>
-                  <b className={row.changed ? 'cal-ok' : ''}>{row.next}</b>
-                  <small>{row.reason}</small>
+                  <span className="cal-res-now">{row.now}</span>
+                </td>
+                <td>
+                  <span className="cal-res-arrow" aria-hidden="true">
+                    →
+                  </span>
+                  <span className="cal-res-next">{row.next}</span>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p className="cal-faint">Zastosowanie zapisze wartości w ustawieniach i od razu przekonfiguruje detektor.</p>
+        <p className="cal-faint cal-center clamp-2">Zastosowanie zapisze wartości w ustawieniach i od razu przekonfiguruje detektor.</p>
       </>
     );
   }
@@ -986,54 +1152,58 @@ export function CalibrationScreen() {
 
   return (
     <div className="screen cal-screen">
-      <div className="topbar">
-        <button className="icon-btn" onClick={() => goUp('/ustawienia')} aria-label="Wróć do ustawień">
-          <Icon name="back" />
-        </button>
-        <div className="titles">
-          <h1>Kreator kalibracji</h1>
-          <div className="sub">Szum tła, strój, akord i opóźnienie — krok po kroku</div>
-        </div>
-        <span className="cal-progress hide-narrow">
-          Krok {step + 1} / {STEPS.length}
+      <TopBar title="Kalibracja" sub="Szum, strój, akord, opóźnienie" onBack={() => goUp('/ustawienia')} backLabel="Wróć do ustawień">
+        <span className="tag ink cal-step-count">
+          KROK {step + 1}/{STEPS.length}
         </span>
-      </div>
+        <MicChip compact />
+      </TopBar>
 
       <div className="cal-body">
-        <nav className="cal-steps scroll" aria-label="Kroki kalibracji">
+        <nav className="cal-steps" aria-label="Kroki kalibracji">
           {STEPS.map((item, i) => {
             const done = doneFlags[i];
             const active = i === step;
             const reachable = i <= maxStep;
+            const running = runningFlags[i];
             return (
               <button
                 key={item.label}
-                className={`cal-step ${active ? 'active' : ''} ${done ? 'done' : ''}`}
+                className={`cal-step enter ${active ? 'active' : ''} ${done ? 'done' : ''}`}
+                style={{ ['--i' as string]: i }}
                 onClick={() => goTo(i)}
                 disabled={!reachable || active}
                 aria-current={active ? 'step' : undefined}
+                aria-label={`Krok ${i + 1}: ${item.label}${running ? ' — pomiar trwa' : done ? ' — gotowe' : ''}`}
+                title={item.short}
               >
-                <span className="cal-step-num">{i + 1}</span>
-                <span className="cal-step-label">{item.label}</span>
-                <span className={`cal-step-status ${done ? 'ok' : ''}`}>{done ? '✓' : '–'}</span>
+                <span className="cal-step-num" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <span className="cal-step-text">
+                  <span className="cal-step-name">{item.label}</span>
+                  <span className="cal-step-desc">{item.short}</span>
+                </span>
+                <span className={`led ${running ? 'wait' : done ? 'on' : ''}`} aria-hidden="true" />
               </button>
             );
           })}
         </nav>
 
-        <section className="cal-panel" aria-labelledby="cal-title">
-          <div className="cal-head">
-            <div>
-              <div className="cal-kicker">Krok {step + 1}</div>
-              <h2 id="cal-title" className="cal-title">
-                {STEPS[step].title}
-              </h2>
-            </div>
+        <section className="panel cal-panel" aria-labelledby="cal-title">
+          <header className="cal-head">
+            <span className="label cal-kicker">Krok {step + 1}</span>
+            <h2 id="cal-title" className="cal-title" title={STEPS[step].title}>
+              {STEPS[step].title}
+            </h2>
+            <p className="cal-instruction clamp-3">{STEPS[step].instruction}</p>
+          </header>
+
+          <div className="cal-content" key={step}>
+            {content}
           </div>
-          <p className="cal-instruction">{STEPS[step].instruction}</p>
-          <LiveMonitor ready={micReady} />
-          <div className="cal-content scroll">{content}</div>
-          <div className="cal-actions">
+
+          <footer className="cal-actions">
             <div className="cal-actions-main">
               {step === 0 &&
                 (micReady ? (
@@ -1054,42 +1224,48 @@ export function CalibrationScreen() {
                   <Icon name="check" /> Zastosuj
                 </button>
               )}
-              {applied && step === 5 && <span className="cal-ok cal-applied">Zapisano ✓</span>}
+              {applied && step === 5 && (
+                <span className="cal-saved" role="status">
+                  Zapisano ✓
+                </span>
+              )}
             </div>
             <div className="cal-actions-side">
               {step === 1 && session.noise !== null && !noiseRunning && (
-                <button className="btn ghost" onClick={startNoise}>
+                <button className="btn ghost sm" onClick={startNoise}>
                   Powtórz
                 </button>
               )}
               {step === 2 && session.notesDone && !notesRunning && (
-                <button className="btn ghost" onClick={startNotes}>
+                <button className="btn ghost sm" onClick={startNotes}>
                   Powtórz
                 </button>
               )}
               {step === 3 && session.chordDone && !chordListening && (
-                <button className="btn ghost" onClick={startChord}>
+                <button className="btn ghost sm" onClick={startChord}>
                   Powtórz
                 </button>
               )}
               {step === 4 && session.latencyDone && !rhythmRunning && (
-                <button className="btn ghost" onClick={startRhythm}>
+                <button className="btn ghost sm" onClick={startRhythm}>
                   Powtórz
                 </button>
               )}
               {step === 5 && (
-                <button className="btn ghost" onClick={restart}>
-                  Powtórz
+                <button className="btn ghost sm" onClick={restart} title="Zacznij kalibrację od nowa">
+                  Od nowa
                 </button>
               )}
               {step < 5 && (
-                <button className="btn ghost" onClick={skip}>
+                <button className="btn ghost sm" onClick={skip}>
                   Pomiń
                 </button>
               )}
             </div>
-          </div>
+          </footer>
         </section>
+
+        <LiveMonitor ready={micReady} outcome={liveMood} />
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import { buildSong } from '../../music/song';
 import { go, goUp } from '../../router';
 import { isLessonUnlocked, progressStore, recordLesson } from '../../store/progress';
 import { settingsStore } from '../../store/settings';
+import { Empty, TopBar } from '../kit';
 import { PlayerView } from '../PlayerView';
 
 export function LessonScreen({ id }: { id: string }) {
@@ -12,10 +13,14 @@ export function LessonScreen({ id }: { id: string }) {
   if (!found || !song) {
     return (
       <div className="screen">
-        <p>Nie znaleziono lekcji.</p>
-        <button className="btn" onClick={() => go('/sciezka')}>
-          Ścieżka nauki
-        </button>
+        <TopBar title="Lekcja" onBack={() => goUp('/sciezka')} />
+        <div className="body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Empty mood="sad" title="Nie znaleziono lekcji">
+            <button className="btn primary" style={{ marginTop: '0.6rem' }} onClick={() => go('/sciezka')}>
+              Ścieżka nauki
+            </button>
+          </Empty>
+        </div>
       </div>
     );
   }

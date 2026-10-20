@@ -37,7 +37,7 @@ const CORE_STAGES: StageDef[] = [
     title: 'Pierwsze kroki',
     subtitle: 'Prawa ręka, pozycja C',
     goal: 'Znajdziesz środkowe C, poznasz numery palców i zagrasz pierwszą melodię prawą ręką.',
-    color: '#4fc3f7',
+    color: '#f5c02f',
     lessons: [
       {
         id: 's1-1',
@@ -131,7 +131,7 @@ const CORE_STAGES: StageDef[] = [
     title: 'Lewa ręka',
     subtitle: 'Pozycja C w basie, ręce na zmianę',
     goal: 'Lewa ręka w pozycji C oraz granie obiema rękami na zmianę.',
-    color: '#ffb74d',
+    color: '#a9d3ea',
     lessons: [
       {
         id: 's2-1',
@@ -208,7 +208,7 @@ const CORE_STAGES: StageDef[] = [
     title: 'Czytanie nut',
     subtitle: 'Klucz wiolinowy i basowy',
     goal: 'Nauczysz się czytać nuty z pięciolinii: klucz wiolinowy dla prawej ręki, basowy dla lewej.',
-    color: '#81c784',
+    color: '#bcdc9a',
     lessons: [
       {
         id: 's3-1',
@@ -285,7 +285,7 @@ const CORE_STAGES: StageDef[] = [
     title: 'Obie ręce razem',
     subtitle: 'Melodia i bas jednocześnie',
     goal: 'Pierwsze granie obiema rękami jednocześnie: melodia w prawej, bas w lewej.',
-    color: '#ba68c8',
+    color: '#f3b48a',
     lessons: [
       {
         id: 's4-1',
@@ -356,7 +356,7 @@ const CORE_STAGES: StageDef[] = [
     title: 'Pozycja G i ósemki',
     subtitle: 'Nowa pozycja, szybsze nuty',
     goal: 'Przeniesiesz ręce do pozycji G, opanujesz ósemki i zagrasz świąteczny przebój.',
-    color: '#4db6ac',
+    color: '#f6b4a3',
     lessons: [
       {
         id: 's5-1',
@@ -433,7 +433,7 @@ const CORE_STAGES: StageDef[] = [
     title: 'Krzyżyki, bemole i podróże ręki',
     subtitle: 'Czarne klawisze, przejście kciukiem',
     goal: 'Poznasz czarne klawisze w roli krzyżyków i bemoli oraz nauczysz się przenosić rękę w trakcie gry.',
-    color: '#f06292',
+    color: '#fbe29b',
     lessons: [
       {
         id: 's6-1',
@@ -507,7 +507,7 @@ const CORE_STAGES: StageDef[] = [
     title: 'Akordy',
     subtitle: 'Trójdźwięki C, F, G7',
     goal: 'Akord to kilka dźwięków zagranych razem. Poznasz trójdźwięki C, F i G7 i zagrasz z nimi melodię.',
-    color: '#ff8a65',
+    color: '#8fc3e0',
     lessons: [
       {
         id: 's7-1',
@@ -576,7 +576,7 @@ const CORE_STAGES: StageDef[] = [
     title: 'Pierwsza klasyka',
     subtitle: 'Menuet z Notatnika Anny Magdaleny Bach',
     goal: 'Gama G-dur, ósemki w obu rękach i pełny Menuet G-dur — pierwszy utwór z prawdziwej literatury.',
-    color: '#7986cb',
+    color: '#9cc77a',
     lessons: [
       {
         id: 's8-1',

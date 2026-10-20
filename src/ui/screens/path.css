@@ -1,0 +1,874 @@
+/* ───────── Ścieżka nauki — papier i tusz ───────── */
+
+.pa-total {
+  height: var(--ctl);
+  gap: 0.3rem;
+  padding: 0 0.7em;
+  font-size: 1rem;
+}
+
+.pa-total svg {
+  width: 1.2em;
+  height: 1.2em;
+  color: var(--pine);
+}
+
+.pa-total-num,
+.pa-total-max {
+  font-family: var(--f-pixel);
+  line-height: 1;
+}
+
+.pa-total-max {
+  color: var(--ink-2);
+  font-size: 0.86em;
+}
+
+/* ───────── klawiatura etapów ───────── */
+.pa-keys {
+  flex: none;
+  height: 2.9rem;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.pa-keys > .icon-btn.sm {
+  align-self: center;
+}
+
+.pa-kb {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: stretch;
+  border: var(--bw) solid var(--ink);
+  border-radius: 0 0 var(--r) var(--r);
+  background: var(--paper-hi);
+  box-shadow: var(--sh) var(--sh) 0 var(--ink);
+}
+
+.pa-key-slot {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+}
+
+.pa-key {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.02rem;
+  overflow: hidden;
+  border-right: var(--bw) solid var(--ink);
+  border-radius: 0;
+  background: var(--paper-hi);
+  color: var(--ink);
+  transition:
+    transform 0.2s var(--ease),
+    background-color 0.18s,
+    box-shadow 0.18s;
+}
+
+.pa-key-slot:first-child .pa-key {
+  border-bottom-left-radius: var(--r);
+}
+
+.pa-key-slot:last-child .pa-key {
+  border-right: 0;
+  border-bottom-right-radius: var(--r);
+}
+
+.pa-key-slot.on .pa-key {
+  background: var(--ink);
+  color: var(--pine);
+}
+
+.pa-key-slot.on .pa-key-mark,
+.pa-key-slot.on .pa-key.locked .pa-key-num,
+.pa-key-slot.on .pa-key.locked .pa-key-mark {
+  color: var(--paper-hi);
+}
+
+@media (hover: hover) {
+  .pa-key:hover {
+    background: var(--paper-lo);
+  }
+}
+
+.pa-key-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 0;
+  height: 0.32rem;
+  background: var(--paper-dk);
+}
+
+.pa-key-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--stage);
+  box-shadow: inset 0 1px 0 var(--ink);
+  transform: scaleX(var(--fill, 0));
+  transform-origin: 0 50%;
+  transition: transform 0.45s var(--ease);
+}
+
+.pa-key.done .pa-key-fill::after {
+  background: var(--leaf);
+}
+
+.pa-key-num {
+  position: relative;
+  z-index: 1;
+  font-family: var(--f-pixel);
+  font-size: 1.32rem;
+  line-height: 1;
+}
+
+.pa-key-mark {
+  position: relative;
+  z-index: 1;
+  height: 0.95rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pa-key-mark svg {
+  width: 0.85rem;
+  height: 0.85rem;
+}
+
+.pa-key-mark .led {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-width: 1.5px;
+}
+
+.pa-key.locked .pa-key-num,
+.pa-key.locked .pa-key-mark {
+  color: var(--ink-3);
+}
+
+/* ───────── strona etapu ───────── */
+.pa-stage-page {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
+  gap: calc(var(--gap) * 1.15);
+  padding-bottom: calc(var(--sh) + 0.1rem);
+}
+
+/* lewa kolumna — karta etapu */
+.pa-card {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.pa-card-wm {
+  position: absolute;
+  right: 0.2rem;
+  bottom: 2.3rem;
+  z-index: 0;
+  font-family: var(--f-pixel);
+  font-size: 7rem;
+  line-height: 0.65;
+  color: var(--stage);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.pa-card-head {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  min-width: 0;
+  min-height: 2.05rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.28rem 0.5rem 0.3rem;
+  border-bottom: var(--bw) solid var(--ink);
+  background: var(--stage);
+  color: var(--ink);
+}
+
+.pa-card-eyebrow {
+  font-family: var(--f-pixel);
+  font-size: 0.92rem;
+  line-height: 1;
+  letter-spacing: 0.04em;
+}
+
+.pa-card-head svg {
+  width: 1.35rem;
+  height: 1.35rem;
+}
+
+.pa-card-body {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0.3rem;
+  padding: 0.55rem 0.6rem 0.45rem;
+  overflow: hidden;
+}
+
+.pa-card-title {
+  min-width: 0;
+  font-size: 1.5rem;
+  line-height: 1.02;
+}
+
+.pa-card-sub {
+  font-family: var(--f-text);
+  font-size: 0.78rem;
+  line-height: 1.25;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.pa-card-goal {
+  margin: 0;
+  font-family: var(--f-text);
+  font-size: 0.8rem;
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+
+.pa-card-foot {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.38rem 0.5rem 0.48rem;
+  border-top: var(--bw) dashed var(--ink);
+}
+
+.pa-segbar {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 0.62rem;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: var(--bw) solid var(--ink);
+  background: var(--paper-hi);
+}
+
+.pa-segbar i {
+  flex: 1 1 0;
+  min-width: 0;
+  background: var(--paper-dk);
+}
+
+.pa-segbar i.on {
+  background: var(--leaf);
+}
+
+.pa-card-stars {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1rem;
+  font-family: var(--f-pixel);
+  font-size: 0.8rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.pa-card-stars svg {
+  width: 0.85rem;
+  height: 0.85rem;
+  color: var(--pine);
+}
+
+.pa-card-star-max {
+  color: var(--ink-2);
+  font-size: 0.85em;
+}
+
+/* prawa kolumna — ścieżka lekcji */
+.pa-list {
+  --node: 1.75rem;
+  --row-pad-x: 0.32rem;
+  --list-gap: 0.26rem;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--list-gap);
+  padding: 0.06rem calc(var(--sh) + 0.15rem) calc(var(--sh) + 0.1rem) 0;
+}
+
+.pa-list-dense {
+  --node: 1.5rem;
+}
+
+.pa-row {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  max-height: 3.4rem;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.04rem 0.38rem 0.05rem var(--row-pad-x);
+  text-align: left;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+  color: var(--ink);
+  box-shadow: var(--sh) var(--sh) 0 var(--ink);
+  transition:
+    transform 0.08s ease-out,
+    box-shadow 0.08s ease-out,
+    background-color 0.18s,
+    color 0.18s;
+}
+
+.pa-row.enter {
+  animation-fill-mode: backwards;
+}
+
+.pa-row::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--row-pad-x) + var(--node) / 2);
+  border-left: var(--bw) dashed var(--ink-3);
+  pointer-events: none;
+}
+
+.pa-row:first-child::before {
+  top: 50%;
+}
+
+.pa-row:last-child::before {
+  bottom: 50%;
+}
+
+.pa-node,
+.pa-row-main,
+.pa-row > .stars {
+  position: relative;
+  z-index: 1;
+}
+
+@media (hover: hover) {
+  .pa-row:not(:disabled):hover {
+    transform: translate(-2px, -2px);
+    box-shadow: calc(var(--sh) + 2px) calc(var(--sh) + 2px) 0 var(--ink);
+  }
+}
+
+.pa-row:active:not(:disabled) {
+  transform: translate(var(--sh), var(--sh));
+  box-shadow: 0 0 0 var(--ink);
+  transition-duration: 0.03s;
+}
+
+.pa-row.next {
+  background: var(--pine);
+}
+
+.pa-row.next .stars .on {
+  color: var(--ink);
+}
+
+.pa-row:disabled {
+  color: var(--ink-3);
+  border-style: dashed;
+  box-shadow: none;
+  background: var(--paper-lo);
+}
+
+.pa-row:disabled .pa-row-tag {
+  color: var(--ink-3);
+  border-color: var(--ink-3);
+}
+
+.pa-row:disabled .pa-row-intro {
+  color: var(--ink-3);
+}
+
+.pa-node {
+  flex: none;
+  width: var(--node);
+  height: var(--node);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+  color: var(--ink);
+  font-family: var(--f-pixel);
+  line-height: 1;
+}
+
+.pa-node svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.pa-node-num {
+  font-size: 0.92rem;
+}
+
+.pa-node.done {
+  background: var(--ink);
+  color: var(--pine);
+}
+
+.pa-node.locked {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-3);
+}
+
+.pa-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.04rem;
+}
+
+.pa-row-line {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.pa-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--f-pixel);
+  font-size: 1rem;
+  line-height: 1.08;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pa-row-tag {
+  flex: none;
+  font-size: 0.68rem;
+  padding: 0.12em 0.4em 0.16em;
+}
+
+.pa-row-intro {
+  display: none;
+  font-family: var(--f-text);
+  font-size: 0.84rem;
+  line-height: 1.2;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pa-row > .stars {
+  flex: none;
+  gap: 0.02em;
+}
+
+.pa-row > .stars svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+/* ───────── niskie ekrany ───────── */
+@media (max-height: 430px) {
+  .pa-card-head {
+    min-height: 1.9rem;
+    padding: 0.22rem 0.45rem 0.24rem;
+  }
+
+  .pa-card-eyebrow {
+    font-size: 0.86rem;
+  }
+
+  .pa-card-body {
+    gap: 0.22rem;
+    padding: 0.4rem 0.5rem 0.35rem;
+  }
+
+  .pa-card-title {
+    font-size: 1.38rem;
+  }
+
+  .pa-card-sub {
+    font-size: 0.74rem;
+  }
+
+  .pa-card-goal {
+    font-size: 0.76rem;
+  }
+
+  .pa-card-foot {
+    gap: 0.35rem;
+    padding: 0.3rem 0.45rem 0.38rem;
+  }
+
+  .pa-segbar {
+    height: 0.55rem;
+  }
+
+  .pa-list {
+    --list-gap: 0.22rem;
+  }
+
+  .pa-row-title {
+    font-size: 0.96rem;
+  }
+
+  .pa-row-tag {
+    font-size: 0.64rem;
+  }
+
+  .pa-row > .stars svg {
+    width: 0.85rem;
+    height: 0.85rem;
+  }
+}
+
+@media (max-height: 360px) {
+  .pa-card-sub,
+  .pa-card-goal {
+    display: none;
+  }
+
+  .pa-card-title {
+    font-size: 1.18rem;
+  }
+
+  .pa-card {
+    height: auto;
+    align-self: center;
+  }
+
+  .pa-card-wm {
+    display: none;
+  }
+
+  .pa-card-head {
+    min-height: 1.7rem;
+  }
+
+  .pa-card-body {
+    flex: 0 0 auto;
+  }
+
+  .pa-card-foot {
+    padding: 0.24rem 0.4rem 0.3rem;
+  }
+
+  .pa-card-stars {
+    font-size: 0.72rem;
+  }
+
+  .pa-list {
+    --node: 1.4rem;
+    --list-gap: 0.18rem;
+  }
+
+  .pa-list-dense {
+    --node: 1.26rem;
+  }
+
+  .pa-row {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .pa-row-title {
+    font-size: 0.84rem;
+  }
+
+  .pa-row-tag {
+    font-size: 0.6rem;
+    padding: 0.08em 0.3em 0.12em;
+  }
+
+  .pa-node-num {
+    font-size: 0.76rem;
+  }
+
+  .pa-node svg {
+    width: 0.78rem;
+    height: 0.78rem;
+  }
+}
+
+/* ───────── laptop ───────── */
+@media (min-width: 1100px) and (min-height: 680px) {
+  .pa-total {
+    font-size: 1.02rem;
+  }
+
+  .pa-keys {
+    height: 3.8rem;
+    gap: 0.55rem;
+  }
+
+  .pa-key-num {
+    font-size: 1.7rem;
+  }
+
+  .pa-key-mark {
+    height: 1.2rem;
+  }
+
+  .pa-key-mark svg {
+    width: 1.05rem;
+    height: 1.05rem;
+  }
+
+  .pa-key-mark .led {
+    width: 0.62rem;
+    height: 0.62rem;
+    border-width: var(--bw);
+  }
+
+  .pa-stage-page {
+    gap: calc(var(--gap) * 1.6);
+    padding-bottom: calc(var(--sh) + 0.2rem);
+  }
+
+  .pa-card {
+    height: 100%;
+    max-height: 100%;
+    align-self: stretch;
+  }
+
+  .pa-card-wm {
+    display: block;
+    bottom: 3.4rem;
+    font-size: 10rem;
+  }
+
+  .pa-card-head {
+    min-height: 3rem;
+    padding: 0.5rem 0.9rem 0.55rem;
+  }
+
+  .pa-card-eyebrow {
+    font-size: 1.15rem;
+  }
+
+  .pa-card-head svg {
+    width: 1.9rem;
+    height: 1.9rem;
+  }
+
+  .pa-card-body {
+    flex: 1;
+    gap: 0.65rem;
+    padding: 1.2rem 1.35rem 1.05rem;
+  }
+
+  .pa-card-title {
+    font-size: 2.55rem;
+    line-height: 1.02;
+  }
+
+  .pa-card-sub {
+    font-size: 1rem;
+    line-height: 1.35;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  .pa-card .pa-card-goal {
+    display: block;
+    max-width: 46ch;
+    overflow: visible;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+    font-size: 1rem;
+    line-height: 1.4;
+  }
+
+  .pa-card-foot {
+    gap: 0.8rem;
+    padding: 0.75rem 1.35rem 0.9rem;
+  }
+
+  .pa-segbar {
+    height: 0.9rem;
+  }
+
+  .pa-card-stars {
+    font-size: 1.05rem;
+  }
+
+  .pa-card-stars svg {
+    width: 1.1rem;
+    height: 1.1rem;
+  }
+
+  .pa-list {
+    --node: 2.2rem;
+    --row-pad-x: 0.45rem;
+    --list-gap: 0.5rem;
+    justify-content: flex-start;
+    padding-right: calc(var(--sh) + 0.3rem);
+    padding-bottom: calc(var(--sh) + 0.2rem);
+  }
+
+  .pa-row {
+    max-height: 6.8rem;
+    gap: 0.65rem;
+    padding: 0.2rem 0.75rem 0.22rem var(--row-pad-x);
+  }
+
+  .pa-row-title {
+    font-size: 1.25rem;
+  }
+
+  .pa-row-intro {
+    display: block;
+    font-size: 0.88rem;
+    line-height: 1.25;
+  }
+
+  .pa-row-tag {
+    font-size: 0.78rem;
+  }
+
+  .pa-row > .stars svg {
+    width: 1.15rem;
+    height: 1.15rem;
+  }
+
+  .pa-node {
+    font-size: 1.15rem;
+  }
+
+  .pa-node svg {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+}
+
+/* ───────── pasek postępu etapu: segment na lekcję ───────── */
+.pa-screen .pa-segbar {
+  height: 1.15rem;
+  gap: 3px;
+  padding: 3px;
+}
+
+.pa-screen .pa-segbar i {
+  position: relative;
+  background: var(--paper-dk);
+  transition: background-color 0.3s;
+}
+
+.pa-screen .pa-segbar i.on {
+  background: var(--leaf);
+  animation: pa-seg-in 0.35s var(--ease) both;
+  animation-delay: calc(0.15s + var(--i, 0) * 60ms);
+}
+
+.pa-screen .pa-segbar i.piece {
+  flex-grow: 1.6;
+}
+
+.pa-screen .pa-segbar i.piece::after {
+  content: '';
+  position: absolute;
+  inset: 25% 35%;
+  background: var(--ink);
+  opacity: 0.35;
+}
+
+.pa-screen .pa-segbar i.piece.on::after {
+  opacity: 0.6;
+}
+
+.pa-screen .pa-segbar i.cur {
+  background: var(--pine);
+  animation: pa-seg-cur 1.2s steps(2, jump-none) infinite;
+}
+
+.pa-seg-count {
+  flex: none;
+  font-size: 0.85rem;
+  min-width: 2.2em;
+}
+
+@keyframes pa-seg-in {
+  from {
+    background: var(--paper-dk);
+  }
+}
+
+@keyframes pa-seg-cur {
+  50% {
+    background: var(--pine-lt);
+  }
+}
+
+@media (max-height: 430px) {
+  .pa-screen .pa-segbar {
+    height: 1rem;
+    padding: 2px;
+    gap: 2px;
+  }
+}
+
+@media (min-width: 1100px) and (min-height: 680px) {
+  .pa-screen .pa-segbar {
+    height: 1.45rem;
+    gap: 4px;
+    padding: 4px;
+  }
+
+  .pa-seg-count {
+    font-size: 1.05rem;
+  }
+}

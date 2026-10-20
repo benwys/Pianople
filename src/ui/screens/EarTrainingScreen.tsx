@@ -24,9 +24,11 @@ import { goUp } from '../../router';
 import { recordPractice } from '../../store/progress';
 import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
-import { Icon } from '../Icons';
+import { Icon, type IconName } from '../Icons';
+import { Mascot, Seg, TopBar, type Mood } from '../kit';
 import { MicChip } from '../MicChip';
 import { drawPiano, hitTest, layoutKeys, type KeyLayout, type Target } from '../render/piano';
+import { PLAY } from '../theme';
 import '../earTraining.css';
 
 type Phase = 'setup' | 'playing' | 'answer' | 'feedback' | 'summary';
@@ -52,14 +54,17 @@ interface SummaryState {
   record: boolean;
 }
 
-const EXERCISES: { id: Exercise; desc: string; icon: string }[] = [
-  { id: 'note', desc: 'Najpierw C4, potem dźwięk do powtórzenia. Błąd oktawy niskiego dźwięku z mikrofonu wybaczamy.', icon: 'listen' },
-  { id: 'interval', desc: 'Dwa dźwięki — melodycznie albo harmonicznie. Wskaż nazwę interwału.', icon: 'wave' },
-  { id: 'melody', desc: 'Krótka melodia z gamy C-dur. Zagraj ją w tej samej kolejności.', icon: 'notes' },
-  { id: 'triad', desc: 'Trójdźwięk w postaci zasadniczej: dur, moll, a na poziomie 3 także zmniejszony i zwiększony.', icon: 'keys' },
+const EXERCISES: { id: Exercise; desc: string; meta: string; icon: IconName }[] = [
+  { id: 'note', desc: 'Najpierw C4, potem dźwięk do powtórzenia. Błąd oktawy niskiego dźwięku z mikrofonu wybaczamy.', meta: '10 pytań · zagraj na klawiaturze', icon: 'listen' },
+  { id: 'interval', desc: 'Dwa dźwięki — melodycznie albo harmonicznie. Wskaż nazwę interwału.', meta: '10 pytań · wybierz interwał', icon: 'wave' },
+  { id: 'melody', desc: 'Krótka melodia z gamy C-dur. Zagraj ją w tej samej kolejności.', meta: '10 pytań · echo na klawiaturze', icon: 'notes' },
+  { id: 'triad', desc: 'Trójdźwięk w postaci zasadniczej: dur, moll, a na poziomie 3 także zmniejszony i zwiększony.', meta: '10 pytań · wybierz jakość', icon: 'keys' },
 ];
 
 const LEVEL_HINT: Record<Level, string> = { 1: 'łatwy', 2: 'średni', 3: 'trudny' };
+
+const FOOT =
+  'Graj na pianinie przez mikrofon, MIDI, klawiaturę ekranową albo komputerową. Odtworzenie pytania obniża punktację o 20%. W „Powtórz dźwięk” błąd oktawy niskiego dźwięku z mikrofonu wybaczamy.';
 
 function notesWord(n: number): string {
   if (n === 1) return 'dźwięk';
@@ -76,6 +81,52 @@ function statusText(phase: Phase, q: EarQuestion, attempts: number, played: numb
   if (q.exercise === 'note') return attempts === 0 ? 'Zagraj dźwięk na klawiaturze.' : `Próba ${Math.min(attempts + 1, q.maxAttempts ?? 3)} z ${q.maxAttempts ?? 3}.`;
   if (q.exercise === 'melody') return played === 0 ? `Zagraj ${q.expected.length} ${notesWord(q.expected.length)} na klawiaturze.` : `Zagrane: ${played} z ${q.expected.length}.`;
   return 'Wybierz jedną z odpowiedzi.';
+}
+
+function questionTitle(q: EarQuestion): string {
+  if (q.exercise === 'note') return 'Powtórz dźwięk';
+  if (q.exercise === 'melody') return 'Echo melodii';
+  if (q.exercise === 'interval') return 'Jaki to interwał?';
+  return q.level === 3 ? 'Jaki to trójdźwięk?' : 'Dur czy moll?';
+}
+
+function pinoMood(phase: Phase, feedback: Feedback | null): Mood {
+  if (phase === 'playing') return 'listen';
+  if (phase === 'feedback' && feedback) return feedback.correct ? 'happy' : 'sad';
+  return 'idle';
+}
+
+function summaryMood(result: SummaryState): Mood {
+  if (result.record || result.result.accuracy >= 0.8) return 'happy';
+  if (result.result.accuracy < 0.4) return 'sad';
+  return 'idle';
+}
+
+/** Kwadraty postępu sesji w pasku tytułowym. */
+function QuestionBar({ session, phase }: { session: Session; phase: Phase }) {
+  const shown = phase === 'summary' ? SESSION_LENGTH : session.index + 1;
+  return (
+    <div className="et-progress-wrap">
+      <div
+        className="et-progress"
+        role="progressbar"
+        aria-label="Postęp sesji"
+        aria-valuemin={0}
+        aria-valuemax={SESSION_LENGTH}
+        aria-valuenow={session.answers.length}
+        aria-valuetext={`${session.answers.length} z ${SESSION_LENGTH} pytań`}
+      >
+        {Array.from({ length: SESSION_LENGTH }, (_, i) => {
+          const answer = session.answers[i];
+          const current = phase !== 'summary' && i === session.index && !answer;
+          return <i key={i} className={answer ? (answer.correct ? 'ok' : 'bad') : current ? 'cur' : ''} />;
+        })}
+      </div>
+      <span className="et-progress-count" aria-hidden="true">
+        {shown}/{SESSION_LENGTH}
+      </span>
+    </div>
+  );
 }
 
 /** Klawiatura ekranowa — canvas z obsługą wielu palców, jak w PlayerView. */
@@ -205,6 +256,7 @@ function EarKeyboard({
         fingers: false,
         preferFlats: false,
         onlyKeyboard: true,
+        freeColor: PLAY.free,
       });
     };
     raf = requestAnimationFrame(loop);
@@ -212,7 +264,7 @@ function EarKeyboard({
   }, [lo, hi, naming, labels]);
 
   return (
-    <div className={`et-kb ${enabled ? '' : 'et-kb-off'}`} ref={wrapRef}>
+    <div className={`et-kb ${enabled ? '' : 'et-kb-off'}`} ref={wrapRef} role="group" aria-label="Klawiatura ekranowa — zagraj dźwięk">
       <canvas ref={canvasRef} />
     </div>
   );
@@ -514,123 +566,164 @@ export function EarTrainingScreen() {
   const setupBest = progress.best?.[bestKey(exercise, level)] ?? 0;
   const canPlay = q?.exercise === 'note' || q?.exercise === 'melody';
   const kbRange: [number, number] = q?.exercise === 'note' && q.level === 3 ? [55, 79] : [60, 72];
+  const showPlay = phase !== 'setup' && phase !== 'summary' && !!q && !!session;
+  const fewChoices = (q?.choices.length ?? 0) <= 4;
 
   return (
-    <div className="et-screen">
-      <div className="topbar et-top">
-        <button className="icon-btn" onClick={() => goUp('/trening')} aria-label="Wróć">
-          <Icon name="back" />
-        </button>
-        <div className="titles">
-          <h1>Trening słuchu</h1>
-          <div className="sub">
-            {session && phase !== 'summary' ? `${EXERCISE_TITLES[session.exercise]} · poziom ${session.level}` : phase === 'summary' ? 'Podsumowanie sesji' : 'Usłysz, rozpoznaj, zagraj'}
-          </div>
-        </div>
-        {session && phase !== 'summary' && (
-          <span className="et-count">
-            {session.index + 1}/{SESSION_LENGTH}
-          </span>
-        )}
+    <div className="screen et-screen">
+      <TopBar
+        title="Trening słuchu"
+        sub={
+          session && phase !== 'summary'
+            ? `${EXERCISE_TITLES[session.exercise]} · poziom ${session.level}`
+            : phase === 'summary'
+              ? 'Podsumowanie sesji'
+              : 'Usłysz, rozpoznaj, zagraj'
+        }
+        onBack={() => goUp('/trening')}
+      >
+        {session && phase !== 'setup' && <QuestionBar session={session} phase={phase} />}
         <MicChip compact />
-      </div>
+      </TopBar>
 
       {phase === 'setup' && (
         <div className="et-setup">
-          <div className="et-ex-grid">
-            {EXERCISES.map((item) => (
-              <button key={item.id} className={`et-ex ${exercise === item.id ? 'on' : ''}`} onClick={() => setExercise(item.id)} aria-pressed={exercise === item.id}>
+          <div className="et-ex-grid" role="group" aria-label="Wybierz ćwiczenie">
+            {EXERCISES.map((item, i) => (
+              <button
+                key={item.id}
+                className={`et-ex enter ${exercise === item.id ? 'on' : ''}`}
+                style={{ ['--i' as string]: i }}
+                onClick={() => setExercise(item.id)}
+                aria-pressed={exercise === item.id}
+              >
                 <span className="et-ex-ico">
                   <Icon name={item.icon} />
                 </span>
-                <b>{EXERCISE_TITLES[item.id]}</b>
-                <small>{item.desc}</small>
+                <span className="et-ex-body">
+                  <span className="et-ex-title">{EXERCISE_TITLES[item.id]}</span>
+                  <span className="et-ex-desc clamp-2">{item.desc}</span>
+                  <span className="et-ex-meta">{item.meta}</span>
+                </span>
               </button>
             ))}
           </div>
-          <div className="et-setup-row">
-            <span className="et-setup-label">Poziom</span>
-            <div className="seg et-levels" role="group" aria-label="Poziom ćwiczenia">
-              {([1, 2, 3] as Level[]).map((l) => (
-                <button key={l} className={level === l ? 'on' : ''} onClick={() => setLevel(l)} aria-pressed={level === l} title={LEVEL_HINT[l]}>
-                  {l}
-                </button>
-              ))}
+
+          <div className="et-setup-bar">
+            <div className="et-level">
+              <span className="label">Poziom</span>
+              <Seg
+                value={level}
+                onChange={setLevel}
+                label="Poziom ćwiczenia"
+                options={([1, 2, 3] as Level[]).map((l) => ({ v: l, label: `${l} ${LEVEL_HINT[l]}`, title: LEVEL_HINT[l] }))}
+              />
             </div>
-            <span className="et-best">{setupBest > 0 ? `Rekord: ${setupBest}%` : 'Brak rekordu'}</span>
+            <div className="et-best">
+              <span className="label">Rekord</span>
+              <span className="lcd" aria-label={setupBest > 0 ? `Rekord ${setupBest} procent` : 'Brak rekordu'}>
+                {setupBest > 0 ? `${setupBest}%` : '—'}
+              </span>
+            </div>
+            <p className="et-foot clamp-2">{FOOT}</p>
             <button className="btn primary big et-start" onClick={() => startSession(exercise, level)}>
               <Icon name="play" /> Start
             </button>
           </div>
-          <p className="et-foot">Graj na pianinie przez mikrofon, MIDI, klawiaturę ekranową albo komputerową. Odtworzenie pytania obniża punktację o 20%. W „Powtórz dźwięk” błąd oktawy niskiego dźwięku z mikrofonu wybaczamy.</p>
         </div>
       )}
 
-      {phase !== 'setup' && phase !== 'summary' && q && session && (
+      {showPlay && q && session && (
         <div className="et-play">
-          <div className="et-question">
-            <div className="et-head">
-              <h2>
-                {q.exercise === 'note'
-                  ? 'Powtórz dźwięk'
-                  : q.exercise === 'melody'
-                    ? 'Echo melodii'
-                    : q.exercise === 'interval'
-                      ? 'Jaki to interwał?'
-                      : q.level === 3
-                        ? 'Jaki to trójdźwięk?'
-                        : 'Dur czy moll?'}
-              </h2>
-              {q.exercise === 'note' && <span className="et-tag">odniesienie: {q.reference !== undefined ? name(q.reference) : '—'}</span>}
-              {q.exercise === 'melody' && <span className="et-tag">początek: {q.start !== undefined ? name(q.start) : '—'}</span>}
-              {hints > 0 && <span className="et-tag et-hint">podpowiedź ×{hints}</span>}
-            </div>
+          <section className="panel et-question" aria-labelledby="et-question-title">
+            <header className="et-head">
+              <h2 id="et-question-title">{questionTitle(q)}</h2>
+              <div className="et-tags">
+                {q.exercise === 'note' && (
+                  <span className="tag">
+                    odniesienie: {q.reference !== undefined ? name(q.reference) : '—'}
+                  </span>
+                )}
+                {q.exercise === 'melody' && (
+                  <span className="tag">
+                    początek: {q.start !== undefined ? name(q.start) : '—'}
+                  </span>
+                )}
+                {hints > 0 && <span className="tag pine">podpowiedź ×{hints}</span>}
+              </div>
+            </header>
 
-            <div className="et-status">
-              {feedback ? (
-                <div className={`et-feedback ${feedback.correct ? 'ok' : 'bad'}`} role="status">
-                  <b>{feedback.title}</b> <span>{feedback.detail}</span>
-                </div>
-              ) : inlineError ? (
-                <div className="et-feedback bad" role="status">
-                  {inlineError}
-                </div>
-              ) : (
-                <span className="muted">{statusText(phase, q, attempts, played.length)}</span>
-              )}
-              {q.exercise === 'melody' && !feedback && (
-                <span className="et-dots" aria-hidden="true">
-                  {q.expected.map((_, i) => (
-                    <i key={i} className={i < played.length ? 'on' : ''} />
-                  ))}
+            <div className="et-middle">
+              <div className={`et-speaker-wrap ${phase === 'playing' ? 'playing' : ''}`}>
+                <button
+                  className="btn primary big et-speaker"
+                  onClick={replay}
+                  disabled={phase !== 'answer'}
+                  aria-label={phase === 'playing' ? 'Trwa odtwarzanie' : 'Odtwórz pytanie — podpowiedź obniża punkty'}
+                >
+                  <span className="et-waves" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <Icon name={phase === 'playing' ? 'volume' : 'play'} />
+                </button>
+                <span className="et-speaker-label label" aria-hidden="true">
+                  {phase === 'playing' ? 'Słuchaj' : 'Odtwórz'}
                 </span>
-              )}
+              </div>
+
+              <Mascot mood={pinoMood(phase, feedback)} className="et-pino" label="Pino" />
+
+              <div className="et-talk">
+                <div className={`et-say ${feedback ? (feedback.correct ? 'ok' : 'bad') : inlineError ? 'bad' : ''}`} role="status" aria-live="polite">
+                  {feedback ? (
+                    <>
+                      <b>{feedback.title}</b>
+                      <span>{feedback.detail}</span>
+                    </>
+                  ) : inlineError ? (
+                    <span>{inlineError}</span>
+                  ) : (
+                    <span>{statusText(phase, q, attempts, played.length)}</span>
+                  )}
+                </div>
+                <div className="et-actions">
+                  {phase === 'feedback' ? (
+                    <button className="btn primary" onClick={advance}>
+                      <Icon name="check" /> Dalej
+                    </button>
+                  ) : q.exercise === 'melody' && phase === 'answer' ? (
+                    <button className="btn ghost" onClick={giveUpMelody}>
+                      Pokaż odpowiedź
+                    </button>
+                  ) : null}
+                </div>
+              </div>
             </div>
 
-            <div className="et-controls">
-              {phase !== 'feedback' && (
-                <button className="btn primary big" onClick={replay} disabled={phase !== 'answer'}>
-                  <Icon name="play" /> Odtwórz
-                </button>
-              )}
-              {q.exercise === 'melody' && phase === 'answer' && (
-                <button className="btn ghost" onClick={giveUpMelody}>
-                  Pokaż odpowiedź
-                </button>
-              )}
-              {phase === 'feedback' && (
-                <button className="btn primary big" onClick={advance}>
-                  <Icon name="check" /> Dalej
-                </button>
-              )}
-            </div>
+            {q.exercise === 'melody' && (
+              <div className="et-dots" aria-hidden="true">
+                {q.expected.map((_, i) => (
+                  <i key={i} className={i < played.length ? 'on' : ''} />
+                ))}
+              </div>
+            )}
 
             {q.choices.length > 0 && (
-              <div className={`et-choices ${q.choices.length > 8 ? 'et-choices-many' : ''}`}>
-                {q.choices.map((choice) => (
+              <div
+                key={session.index}
+                className={`et-choices ${fewChoices ? 'et-choices-few' : 'et-choices-many'}`}
+                role="group"
+                aria-label="Odpowiedzi"
+              >
+                {q.choices.map((choice, i) => (
                   <button
                     key={choice}
-                    className={`et-choice ${feedback && choice === q.answer ? 'ok' : ''} ${feedback && selectedChoice === choice && choice !== q.answer ? 'bad' : ''}`}
+                    className={`et-choice enter ${feedback && choice === q.answer ? 'ok' : ''} ${
+                      feedback && selectedChoice === choice && choice !== q.answer ? 'bad' : ''
+                    }`}
+                    style={{ ['--i' as string]: i }}
                     onClick={() => choose(choice)}
                     disabled={phase !== 'answer'}
                   >
@@ -639,7 +732,7 @@ export function EarTrainingScreen() {
                 ))}
               </div>
             )}
-          </div>
+          </section>
 
           {canPlay && (
             <EarKeyboard
@@ -656,53 +749,52 @@ export function EarTrainingScreen() {
       )}
 
       {phase === 'summary' && summary && session && (
-        <div className="et-summary">
-          <div className="et-summary-main">
-            <span className="et-summary-kicker">
-              {EXERCISE_TITLES[session.exercise]} · poziom {session.level}
-            </span>
-            <div className="et-points">
-              {pointsText(summary.result.points)}
-              <span>/10</span>
+        <section className="panel et-summary" aria-label="Podsumowanie sesji">
+          <div className="et-summary-top">
+            <Mascot mood={summaryMood(summary)} className="et-summary-pino" label="Pino" />
+            <div className="et-summary-main">
+              <span className="et-summary-kicker">
+                {EXERCISE_TITLES[session.exercise]} · poziom {session.level} · {summary.result.total} pytań
+              </span>
+              <span className="lcd big et-score" aria-label={`Wynik ${Math.round(summary.result.accuracy * 100)} procent`}>
+                {Math.round(summary.result.accuracy * 100)}%
+              </span>
+              <span className={`badge et-record ${summary.record ? 'et-new-record' : ''}`}>
+                {summary.record && <Icon name="trophy" />}
+                {summary.record ? 'Nowy rekord!' : `Rekord: ${summary.best}%`}
+              </span>
             </div>
-            {summary.record ? (
-              <div className="et-record">
-                <Icon name="trophy" /> Nowy rekord! {summary.best}%
-              </div>
-            ) : (
-              <div className="et-best-line">
-                Rekord: <b>{summary.best}%</b>
-              </div>
-            )}
           </div>
-          <div className="et-summary-grid">
-            <div className="stat">
-              <b>{Math.round(summary.result.accuracy * 100)}%</b>
-              <span>skuteczność</span>
+
+          <div className="et-summary-stats">
+            <div className="stat enter" style={{ ['--i' as string]: 0 }}>
+              <b>{pointsText(summary.result.points)}/10</b>
+              <span>punkty</span>
             </div>
-            <div className="stat">
+            <div className="stat enter" style={{ ['--i' as string]: 1 }}>
               <b>
                 {summary.result.correct}/{summary.result.total}
               </b>
               <span>w pełni poprawne</span>
             </div>
-            <div className="stat">
+            <div className="stat enter" style={{ ['--i' as string]: 2 }}>
               <b>{summary.result.hinted}</b>
               <span>z podpowiedzią</span>
             </div>
           </div>
+
           <div className="et-summary-actions">
             <button className="btn primary big" onClick={() => startSession(session.exercise, session.level)}>
               <Icon name="restart" /> Jeszcze raz
             </button>
-            <button className="btn big" onClick={backToSetup}>
-              Inne ćwiczenie
+            <button className="btn" onClick={backToSetup}>
+              Zmień ćwiczenie
             </button>
-            <button className="btn ghost big" onClick={() => goUp('/trening')}>
-              Wróć
+            <button className="btn ghost" onClick={() => goUp('/trening')}>
+              Wyjdź
             </button>
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

@@ -161,7 +161,7 @@ describe('odznaki', () => {
   it('wykrywa nowe odznaki i pokazuje jeden toast dla jednej gwiazdki', () => {
     const messages: string[] = [];
     const off = onToast((m) => {
-      if (m) messages.push(m);
+      if (m) messages.push(m.text);
     });
     const before = pendingAchievements(progressStore.get()).map((a) => a.id);
     expect(before).toEqual([]);
@@ -178,7 +178,7 @@ describe('odznaki', () => {
   it('odblokowuje kilka odznak naraz i nie powtarza ich przy kolejnej sesji', () => {
     const messages: string[] = [];
     const off = onToast((m) => {
-      if (m) messages.push(m);
+      if (m) messages.push(m.text);
     });
     recordSong('gorace-buleczki', 'both', result({ stars: 3, accuracy: 1, mode: 'tempo', seconds: 1000, bestStreak: 60 }));
     off();

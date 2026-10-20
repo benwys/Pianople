@@ -1,0 +1,793 @@
+/* ───────── Ustawienia — „papier i tusz” ───────── */
+
+.se-screen .se-panel {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0.72rem 0.8rem 0.8rem;
+  overflow: hidden;
+}
+
+.se-screen .se-tab-grid {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.7rem;
+  animation: se-panel-in 0.26s var(--ease) both;
+}
+
+.se-screen .se-col {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.se-screen .se-col > .se-group {
+  flex: 1 1 0;
+}
+
+.se-screen .se-group {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.9rem 0.8rem 0.65rem;
+}
+
+/* ───────── mikrofon / wejście ───────── */
+
+.se-screen .se-status {
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.se-screen .se-status-text {
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+
+.se-screen .se-meter-row {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.se-screen .se-vu {
+  flex: 1;
+  min-width: 3.5rem;
+  height: 2.5rem;
+}
+
+.se-screen .se-last {
+  flex: none;
+  min-height: 0;
+  min-width: 3.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.12rem;
+}
+
+.se-screen .se-last-lcd {
+  padding: 0.18em 0.35em;
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.se-screen .se-last .label {
+  font-size: 0.62rem;
+  letter-spacing: 0.02em;
+}
+
+.se-screen .se-hint {
+  color: var(--ink-2);
+  font-size: 0.72rem;
+  line-height: 1.3;
+}
+
+.se-screen .se-cal {
+  width: 100%;
+  margin-top: auto;
+}
+
+/* ───────── strojenie ───────── */
+
+.se-screen .se-tuning {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 0.6rem;
+  padding-top: 0.15rem;
+  flex-wrap: wrap;
+}
+
+.se-screen .se-latency {
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.se-screen .se-latency .stepper {
+  height: var(--ctl);
+}
+
+.se-screen .se-latency .stepper-label {
+  padding: 0 0.45em;
+  font-size: 0.8rem;
+}
+
+.se-screen .se-latency .stepper-value {
+  min-width: 3.2em;
+  padding: 0 0.2em;
+  font-size: 0.95rem;
+}
+
+.se-screen .se-latency .stepper-btn {
+  width: calc(var(--ctl) * 0.85);
+}
+
+.se-screen .se-tune {
+  min-width: 0;
+  min-height: 0;
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.se-screen .se-tune-btns {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.se-screen .se-a4 {
+  padding: 0.2em 0.4em;
+  font-size: 1.05rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.se-screen .se-tune-info {
+  min-height: 2.5em;
+  color: var(--ink-2);
+  font-size: 0.72rem;
+  line-height: 1.25;
+}
+
+/* ───────── wejścia ───────── */
+
+.se-screen .se-inputs-grid {
+  grid-template-columns: minmax(0, 0.93fr) minmax(0, 1.07fr);
+}
+
+.se-screen .se-midi {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+}
+
+.se-screen .se-inputs-grid .se-group {
+  justify-content: center;
+}
+
+.se-screen .se-midi-ico {
+  flex: none;
+  width: 1.95rem;
+  height: 1.95rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--ink);
+  color: var(--pine);
+}
+
+.se-screen .se-midi-ico svg {
+  width: 1.35rem;
+  height: 1.35rem;
+}
+
+.se-screen .se-midi-txt {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.se-screen .se-midi-list {
+  min-width: 0;
+  min-height: 0;
+  max-height: 2.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+}
+
+.se-screen .se-midi-device {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 0.76rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.se-screen .se-midi-empty {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 0.76rem;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.se-screen .se-keyboard-group {
+  justify-content: center;
+  gap: 0.55rem;
+}
+
+.se-screen .se-kbd {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.se-screen .se-kbd-row {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.se-screen .se-kbd-oct {
+  flex: none;
+  width: 1.35rem;
+  color: var(--ink-2);
+  font-family: var(--f-pixel);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.se-screen .se-keys {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  gap: 0.22rem;
+  padding-bottom: var(--sh);
+}
+
+.se-screen .se-key {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 2rem;
+  height: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+  color: var(--ink);
+  box-shadow: var(--sh) var(--sh) 0 var(--ink);
+  font-family: var(--f-pixel);
+  font-size: 0.72rem;
+  font-style: normal;
+  line-height: 1;
+}
+
+.se-screen .se-key.is-black {
+  background: var(--ink);
+  color: var(--paper-hi);
+}
+
+.se-screen .se-kbd-foot {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.15rem;
+  color: var(--ink-2);
+  font-size: 0.72rem;
+  line-height: 1.25;
+}
+
+.se-screen .se-key-mini {
+  flex: none;
+  width: 1.2rem;
+  height: 1.25rem;
+  max-width: none;
+  font-size: 0.8rem;
+}
+
+/* ───────── widok ───────── */
+
+.se-screen .se-field {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.se-screen .se-field .lbl {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.se-screen .se-field .lbl > span:first-child {
+  font-family: var(--f-pixel);
+  font-size: 1rem;
+}
+
+.se-screen .se-field .lbl small {
+  color: var(--ink-2);
+  font-size: 0.76rem;
+  line-height: 1.25;
+}
+
+.se-screen .se-naming.seg {
+  width: 100%;
+}
+
+.se-screen .se-naming.seg > button {
+  padding: 0 0.3em;
+  overflow: hidden;
+  font-size: 0.78rem;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+}
+
+.se-screen .se-metro-row {
+  align-items: center;
+}
+
+.se-screen .se-goal {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.se-screen .se-unit {
+  color: var(--ink-2);
+  font-family: var(--f-pixel);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+/* ───────── postępy ───────── */
+
+.se-screen .se-progress-grid {
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+}
+
+.se-screen .se-reset-wrap {
+  margin-top: auto;
+}
+
+.se-screen .se-reset {
+  width: 100%;
+}
+
+.se-screen .se-privacy {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.55rem;
+  padding: 0.7rem 0.8rem;
+  overflow: hidden;
+}
+
+.se-screen .se-privacy-text {
+  color: var(--ink-2);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+/* ───────── okno ───────── */
+
+.se-screen .se-sheet {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.se-screen .se-sheet-pino {
+  flex: none;
+  width: 3.4rem;
+}
+
+.se-screen .se-sheet-text {
+  min-width: 0;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.se-screen .se-sheet-actions {
+  min-width: 0;
+  min-height: 0;
+  justify-content: flex-end;
+}
+
+/* opisy tylko na dużym ekranie */
+.se-screen .se-wide {
+  display: none;
+}
+
+@keyframes se-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.35rem);
+  }
+}
+
+@media (max-height: 430px) {
+  .se-screen .se-panel {
+    padding: 0.55rem 0.7rem 0.6rem;
+  }
+
+  .se-screen .se-tab-grid {
+    gap: 0.55rem;
+  }
+
+  .se-screen .se-col {
+    gap: 0.55rem;
+  }
+
+  .se-screen .se-group {
+    gap: 0.4rem;
+    padding: 0.75rem 0.65rem 0.55rem;
+  }
+
+  .se-screen .se-desc {
+    display: none;
+  }
+
+  .se-screen .set-row {
+    min-height: var(--ctl-sm);
+  }
+
+  .se-screen .se-midi-label {
+    display: none;
+  }
+
+  .se-screen .se-midi-empty {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+
+  .se-screen .se-midi-list {
+    max-height: 1.4rem;
+  }
+
+  .se-screen .se-status-text {
+    font-size: 0.68rem;
+  }
+
+  .se-screen .se-vu {
+    height: 2.8rem;
+  }
+
+  .se-screen .se-last-lcd {
+    font-size: 1.15rem;
+  }
+
+  .se-screen .se-latency .stepper-label {
+    font-size: 0.74rem;
+  }
+
+  .se-screen .se-tune-info {
+    min-height: 2.4em;
+    font-size: 0.68rem;
+  }
+
+  .se-screen .se-key {
+    height: 1.35rem;
+  }
+
+  .se-screen .se-kbd-foot {
+    font-size: 0.66rem;
+  }
+}
+
+@media (min-width: 1100px) and (min-height: 680px) {
+  .se-screen .se-panel {
+    padding: 1rem 1.15rem 1.15rem;
+  }
+
+  .se-screen .se-tab-grid {
+    align-content: center;
+    align-items: start;
+    gap: 1.1rem;
+  }
+
+  .se-screen .se-tab-grid > .se-group {
+    height: auto;
+  }
+
+  .se-screen .se-col {
+    height: auto;
+    align-self: start;
+    gap: 1.1rem;
+  }
+
+  .se-screen .se-col > .se-group {
+    flex: 0 0 auto;
+  }
+
+  .se-screen .se-meter-row {
+    flex: none;
+  }
+
+  .se-screen .se-group {
+    gap: 1.1rem;
+    padding: 1.2rem 1.15rem 0.95rem;
+  }
+
+  .se-screen .se-wide {
+    display: block;
+  }
+
+  .se-screen .set-row .lbl small {
+    font-size: 0.88rem;
+    line-height: 1.35;
+  }
+
+  .se-screen .se-field .lbl > span:first-child {
+    font-size: 1.15rem;
+  }
+
+  .se-screen .se-field .lbl small {
+    font-size: 0.88rem;
+    line-height: 1.35;
+  }
+
+  .se-screen .se-status-text {
+    font-size: 0.84rem;
+  }
+
+  .se-screen .se-hint {
+    font-size: 0.84rem;
+  }
+
+  .se-screen .se-meter-row {
+    min-height: 4rem;
+  }
+
+  .se-screen .se-vu {
+    height: clamp(4rem, 16vh, 9rem);
+  }
+
+  .se-screen .se-last-lcd {
+    font-size: 1.65rem;
+  }
+
+  .se-screen .se-last .label {
+    font-size: 0.72rem;
+  }
+
+  .se-screen .se-cal {
+    height: calc(var(--ctl) * 1.14);
+    font-size: 1.12rem;
+  }
+
+  .se-screen .knob-dial {
+    width: 7rem;
+    height: 7rem;
+  }
+
+  .se-screen .knob-label {
+    font-size: 0.9rem;
+  }
+
+  .se-screen .knob-value {
+    font-size: 1.05rem;
+  }
+
+  .se-screen .se-latency .stepper {
+    height: calc(var(--ctl) * 1.15);
+  }
+
+  .se-screen .se-latency .stepper-label {
+    font-size: 0.9rem;
+  }
+
+  .se-screen .se-latency .stepper-value {
+    font-size: 1.08rem;
+  }
+
+  .se-screen .se-tuning {
+    gap: 2.4rem;
+  }
+
+  .se-screen .se-a4 {
+    font-size: 1.6rem;
+  }
+
+  .se-screen .se-tune .btn.sm {
+    height: calc(var(--ctl-sm) * 1.15);
+    font-size: 1rem;
+  }
+
+  .se-screen .se-tune-info {
+    font-size: 0.84rem;
+  }
+
+  .se-screen .se-midi-ico {
+    width: 3rem;
+    height: 3rem;
+  }
+
+  .se-screen .se-midi-ico svg {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .se-screen .se-midi-device,
+  .se-screen .se-midi-empty {
+    font-size: 0.86rem;
+  }
+
+  .se-screen .se-kbd-oct {
+    width: 2rem;
+    font-size: 1.1rem;
+  }
+
+  .se-screen .se-keys {
+    gap: 0.4rem;
+  }
+
+  .se-screen .se-key {
+    max-width: 3.2rem;
+    height: 2.4rem;
+    font-size: 1rem;
+  }
+
+  .se-screen .se-key-mini {
+    width: 1.8rem;
+    height: 1.8rem;
+    max-width: none;
+    font-size: 1rem;
+  }
+
+  .se-screen .se-kbd-foot {
+    font-size: 0.9rem;
+  }
+
+  .se-screen .se-naming.seg > button {
+    padding: 0 0.45em;
+    font-size: 0.92rem;
+  }
+
+  .se-screen .se-privacy {
+    padding: 1rem 1.15rem;
+  }
+
+  .se-screen .se-privacy-text {
+    font-size: 0.92rem;
+    line-height: 1.45;
+  }
+
+  .se-screen .se-sheet-pino {
+    width: 4.2rem;
+  }
+
+  .se-screen .se-sheet-text {
+    font-size: 1rem;
+  }
+
+  .se-screen .se-inputs-grid .se-group {
+    justify-content: center;
+  }
+
+  .se-screen .se-mic-left,
+  .se-screen .se-tuning-group,
+  .se-screen .se-view-group,
+  .se-screen .se-progress-group {
+    justify-content: space-between;
+  }
+}
+
+/* ───────── szlif ───────── */
+/* w wierszu ustawień opis jest po lewej — w polu [X] zostaje sama kratka (nazwa dla czytników zostaje) */
+.se-screen .set-row .tgl .tgl-text,
+.se-screen .se-metro-row .knob-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.se-screen .set-row .tgl {
+  min-height: auto;
+}
+
+.se-screen .set-row .tgl-box {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+@media (min-width: 1100px) and (min-height: 680px) {
+  .se-screen .tabs,
+  .se-screen .se-panel {
+    width: min(100%, 64rem);
+    align-self: center;
+  }
+
+  .se-screen .se-tab-grid {
+    align-items: stretch;
+  }
+
+  .se-screen .set-row .tgl-box {
+    width: 2.1rem;
+    height: 2.1rem;
+  }
+}
+
+.se-screen .se-vu-off {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--f-pixel);
+  font-size: 0.85rem;
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

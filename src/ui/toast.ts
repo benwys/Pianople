@@ -1,9 +1,20 @@
-type Listener = (msg: string | null) => void;
+import type { Mood } from './pixel/mascot';
+
+export interface ToastMsg {
+  text: string;
+  mood?: Mood;
+  id: number;
+}
+
+type Listener = (msg: ToastMsg | null) => void;
 
 const listeners = new Set<Listener>();
 let timer: ReturnType<typeof setTimeout> | undefined;
+let seq = 0;
 
-export function toast(msg: string, ms = 3800): void {
+/** Krótki komunikat na dole ekranu; `mood` pokazuje obok ananasa (np. przy odznace). */
+export function toast(text: string, ms = 3800, mood?: Mood): void {
+  const msg = { text, mood, id: ++seq };
   for (const l of listeners) l(msg);
   clearTimeout(timer);
   timer = setTimeout(() => {

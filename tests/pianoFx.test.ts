@@ -52,7 +52,7 @@ describe('efekty trafień i etykiety czasu', () => {
     expect(popupLabel('perfect', 0)).toBeNull();
     expect(popupLabel(undefined, 0.1)).toBeNull();
     expect(popupLabel('perfect', undefined)).toBeNull();
-    expect(FX_COLORS.good).toBe('#3fd0b0');
+    expect(FX_COLORS.good).toBe('#2f86bb');
   });
 
   it('dławi etykiety w jednej ręce, ale nie w drugiej', () => {

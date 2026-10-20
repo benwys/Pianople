@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { newUserSongId, saveUserSong } from '../data/userSongs';
 import { parseMidi, type MidiTrack, type ParsedMidi } from '../music/midifile';
 import { midiToSongDef, type HandMode, type QuantGrid, type ResolvedGrid } from '../music/midiToSong';
@@ -9,6 +9,7 @@ import { go } from '../router';
 import { settingsStore } from '../store/settings';
 import { useStore } from '../store/store';
 import { Icon } from './Icons';
+import { chunk, PagerNav, Seg, Sheet, Stepper, Toggle, useFitGrid } from './kit';
 import './importMidi.css';
 
 interface TrackChoice {
@@ -27,15 +28,22 @@ interface PreviewState {
 
 const GRID_LABELS: Record<ResolvedGrid, string> = { 8: '1/8', 16: '1/16', '8t': '1/8 triola' };
 
+const GRID_OPTIONS: { v: QuantGrid; label: string; title: string }[] = [
+  { v: 'auto', label: 'auto', title: 'automatyczna' },
+  { v: 8, label: '1/8', title: 'ósemki (1/8)' },
+  { v: 16, label: '1/16', title: 'szesnastki (1/16)' },
+  { v: '8t', label: '1/8T', title: 'triole ósemkowe (1/8T)' },
+];
+
+const HAND_OPTIONS: { v: HandMode; label: string; title: string }[] = [
+  { v: 'R', label: 'P', title: 'prawa ręka' },
+  { v: 'L', label: 'L', title: 'lewa ręka' },
+  { v: 'auto', label: 'auto', title: 'podział automatyczny' },
+];
+
 function fileBaseName(fileName: string): string {
   const name = fileName.split(/[\\/]/).pop() ?? fileName;
   return name.replace(/\.(mid|midi)$/i, '').trim();
-}
-
-function parseGrid(value: string): QuantGrid {
-  if (value === 'auto') return 'auto';
-  if (value === '8t') return '8t';
-  return value === '16' ? 16 : 8;
 }
 
 function trackRange(track: MidiTrack): [number, number] | null {
@@ -62,6 +70,9 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
   const [title, setTitle] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [trackPage, setTrackPage] = useState(0);
+  const tracksRef = useRef<HTMLDivElement>(null);
+  const trackFit = useFitGrid(tracksRef, { minW: 1, minH: 2.5, gap: 0.3, maxCols: 1, maxRows: 10 });
 
   const nm = (midi: number) => noteName(midi, { system: settings.naming, octave: true });
 
@@ -79,11 +90,20 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
     }
   }, [parsed, choices, splitMidi, grid, title, fileName, songId]);
 
+  const trackRows = useMemo(() => parsed?.tracks.map((track, index) => ({ track, index })) ?? [], [parsed]);
+  const trackPages = chunk(trackRows, trackFit.per);
+  const trackPageSafe = Math.min(trackPage, trackPages.length - 1);
+
+  useEffect(() => {
+    if (trackPage > trackPages.length - 1) setTrackPage(Math.max(0, trackPages.length - 1));
+  }, [trackPage, trackPages.length]);
+
   async function loadFile(file: File) {
     setLoading(true);
     setError(null);
     setParsed(null);
     setChoices([]);
+    setTrackPage(0);
     setFileName(file.name);
     setTitle(fileBaseName(file.name));
     try {
@@ -121,21 +141,15 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
 
   const canSave = !!preview?.def && !!preview.song && preview.song.notes.length > 0 && preview.errors.length === 0 && !preview.error;
   const bars = preview?.song ? formatBars(preview.song) : 0;
+  const visibleTracks = trackPages[trackPageSafe] ?? [];
 
   return (
-    <div className="overlay mi-overlay">
-      <div className="dialog wide mi-dialog" role="dialog" aria-modal="true" aria-labelledby="mi-title">
-        <div className="mi-head">
-          <h2 id="mi-title">Importuj MIDI</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Zamknij">
-            <Icon name="close" />
-          </button>
-        </div>
-
-        <div className="mi-body">
-          <div className="mi-pane">
-            <label className="btn mi-file">
-              <Icon name="notes" /> Wybierz plik MIDI
+    <Sheet fixed title="Import MIDI" onClose={onClose} className="mi-dialog">
+      <div className="mi-body">
+        <div className="mi-left">
+          <div className="mi-file-row">
+            <label className="btn sm mi-file">
+              <Icon name="file" /> Wybierz plik
               <input
                 className="mi-file-input"
                 type="file"
@@ -147,128 +161,163 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
                 }}
               />
             </label>
-            {fileName && <div className="mi-file-name">{fileName}</div>}
-            {loading && <p className="muted">Wczytywanie pliku…</p>}
-            {error && (
-              <p className="mi-error" role="alert">
-                {error}
-              </p>
-            )}
-
-            {parsed && parsed.tracks.length > 0 && (
-              <>
-                <div className="mi-label">Ścieżki w pliku</div>
-                <div className="mi-tracks">
-                  {parsed.tracks.map((track, i) => {
-                    const range = trackRange(track);
-                    const channels = trackChannels(track);
-                    const choice = choices[i] ?? { selected: false, hand: 'auto' as HandMode };
-                    return (
-                      <div key={i} className={`mi-track ${choice.selected ? 'on' : ''}`}>
-                        <label className="mi-check">
-                          <input
-                            type="checkbox"
-                            checked={choice.selected}
-                            disabled={track.notes.length === 0}
-                            onChange={(e) => setTrack(i, { selected: e.target.checked })}
-                          />
-                          <span className="mi-track-name">{track.name || `Ścieżka ${i + 1}`}</span>
-                        </label>
-                        <div className="mi-track-info">
-                          {track.notes.length} nut
-                          {range ? ` · ${nm(range[0])}–${nm(range[1])}` : ''}
-                          {channels.length ? ` · kanał ${channels.join(', ')}` : ' · brak nut'}
-                        </div>
-                        <select
-                          className="chip select mi-hand"
-                          value={choice.hand}
-                          disabled={!choice.selected}
-                          aria-label={`Ręka dla ścieżki ${i + 1}`}
-                          onChange={(e) => setTrack(i, { hand: e.target.value as HandMode })}
-                        >
-                          <option value="R">prawa</option>
-                          <option value="L">lewa</option>
-                          <option value="auto">auto</option>
-                        </select>
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
+            <span className="mi-file-name" title={fileName}>
+              {fileName || 'wybierz plik .mid'}
+            </span>
           </div>
+          {loading && <p className="mi-loading">Wczytywanie pliku…</p>}
+          {error && (
+            <span className="tag tomato mi-error" role="alert" title={error}>
+              {error}
+            </span>
+          )}
 
-          <div className="mi-pane">
-            <label className="mi-field">
-              <span className="mi-label">Tytuł utworu</span>
-              <input className="mi-input" type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Tytuł utworu" />
-            </label>
-
-            <label className="mi-field">
-              <span className="mi-label">Podział rąk: {nm(splitMidi)}</span>
-              <input type="range" min={36} max={84} step={1} value={splitMidi} onChange={(e) => setSplitMidi(Number(e.target.value))} />
-            </label>
-
-            <label className="mi-field">
-              <span className="mi-label">Siatka kwantyzacji</span>
-              <select className="chip select mi-select" value={String(grid)} onChange={(e) => setGrid(parseGrid(e.target.value))}>
-                <option value="auto">automatyczna</option>
-                <option value="8">ósemki (1/8)</option>
-                <option value="16">szesnastki (1/16)</option>
-                <option value="8t">triole ósemkowe (1/8T)</option>
-              </select>
-            </label>
-
-            <div className="mi-preview">
-              <div className="mi-label">Podgląd</div>
-              {preview?.def && preview.song ? (
-                <>
-                  <div className="mi-stats">
-                    <span>
-                      <b>{bars}</b> taktów
-                    </span>
-                    <span>
-                      <b>{preview.song.notes.length}</b> nut
-                    </span>
-                    <span>
-                      zakres <b>{nm(preview.song.range[0])}–{nm(preview.song.range[1])}</b>
-                    </span>
-                  </div>
-                  <div className="mi-line">
-                    Tempo: <b>{preview.def.bpm} BPM</b> · metrum: <b>{preview.def.timeSig.join('/')}</b> · tonacja: <b>{preview.def.keyName}</b>
-                  </div>
-                  <div className="mi-line">
-                    Poziom: <b>{preview.def.level}</b> · siatka: <b>{preview.grid ? GRID_LABELS[preview.grid] : '—'}</b>
-                  </div>
-                </>
-              ) : (
-                <p className="muted">Wybierz plik MIDI, aby zobaczyć podgląd.</p>
-              )}
-
-              {preview?.error && (
-                <p className="mi-error" role="alert">
-                  {preview.error}
-                </p>
-              )}
-              {preview?.errors.length ? <p className="mi-error">Błąd zapisu nut: {preview.errors.join('; ')}</p> : null}
-              {preview?.warnings.map((warning, i) => (
-                <p key={`${i}-${warning}`} className="mi-warning">
-                  {warning}
-                </p>
-              ))}
+          {trackRows.length > 0 && (
+            <div className="mi-tracks-head">
+              <span className="label">Ścieżki</span>
+              <span className="tag mi-count">{trackRows.length}</span>
             </div>
+          )}
+
+          <div className="mi-tracks" ref={tracksRef}>
+            {visibleTracks.length > 0 ? (
+              visibleTracks.map(({ track, index }) => {
+                const range = trackRange(track);
+                const channels = trackChannels(track);
+                const choice = choices[index] ?? { selected: false, hand: 'auto' as HandMode };
+                const info = [
+                  `${track.notes.length} nut`,
+                  range ? `${nm(range[0])}–${nm(range[1])}` : '',
+                  channels.length ? `kanał ${channels.join(', ')}` : 'brak nut',
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <div key={index} className={`mi-track ${choice.selected ? 'on' : ''}`} title={info}>
+                    <Toggle
+                      className="mi-track-toggle"
+                      on={choice.selected}
+                      disabled={track.notes.length === 0}
+                      onChange={(selected) => setTrack(index, { selected })}
+                      label={
+                        <span className="mi-track-label">
+                          <span className="mi-track-name">{track.name || `Ścieżka ${index + 1}`}</span>
+                          <small className="mi-track-info">{info}</small>
+                        </span>
+                      }
+                    />
+                    <Seg
+                      className="mi-hand"
+                      size="sm"
+                      value={choice.hand}
+                      disabled={!choice.selected}
+                      onChange={(hand) => setTrack(index, { hand })}
+                      label={`Ręka dla ścieżki ${index + 1}`}
+                      options={HAND_OPTIONS}
+                    />
+                  </div>
+                );
+              })
+            ) : (
+              <p className="mi-placeholder">Wybierz plik, aby zobaczyć ścieżki.</p>
+            )}
           </div>
+
+          {trackPages.length > 1 && (
+            <PagerNav className="mi-pager" count={trackPages.length} page={trackPageSafe} onPage={setTrackPage} />
+          )}
         </div>
 
-        <div className="mi-foot">
-          <button className="btn primary big" onClick={save} disabled={!canSave}>
-            <Icon name="check" /> Dodaj do biblioteki
-          </button>
-          <button className="btn big" onClick={onClose}>
-            Anuluj
-          </button>
+        <div className="mi-right">
+          <div className="mi-field">
+            <label className="label" htmlFor="mi-title-input">
+              Tytuł utworu
+            </label>
+            <input
+              id="mi-title-input"
+              className="mi-input"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Tytuł utworu"
+            />
+          </div>
+
+          <div className="mi-field">
+            <span className="label">Podział rąk</span>
+            <Stepper
+              size="sm"
+              label="od"
+              value={splitMidi}
+              min={36}
+              max={84}
+              onChange={setSplitMidi}
+              format={nm}
+              ariaLabel="Dźwięk podziału rąk"
+            />
+            <span className="mi-hint">Od tego dźwięku w górę gra prawa ręka, poniżej lewa.</span>
+          </div>
+
+          <div className="mi-field">
+            <span className="label">Siatka kwantyzacji</span>
+            <Seg size="sm" full value={grid} onChange={setGrid} label="Siatka kwantyzacji" options={GRID_OPTIONS} />
+          </div>
+
+          <div className="well mi-preview" role="group" aria-label="Podgląd importu">
+            <div className="mi-preview-head">
+              <span className="label">Podgląd</span>
+              {preview?.grid && <span className="tag mi-grid-tag">{GRID_LABELS[preview.grid]}</span>}
+            </div>
+            {preview?.def && preview.song ? (
+              <>
+                <dl className="kv mi-kv">
+                  <dt>Takty</dt>
+                  <dd>{bars}</dd>
+                  <dt>Nuty</dt>
+                  <dd>{preview.song.notes.length}</dd>
+                </dl>
+                <p className="mi-sub">
+                  {nm(preview.song.range[0])}–{nm(preview.song.range[1])} · {preview.def.bpm} BPM · {preview.def.timeSig.join('/')} · {preview.def.keyName} ·{' '}
+                  poziom {preview.def.level}
+                  {preview.grid ? ` · siatka ${GRID_LABELS[preview.grid]}` : ''}
+                </p>
+              </>
+            ) : (
+              <p className="mi-placeholder">Wybierz plik MIDI, aby zobaczyć podgląd.</p>
+            )}
+            {preview?.error && (
+              <span className="tag tomato mi-error" role="alert">
+                {preview.error}
+              </span>
+            )}
+            {preview?.errors.length ? (
+              <span className="tag tomato mi-error" role="alert">
+                Błąd zapisu nut: {preview.errors.join('; ')}
+              </span>
+            ) : null}
+            {preview?.warnings.length ? (
+              <div className="mi-warnings">
+                {preview.warnings.slice(0, 2).map((warning, i) => (
+                  <span key={`${i}-${warning}`} className="tag mi-warning" title={warning}>
+                    {warning}
+                  </span>
+                ))}
+                {preview.warnings.length > 2 && <span className="tag mi-warning">+{preview.warnings.length - 2}</span>}
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
-    </div>
+
+      <div className="mi-foot">
+        <span className="mi-foot-note">{preview?.def && canSave ? 'Gotowe do zapisu' : 'Wybierz ścieżki i sprawdź podgląd'}</span>
+        <button className="btn primary sm" onClick={save} disabled={!canSave}>
+          <Icon name="check" /> Zapisz w bibliotece
+        </button>
+        <button className="btn ghost sm" onClick={onClose}>
+          Anuluj
+        </button>
+      </div>
+    </Sheet>
   );
 }

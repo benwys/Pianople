@@ -3,32 +3,50 @@ import { audio } from '../../audio/AudioEngine';
 import { estimateA4, median } from '../../audio/calibration';
 import { input } from '../../input/InputHub';
 import { noteName, type NamingSystem } from '../../music/theory';
-import { go, goUp } from '../../router';
+import { go } from '../../router';
 import { resetProgress } from '../../store/progress';
 import { settingsStore, type Settings } from '../../store/settings';
 import { useStore } from '../../store/store';
-import { Icon } from '../Icons';
-import { toggleMic, useMicState } from '../MicChip';
+import { Icon, type IconName } from '../Icons';
+import { Group, Knob, Mascot, Seg, Sheet, Stepper, Switch, Tabs, Toggle, TopBar } from '../kit';
+import { MicChip, micLevel, toggleMic, useMicState } from '../MicChip';
 import { toast } from '../toast';
+import './settings.css';
 
-function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
-  return <button className={`switch ${on ? 'on' : ''}`} role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} />;
-}
+type TabId = 'mikrofon' | 'wejscia' | 'widok' | 'postepy';
 
-const NAMINGS: { v: NamingSystem; label: string }[] = [
-  { v: 'pl', label: 'C D E F G A H' },
-  { v: 'intl', label: 'C D E F G A B' },
-  { v: 'solfege', label: 'Do Re Mi' },
+const TABS: { v: TabId; label: string; icon: IconName }[] = [
+  { v: 'mikrofon', label: 'Mikrofon', icon: 'mic' },
+  { v: 'wejscia', label: 'Wejścia', icon: 'plug' },
+  { v: 'widok', label: 'Widok', icon: 'eye' },
+  { v: 'postepy', label: 'Postępy', icon: 'trophy' },
+];
+
+const NAMINGS: { v: NamingSystem; label: string; title: string }[] = [
+  { v: 'pl', label: 'C D E F G A H', title: 'Polskie nazwy — H zamiast B' },
+  { v: 'intl', label: 'C D E F G A B', title: 'Nazwy międzynarodowe' },
+  { v: 'solfege', label: 'Do Re Mi', title: 'Solfège — Do, Re, Mi…' },
+];
+
+const GOAL_OPTIONS = [5, 10, 15, 20, 30].map((v) => ({ v, label: String(v), title: `${v} minut` }));
+
+const KEY_ROWS: { label: string; keys: string[]; black: number[] }[] = [
+  { label: 'C3', keys: ['Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M'], black: [1, 3, 6, 8, 10] },
+  { label: 'C4', keys: ['Q', '2', 'W', '3', 'E', 'R', '5', 'T', '6', 'Y', '7', 'U'], black: [1, 3, 6, 8, 10] },
 ];
 
 export function SettingsScreen() {
   const s = useStore(settingsStore);
   const mic = useMicState();
+  const [demo, setDemo] = useState(audio.loopback);
+  const [tab, setTab] = useState<TabId>('mikrofon');
+  const [resetOpen, setResetOpen] = useState(false);
   const midiNames = useSyncExternalStore(
     (l) => input.onMidiChange(l),
-    () => input.midiInputs.join(', '),
+    () => input.midiInputs.join('\n'),
     () => '',
   );
+  const midiDevices = midiNames ? midiNames.split('\n') : [];
   const set = (patch: Partial<Settings>) => {
     settingsStore.set(patch);
     if ('a4' in patch || 'sensitivity' in patch || 'latencyMs' in patch) {
@@ -36,169 +54,315 @@ export function SettingsScreen() {
       audio.configure({ a4: n.a4, sensitivity: n.sensitivity, latencyMs: n.latencyMs });
     }
   };
+  const confirmReset = () => {
+    resetProgress();
+    setResetOpen(false);
+    toast('Postępy wyzerowane.');
+  };
+
+  useEffect(() => {
+    // Mikrofon, klawiatura i MIDI mają być gotowe także wtedy, gdy zakładka
+    // „Mikrofon” nie jest otwarta (np. lista urządzeń w „Wejściach”).
+    input.start();
+  }, []);
+
+  // audio.loopback zmienia się razem ze stanem mikrofonu. Trzymamy go też lokalnie,
+  // żeby przełączenie trybu pokazowego przy działającym mikrofonie od razu odświeżyło UI.
+  useEffect(() => {
+    setDemo(audio.loopback);
+  }, [mic]);
+
+  const activeTab = TABS.find((t) => t.v === tab) ?? TABS[0];
 
   return (
-    <div className="screen">
-      <div className="topbar">
-        <button className="icon-btn" onClick={() => goUp('/')} aria-label="Wróć">
-          <Icon name="back" />
-        </button>
-        <div className="titles">
-          <h1>Ustawienia</h1>
-          <div className="sub">Mikrofon, strojenie, wyświetlanie i postępy</div>
-        </div>
-      </div>
-      <div className="scroll" style={{ flex: 1 }}>
-        <div className="settings">
-          <section className="card">
-            <h3>Mikrofon</h3>
-            <div className="set-row">
-              <div className="lbl">
-                <span>Słuchaj pianina przez mikrofon</span>
-                <small>{mic === 'on' ? (audio.loopback ? 'tryb demo (syntezator)' : 'aktywny') : audio.errorText || 'wyłączony'}</small>
+    <div className="screen se-screen">
+      <TopBar title="Ustawienia" sub="Mikrofon, wejścia, widok i postępy">
+        <MicChip />
+      </TopBar>
+
+      <Tabs tabs={TABS} value={tab} onChange={setTab} label="Ustawienia" />
+
+      <div className="panel tab-panel se-panel" role="tabpanel" aria-label={activeTab.label}>
+        {tab === 'mikrofon' && (
+          <div className="se-tab-grid se-mic-grid">
+            <Group label="Wejście" className="se-group se-mic-left">
+              <div className="set-row enter" style={{ ['--i' as string]: 0 }}>
+                <div className="lbl">
+                  <span>Mikrofon</span>
+                  <small className="se-status" role="status" aria-live="polite">
+                    <span className={`led ${mic === 'on' ? (demo ? 'wait' : 'on') : mic === 'starting' ? 'wait' : mic === 'off' ? '' : 'bad'}`} aria-hidden="true" />
+                    <span className="se-status-text clamp-2" title={micStatus(mic, demo)}>
+                      {micStatus(mic, demo)}
+                    </span>
+                  </small>
+                </div>
+                <Switch on={mic === 'on' && !demo} onChange={() => void toggleMic()} label="Mikrofon" disabled={mic === 'starting'} />
               </div>
-              <Switch on={mic === 'on' && !audio.loopback} onChange={() => void toggleMic()} label="Mikrofon" />
-            </div>
-            <div className="set-row">
-              <div className="lbl">
-                <span>Kreator kalibracji</span>
-                <small>Szum tła, strój, akordy i opóźnienie — krok po kroku, z pianinem</small>
-              </div>
-              <button className="btn" onClick={() => go('/kalibracja')}>
-                Uruchom
+
+              <MicTest naming={s.naming} />
+
+              <p className="se-hint se-wide">Wskaźnik pokazuje poziom z ostatniej chwili. Dźwięk jest analizowany lokalnie i nigdzie nie jest wysyłany.</p>
+
+              <button className="btn primary se-cal enter" style={{ ['--i' as string]: 2 }} onClick={() => go('/kalibracja')}>
+                <Icon name="sliders" /> Kreator kalibracji
               </button>
-            </div>
-            <MicTest />
-            <div className="set-row">
-              <div className="lbl">
-                <span>Czułość</span>
-                <small>Wyżej w cichym pokoju lub przy cichym pianinie</small>
-              </div>
-              <input type="range" min={0} max={1} step={0.05} value={s.sensitivity} onChange={(e) => set({ sensitivity: Number(e.target.value) })} aria-label="Czułość" />
-            </div>
-            <div className="set-row">
-              <div className="lbl">
-                <span>Kompensacja opóźnienia: {s.latencyMs} ms</span>
-                <small>Wpływa na ocenę rytmu w trybie „w tempie”</small>
-              </div>
-              <input type="range" min={0} max={200} step={10} value={s.latencyMs} onChange={(e) => set({ latencyMs: Number(e.target.value) })} aria-label="Opóźnienie" />
-            </div>
-            <Tuning a4={s.a4} onApply={(a4) => set({ a4 })} />
-          </section>
+            </Group>
 
-          <section className="card">
-            <h3>Inne wejścia</h3>
-            <div className="set-row">
-              <div className="lbl">
-                <span>Pianino cyfrowe (USB-MIDI)</span>
-                <small>{midiNames || 'nie wykryto — podłącz kabel i odśwież (Chrome/Edge/Android)'}</small>
+            <Group label="Strojenie" className="se-group se-tuning-group">
+              <div className="se-tuning enter" style={{ ['--i' as string]: 0 }}>
+                <Knob
+                  label="Czułość"
+                  value={s.sensitivity}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  onChange={(v) => set({ sensitivity: v })}
+                  format={(v) => String(Math.round(v * 100))}
+                />
+                <div className="se-latency">
+                  <Stepper
+                    label="Opóźnienie"
+                    value={s.latencyMs}
+                    min={0}
+                    max={200}
+                    step={10}
+                    onChange={(v) => set({ latencyMs: v })}
+                    format={(v) => `${v} ms`}
+                    ariaLabel="Kompensacja opóźnienia w milisekundach"
+                  />
+                </div>
               </div>
-            </div>
-            <div className="set-row">
-              <div className="lbl">
-                <span>Dźwięk syntezatora dla MIDI</span>
-                <small>Gdy pianino cyfrowe ma wyciszone głośniki</small>
-              </div>
-              <Switch on={s.synthForMidi} onChange={(v) => set({ synthForMidi: v })} label="Syntezator dla MIDI" />
-            </div>
-            <div className="set-row">
-              <div className="lbl">
-                <span>Tryb pokazowy bez pianina</span>
-                <small>Detektor słucha wbudowanego syntezatora — w ćwiczeniu użyj przycisku „Pokaz”</small>
-              </div>
-              <Switch
-                on={mic === 'on' && audio.loopback}
-                onChange={(v) => {
-                  if (v) void audio.startLoopback({ a4: s.a4, sensitivity: s.sensitivity, latencyMs: s.latencyMs });
-                  else audio.stopMic();
-                }}
-                label="Tryb pokazowy"
-              />
-            </div>
-            <p className="faint" style={{ fontSize: '0.8rem' }}>
-              Klawiatura komputera: dolny rząd Z–M (C3–H3, czarne S D G H J), górny rząd Q–U (od C4, czarne 2 3 5 6 7). Klawisze − i = zmieniają oktawę.
-            </p>
-          </section>
 
-          <section className="card">
-            <h3>Wyświetlanie</h3>
-            <div className="set-row">
-              <div className="lbl">
-                <span>Nazwy dźwięków</span>
-                <small>Po polsku dźwięk między A i C to H</small>
-              </div>
-              <div className="seg">
-                {NAMINGS.map((n) => (
-                  <button key={n.v} className={s.naming === n.v ? 'on' : ''} onClick={() => set({ naming: n.v })}>
-                    {n.label}
-                  </button>
+              <Tuning a4={s.a4} onApply={(a4) => set({ a4 })} />
+            </Group>
+          </div>
+        )}
+
+        {tab === 'wejscia' && (
+          <div className="se-tab-grid se-inputs-grid">
+            <div className="se-col">
+              <Group label="USB-MIDI" className="se-group">
+                <div className="se-midi enter" style={{ ['--i' as string]: 0 }}>
+                  <span className="se-midi-ico" aria-hidden="true">
+                    <Icon name="usb" />
+                  </span>
+                  <div className="se-midi-txt">
+                    <span className="label se-midi-label">Urządzenia</span>
+                    {midiDevices.length > 0 ? (
+                      <ul className="se-midi-list">
+                        {midiDevices.map((name, i) => (
+                          <li key={`${name}-${i}`} className="se-midi-device" title={name}>
+                            {name}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="se-midi-empty" title="nie wykryto — podłącz kabel i odśwież (Chrome/Edge/Android)">
+                        nie wykryto — podłącz kabel i odśwież (Chrome/Edge/Android)
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="set-row enter" style={{ ['--i' as string]: 1 }}>
+                  <div className="lbl">
+                    <span>Syntezator dla MIDI</span>
+                    <small className="se-desc">Gdy pianino cyfrowe ma wyciszone głośniki</small>
+                  </div>
+                  <Switch on={s.synthForMidi} onChange={(v) => set({ synthForMidi: v })} label="Syntezator dla MIDI" />
+                </div>
+              </Group>
+
+              <Group label="Bez pianina" className="se-group">
+                <div className="set-row enter" style={{ ['--i' as string]: 2 }}>
+                  <div className="lbl">
+                    <span>Tryb pokazowy</span>
+                    <small className="se-desc">Detektor słucha wbudowanego syntezatora — w ćwiczeniu użyj przycisku „Pokaz”</small>
+                  </div>
+                  <Switch
+                    on={mic === 'on' && demo}
+                    onChange={(v) => {
+                      setDemo(v);
+                      if (v) {
+                        void audio.startLoopback({ a4: s.a4, sensitivity: s.sensitivity, latencyMs: s.latencyMs }).catch(() => {
+                          setDemo(false);
+                          toast('Nie udało się włączyć trybu pokazowego.');
+                        });
+                      } else {
+                        audio.stopMic();
+                      }
+                    }}
+                    label="Tryb pokazowy"
+                  />
+                </div>
+              </Group>
+            </div>
+
+            <Group label="Klawiatura komputera" className="se-group se-keyboard-group">
+              <div className="se-kbd enter" style={{ ['--i' as string]: 0 }} role="group" aria-label="Mapa klawiatury komputera">
+                {KEY_ROWS.map((row) => (
+                  <div className="se-kbd-row" key={row.label}>
+                    <span className="se-kbd-oct">{row.label}</span>
+                    <span className="se-keys">
+                      {row.keys.map((key, i) => (
+                        <kbd key={key} className={`se-key ${row.black.includes(i) ? 'is-black' : ''}`}>
+                          {key}
+                        </kbd>
+                      ))}
+                    </span>
+                  </div>
                 ))}
               </div>
-            </div>
-            <div className="set-row">
-              <span>Podpisy na klawiszach i nutach</span>
-              <Switch on={s.showLabels} onChange={(v) => set({ showLabels: v })} label="Podpisy" />
-            </div>
-            <div className="set-row">
-              <span>Numery palców</span>
-              <Switch on={s.showFingers} onChange={(v) => set({ showFingers: v })} label="Palcowanie" />
-            </div>
-            <div className="set-row">
-              <span>Metronom w trybie „w tempie”</span>
-              <Switch on={s.metronome} onChange={(v) => set({ metronome: v })} label="Metronom" />
-            </div>
-            <div className="set-row">
-              <span>Głośność metronomu</span>
-              <input type="range" min={0.1} max={1} step={0.05} value={s.metronomeVolume} onChange={(e) => set({ metronomeVolume: Number(e.target.value) })} aria-label="Głośność metronomu" />
-            </div>
-          </section>
+              <p className="se-kbd-foot">
+                <kbd className="se-key se-key-mini">−</kbd>
+                <span> i </span>
+                <kbd className="se-key se-key-mini">=</kbd>
+                <span> zmieniają oktawę</span>
+              </p>
+              <p className="se-hint se-wide">Górny rząd gra od C4, dolny od C3. Czarne kapsle to czarne klawisze — nie musisz nic klikać, graj od razu.</p>
+            </Group>
+          </div>
+        )}
 
-          <section className="card">
-            <h3>Postępy</h3>
-            <div className="set-row">
-              <div className="lbl">
-                <span>Odblokuj wszystkie lekcje</span>
-                <small>Przydatne na pokazie albo gdy już umiesz grać</small>
+        {tab === 'widok' && (
+          <div className="se-tab-grid se-view-grid">
+            <Group label="Nazwy i podpisy" className="se-group se-view-group">
+              <div className="se-field enter" style={{ ['--i' as string]: 0 }}>
+                <div className="lbl">
+                  <span>Nazwy dźwięków</span>
+                  <small className="se-desc">Po polsku dźwięk między A i C to H</small>
+                </div>
+                <Seg<NamingSystem> value={s.naming} options={NAMINGS} onChange={(v) => set({ naming: v })} size="sm" full label="Nazwy dźwięków" className="se-naming" />
+                <p className="se-hint se-wide">H to polskie B. Solfège (Do, Re, Mi) pomaga śpiewać melodie.</p>
               </div>
-              <Switch on={s.unlockAll} onChange={(v) => set({ unlockAll: v })} label="Odblokuj wszystko" />
-            </div>
-            <button
-              className="btn ghost"
-              onClick={() => {
-                if (confirm('Usunąć wszystkie gwiazdki i statystyki?')) {
-                  resetProgress();
-                  toast('Postępy wyzerowane.');
-                }
-              }}
-            >
-              Wyzeruj postępy
-            </button>
-            <p className="faint" style={{ fontSize: '0.8rem' }}>
-              Wszystko zostaje na tym urządzeniu. Dźwięk z mikrofonu jest analizowany lokalnie i nigdzie nie jest wysyłany. Aplikację można zainstalować z menu przeglądarki („Dodaj do ekranu głównego”) i używać offline.
-            </p>
-          </section>
-        </div>
+              <div className="set-row enter" style={{ ['--i' as string]: 1 }}>
+                <div className="lbl">
+                  <span>Podpisy na klawiszach</span>
+                  <small className="se-desc">Nazwy dźwięków na klawiszach i nutach</small>
+                </div>
+                <Toggle on={s.showLabels} onChange={(v) => set({ showLabels: v })} label="Podpisy" title="Podpisy na klawiszach" />
+              </div>
+              <div className="set-row enter" style={{ ['--i' as string]: 2 }}>
+                <div className="lbl">
+                  <span>Numery palców</span>
+                  <small className="se-desc">Podpowiedzi, którym palcem zagrać</small>
+                </div>
+                <Toggle on={s.showFingers} onChange={(v) => set({ showFingers: v })} label="Palce" title="Numery palców" />
+              </div>
+            </Group>
+
+            <Group label="Metronom i cel" className="se-group se-view-group">
+              <div className="set-row enter" style={{ ['--i' as string]: 3 }}>
+                <div className="lbl">
+                  <span>Metronom w tempie</span>
+                  <small className="se-desc">Klik w trybie „w tempie”</small>
+                </div>
+                <Toggle on={s.metronome} onChange={(v) => set({ metronome: v })} label="Metronom" title="Metronom w tempie" />
+              </div>
+              <div className="set-row se-metro-row enter" style={{ ['--i' as string]: 4 }}>
+                <div className="lbl">
+                  <span>Głośność metronomu</span>
+                  <small className="se-desc">0,1–1, domyślnie 0,6</small>
+                </div>
+                <Knob
+                  label="Głośność"
+                  value={s.metronomeVolume}
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  onChange={(v) => set({ metronomeVolume: v })}
+                  format={(v) => String(Math.round(v * 100))}
+                />
+              </div>
+              <div className="set-row enter" style={{ ['--i' as string]: 5 }}>
+                <div className="lbl">
+                  <span>Dzienny cel</span>
+                  <small className="se-desc">Ile minut chcesz ćwiczyć każdego dnia</small>
+                </div>
+                <div className="se-goal">
+                  <Seg<number> value={s.dailyGoalMin} options={GOAL_OPTIONS} onChange={(v) => set({ dailyGoalMin: v })} size="sm" label="Dzienny cel w minutach" />
+                  <span className="se-unit">min</span>
+                </div>
+              </div>
+            </Group>
+          </div>
+        )}
+
+        {tab === 'postepy' && (
+          <div className="se-tab-grid se-progress-grid">
+            <Group label="Lekcje" className="se-group se-progress-group">
+              <div className="set-row enter" style={{ ['--i' as string]: 0 }}>
+                <div className="lbl">
+                  <span>Odblokuj wszystkie lekcje</span>
+                  <small className="se-desc">Przydatne na pokazie albo gdy już umiesz grać</small>
+                </div>
+                <Switch on={s.unlockAll} onChange={(v) => set({ unlockAll: v })} label="Odblokuj wszystkie lekcje" />
+              </div>
+              <div className="se-reset-wrap enter" style={{ ['--i' as string]: 1 }}>
+                <button className="btn ghost se-reset" onClick={() => setResetOpen(true)}>
+                  <Icon name="trash" /> Wyzeruj postępy
+                </button>
+              </div>
+            </Group>
+
+            <Group label="Prywatność i instalacja" className="se-group se-privacy-group">
+              <div className="well se-privacy">
+                <p className="se-privacy-text">
+                  Wszystko zostaje na tym urządzeniu. Dźwięk z mikrofonu jest analizowany lokalnie i nigdzie nie jest wysyłany. Aplikację możesz
+                  zainstalować z menu przeglądarki („Dodaj do ekranu głównego”) i używać offline.
+                </p>
+                <p className="se-privacy-text se-privacy-more se-wide">
+                  Postępy zapisują się w pamięci przeglądarki. Wyczyszczenie danych strony usunie je tak samo jak przycisk „Wyzeruj postępy”.
+                </p>
+              </div>
+            </Group>
+          </div>
+        )}
       </div>
+
+      {resetOpen && (
+        <Sheet title="Wyzerować postępy?" onClose={() => setResetOpen(false)}>
+          <div className="se-sheet">
+            <Mascot mood="sad" className="se-sheet-pino" />
+            <p className="se-sheet-text">Usuniesz wszystkie gwiazdki, wyniki utworów i statystyki z tego urządzenia. Tej operacji nie można cofnąć.</p>
+          </div>
+          <div className="row se-sheet-actions">
+            <button className="btn danger" onClick={confirmReset}>
+              Tak, wyzeruj
+            </button>
+            <button className="btn ghost" onClick={() => setResetOpen(false)}>
+              Anuluj
+            </button>
+          </div>
+        </Sheet>
+      )}
     </div>
   );
 }
 
-function MicTest() {
-  const s = useStore(settingsStore);
+function micStatus(mic: ReturnType<typeof useMicState>, demo: boolean): string {
+  if (mic === 'on') return demo ? 'tryb pokazowy (syntezator)' : 'nasłuchuje';
+  if (mic === 'starting') return 'włączam mikrofon…';
+  return audio.errorText || 'wyłączony';
+}
+
+/** Poziom sygnału na żywo (bez renderów Reacta) i ostatnio rozpoznany dźwięk. */
+function MicTest({ naming }: { naming: NamingSystem }) {
   const mic = useMicState();
-  const [last, setLast] = useState<string>('—');
-  const bar = useRef<HTMLElement>(null);
+  const [lastMidi, setLastMidi] = useState<number | null>(null);
+  const vu = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    input.start();
     const off = input.subscribe((e) => {
-      if (e.type === 'on' && e.source === 'mic') setLast(noteName(e.midi, { system: settingsStore.get().naming, octave: true }));
+      if (e.type === 'on' && e.source === 'mic') setLastMidi(e.midi);
     });
     let raf = 0;
+    let shown = 0;
     const loop = () => {
       raf = requestAnimationFrame(loop);
-      const f = audio.lastFrame;
-      const db = f && audio.now() - f.time < 0.5 ? f.levelDb : -90;
-      if (bar.current) bar.current.style.width = `${Math.max(0, Math.min(100, ((db + 70) / 60) * 100))}%`;
+      const v = micLevel();
+      // szybki atak, spokojniejsze opadanie — jak wychył miernika
+      shown = v > shown ? v : shown * 0.88 + v * 0.12;
+      vu.current?.style.setProperty('--v', shown.toFixed(3));
     };
     raf = requestAnimationFrame(loop);
     return () => {
@@ -206,40 +370,60 @@ function MicTest() {
       cancelAnimationFrame(raf);
     };
   }, []);
-  if (mic !== 'on') return <p className="faint" style={{ fontSize: '0.85rem' }}>Włącz mikrofon, żeby zobaczyć poziom sygnału i rozpoznawane dźwięki.</p>;
+
+  const last = lastMidi === null ? '—' : noteName(lastMidi, { system: naming, octave: true });
+
   return (
-    <div className="set-row">
-      <div className="lbl">
-        <span>
-          Ostatni dźwięk: <b>{last}</b>
-        </span>
-        <small>Zagraj kilka klawiszy — pasek powinien wyraźnie drgać ({s.naming === 'pl' ? 'np. C4 = środkowe C' : 'e.g. C4 = middle C'})</small>
+    <>
+      <div className="se-meter-row enter" style={{ ['--i' as string]: 1 }}>
+        <div className="vu se-vu" ref={vu} aria-hidden="true">
+          <i />
+          {mic !== 'on' && <span className="se-vu-off">mikrofon wyłączony</span>}
+        </div>
+        <div className="se-last" aria-label={`Ostatnio rozpoznany dźwięk: ${last}`}>
+          <span className="lcd se-last-lcd">{last}</span>
+          <span className="label">Ostatni</span>
+        </div>
       </div>
-      <div className="meter">
-        <i ref={bar} />
-      </div>
-    </div>
+      <p className="se-hint se-desc">
+        {mic === 'on' ? 'Zagraj kilka klawiszy — pasek powinien wyraźnie drgać.' : 'Włącz mikrofon, żeby zobaczyć poziom sygnału i rozpoznawane dźwięki.'}
+      </p>
+    </>
   );
 }
 
+/** Strój A4: 5 s nasłuchu, mediana centów i automatyczne dopasowanie. */
 function Tuning({ a4, onApply }: { a4: number; onApply: (a4: number) => void }) {
   const mic = useMicState();
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState('');
+  const offRef = useRef<null | (() => void)>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      offRef.current?.();
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    [],
+  );
 
   const calibrate = () => {
     if (mic !== 'on') {
       toast('Najpierw włącz mikrofon.');
       return;
     }
+    if (timerRef.current) return;
     setBusy(true);
     setInfo('Zagraj i przytrzymaj kilka pojedynczych dźwięków ze środka klawiatury…');
     const samples: number[] = [];
-    const off = audio.onFrame((f) => {
+    offRef.current = audio.onFrame((f) => {
       if (f.pitch && f.active.length === 1 && Math.abs(f.pitch.cents) < 60) samples.push(f.pitch.cents);
     });
-    setTimeout(() => {
-      off();
+    timerRef.current = setTimeout(() => {
+      offRef.current?.();
+      offRef.current = null;
+      timerRef.current = null;
       setBusy(false);
       const next = estimateA4(samples, a4);
       if (next === null) {
@@ -254,23 +438,28 @@ function Tuning({ a4, onApply }: { a4: number; onApply: (a4: number) => void }) 
 
   return (
     <>
-      <div className="set-row">
-        <div className="lbl">
-          <span>Strój: A4 = {a4} Hz</span>
-          <small>Starsze pianina bywają rozstrojone — dopasuj automatycznie</small>
-        </div>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button className="btn" onClick={calibrate} disabled={busy}>
-            {busy ? 'Słucham…' : 'Dopasuj'}
+      <div className="se-tune enter" style={{ ['--i' as string]: 1 }}>
+        <span className="lcd se-a4">A4 {a4} Hz</span>
+        <div className="se-tune-btns">
+          <button className="btn sm" onClick={calibrate} disabled={busy}>
+            {busy ? (
+              <>
+                <span className="led rec" aria-hidden="true" /> Słucham…
+              </>
+            ) : (
+              'Dopasuj'
+            )}
           </button>
           {a4 !== 440 && (
-            <button className="btn ghost" onClick={() => onApply(440)}>
+            <button className="btn sm ghost" onClick={() => onApply(440)} disabled={busy}>
               440
             </button>
           )}
         </div>
       </div>
-      {info && <p className="muted" style={{ fontSize: '0.85rem' }}>{info}</p>}
+      <p className="se-tune-info muted clamp-2" aria-live="polite">
+        {info}
+      </p>
     </>
   );
 }

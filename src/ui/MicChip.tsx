@@ -17,8 +17,8 @@ const LABEL: Record<MicState, string> = {
   starting: 'Włączam…',
   on: 'Słucham',
   denied: 'Brak zgody',
-  error: 'Błąd mikrofonu',
-  unsupported: 'Brak mikrofonu',
+  error: 'Błąd',
+  unsupported: 'Brak mikr.',
   insecure: 'Wymaga HTTPS',
 };
 
@@ -35,6 +35,14 @@ export async function toggleMic(): Promise<void> {
   if (after !== 'on' && audio.errorText) toast(audio.errorText);
 }
 
+/** Poziom sygnału 0…1 z ostatniej ramki detektora. */
+export function micLevel(): number {
+  const f = audio.lastFrame;
+  const db = f && audio.now() - f.time < 0.5 ? f.levelDb : -90;
+  return Math.max(0, Math.min(1, (db + 70) / 60));
+}
+
+/** Przycisk mikrofonu z diodą i wskaźnikiem poziomu. `compact` — sama ikona. */
 export function MicChip({ compact = false }: { compact?: boolean }) {
   const state = useMicState();
   const meter = useRef<HTMLElement>(null);
@@ -42,46 +50,28 @@ export function MicChip({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     if (state !== 'on') return;
     let raf = 0;
+    let shown = 0;
     const loop = () => {
       raf = requestAnimationFrame(loop);
-      const f = audio.lastFrame;
-      const db = f && audio.now() - f.time < 0.5 ? f.levelDb : -90;
-      const pct = Math.max(0, Math.min(1, (db + 70) / 60));
-      if (meter.current) meter.current.style.transform = `scaleX(${pct})`;
+      const v = micLevel();
+      // szybki atak, wolniejsze opadanie — jak wskaźnik wychyłowy
+      shown = v > shown ? v : shown * 0.9 + v * 0.1;
+      if (meter.current) meter.current.style.transform = `scaleX(${shown.toFixed(3)})`;
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [state]);
 
   const cls = state === 'on' ? 'on' : state === 'off' || state === 'starting' ? '' : 'bad';
-  const label = state === 'on' && audio.loopback ? 'Demo' : LABEL[state];
+  const label = state === 'on' && audio.loopback ? 'Pokaz' : LABEL[state];
+  const led = state === 'on' ? 'on' : state === 'starting' ? 'wait' : state === 'off' ? '' : 'bad';
+  const title = state === 'on' ? 'Wyłącz mikrofon' : 'Włącz mikrofon';
   return (
-    <button
-      className={`mic-chip ${cls}`}
-      onClick={() => void toggleMic()}
-      title={state === 'on' ? 'Wyłącz mikrofon' : 'Włącz mikrofon'}
-      aria-label={state === 'on' ? 'Wyłącz mikrofon' : 'Włącz mikrofon'}
-      style={{ position: 'relative', overflow: 'hidden' }}
-    >
-      <span className="led" />
+    <button className={`mic-chip ${cls} ${compact ? 'icon-only' : ''}`} onClick={() => void toggleMic()} title={title} aria-label={title}>
+      <span className={`led ${led}`} />
       <Icon name={state === 'on' ? 'mic' : 'micOff'} />
       {!compact && <span>{label}</span>}
-      {compact && <span className="hide-narrow">{label}</span>}
-      {state === 'on' && (
-        <i
-          ref={meter}
-          style={{
-            position: 'absolute',
-            left: 0,
-            bottom: 0,
-            height: 3,
-            width: '100%',
-            transformOrigin: 'left',
-            transform: 'scaleX(0)',
-            background: 'linear-gradient(90deg, var(--teal), var(--star), var(--bad))',
-          }}
-        />
-      )}
+      {state === 'on' && <i ref={meter} className="mic-meter" />}
     </button>
   );
 }

@@ -1,305 +1,275 @@
-/* ───────── szczegóły wykonania (ResultsDetails) ───────── */
+/* ───────── analiza wykonania ───────── */
 .rd-summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.6rem;
   min-width: 0;
-  min-height: 40px;
-}
-
-.rd-cap {
-  flex: none;
-  color: var(--muted);
-  font-size: 0.8rem;
 }
 
 .rd-strip {
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
   flex: 1;
   min-width: 0;
-  height: 20px;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg2);
-  overflow: hidden;
+  height: 1.3rem;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: var(--bw) solid var(--ink);
+  background: var(--paper-hi);
 }
 
 .rd-cell {
   flex: 1 1 0;
   min-width: 2px;
-  max-width: 30px;
-  border-radius: 3px;
-  background: var(--surface3);
+  animation: cell-in 0.3s var(--ease) both;
+  animation-delay: calc(0.2s + var(--i, 0) * 18ms);
 }
 
 .rd-ok {
-  background: var(--ok);
+  background: var(--leaf);
 }
 
 .rd-good {
-  background: var(--star);
+  background: var(--leaf-lt);
 }
 
 .rd-warn {
-  background: #f59e42;
+  background: var(--pine);
 }
 
 .rd-bad {
-  background: var(--bad);
+  background: var(--tomato);
 }
 
 .rd-more {
   flex: none;
-  height: 40px;
-  padding: 0 12px;
-  font-size: 0.85rem;
 }
 
-/* ───────── pełnoekranowy arkusz ───────── */
-.rd-sheet {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  align-items: stretch;
-  justify-content: center;
-  padding: calc(10px + var(--safe-t)) calc(10px + var(--safe-r)) calc(10px + var(--safe-b)) calc(10px + var(--safe-l));
-  background: rgba(8, 10, 22, 0.78);
-  backdrop-filter: blur(8px);
+/* okno szczegółów */
+.rd-sheet.dialog {
+  width: min(40rem, 100%);
+  gap: 0.5rem;
 }
 
 .rd-panel {
-  display: flex;
-  flex-direction: column;
-  width: min(720px, 100%);
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  min-height: 12rem;
+  padding: 0.75rem;
 }
 
-.rd-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px 10px 18px;
-  border-bottom: 1px solid var(--line);
-}
-
-.rd-head h2 {
-  font-size: 1.1rem;
-}
-
-.rd-body {
+.rd-pane {
   flex: 1;
   min-height: 0;
-  overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 14px 18px 18px;
+  gap: 0.6rem;
+  animation: item-in 0.28s var(--ease) both;
 }
 
-.rd-sec h3 {
-  margin-bottom: 8px;
-  color: var(--faint);
-  font-size: 0.76rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
-/* pasek taktów z numerami */
 .rd-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  overflow-x: auto;
-  padding-bottom: 2px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--surface3) transparent;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(1.75rem, 1fr));
+  gap: 3px;
+}
+
+.rd-bars.dense {
+  grid-template-columns: repeat(auto-fill, minmax(0.85rem, 1fr));
 }
 
 .rd-bar {
+  height: 1.75rem;
   display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
   align-items: center;
-  gap: 3px;
-  min-width: 22px;
+  justify-content: center;
+  border: 1.5px solid var(--ink);
+  animation: cell-in 0.3s var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 12ms);
 }
 
-.rd-bar-cell {
-  display: block;
-  width: 100%;
-  min-width: 20px;
-  height: 26px;
-  border-radius: 4px;
+.rd-bars.dense .rd-bar {
+  height: 0.85rem;
 }
 
-.rd-bar-num {
-  color: var(--muted);
-  font-size: 0.68rem;
-  font-variant-numeric: tabular-nums;
+.rd-bar b {
+  font-family: var(--f-pixel);
+  font-weight: 400;
+  font-size: 0.72rem;
+}
+
+.rd-bar.rd-ok b,
+.rd-bar.rd-bad b {
+  color: var(--paper-hi);
 }
 
 .rd-legend {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  margin-top: 8px;
-  color: var(--faint);
-  font-size: 0.72rem;
+  gap: 0.9rem;
+  font-family: var(--f-pixel);
+  font-size: 0.8rem;
+  color: var(--ink-2);
 }
 
 .rd-legend span {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0.3rem;
 }
 
 .rd-dot {
   display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 1.5px solid var(--ink);
 }
 
-/* wskaźnik tempa */
+/* wskaźnik tempa: skala z kreskami jak na przyrządzie */
+.rd-timing {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
 .rd-gauge {
   position: relative;
-  height: 12px;
-  margin: 8px 0 4px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--bad), var(--star) 28%, var(--ok) 50%, var(--star) 72%, var(--bad));
+  height: 1.7rem;
+  border: var(--bw) solid var(--ink);
+  background:
+    repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), rgba(43, 29, 20, 0.35) calc(10% - 1px) 10%),
+    var(--paper-hi);
 }
 
 .rd-gauge-band {
   position: absolute;
-  top: -2px;
-  height: 16px;
-  border: 1px solid rgba(238, 240, 255, 0.4);
-  border-radius: 999px;
-  background: rgba(238, 240, 255, 0.22);
+  top: 0.3rem;
+  bottom: 0.3rem;
+  background: var(--sea-lt);
+  border: 1.5px solid var(--ink);
 }
 
 .rd-gauge-zero {
   position: absolute;
-  top: -4px;
+  top: 0;
+  bottom: 0;
   left: 50%;
-  width: 1px;
-  height: 20px;
-  background: rgba(255, 255, 255, 0.5);
+  width: var(--bw);
+  margin-left: calc(var(--bw) / -2);
+  background: var(--ink);
 }
 
 .rd-gauge-mark {
   position: absolute;
-  top: -5px;
-  width: 4px;
-  height: 22px;
-  border-radius: 2px;
-  background: var(--text);
-  box-shadow: 0 0 0 2px rgba(13, 16, 32, 0.55);
-  transform: translateX(-2px);
+  top: -0.45rem;
+  bottom: -0.45rem;
+  width: 0.55rem;
+  margin-left: -0.275rem;
+  background: var(--pine);
+  border: var(--bw) solid var(--ink);
+  animation: mark-in 0.6s var(--spring) both;
 }
 
 .rd-gauge-labels {
   display: flex;
   justify-content: space-between;
-  color: var(--faint);
-  font-size: 0.68rem;
+  font-family: var(--f-pixel);
+  font-size: 0.78rem;
+  color: var(--ink-2);
 }
 
 .rd-timing-main {
-  margin-top: 6px;
-  font-size: 0.92rem;
+  font-size: 0.95rem;
 }
 
 .rd-timing-main b {
-  color: var(--text);
+  font-family: var(--f-pixel);
+  font-weight: 400;
+  font-size: 1.2rem;
 }
 
 .rd-timing-sub {
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
+  color: var(--ink-2);
 }
 
-/* trudne dźwięki i wskazówki */
 .rd-troubles {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
   list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
 }
 
 .rd-troubles li {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--bg2);
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0.55rem;
+  border: var(--bw) solid var(--ink);
+  background: var(--paper-hi);
 }
 
 .rd-trouble-name {
-  font-weight: 700;
+  flex: none;
+  min-width: 2.6rem;
+  padding: 0.15rem 0.4rem;
+  background: var(--ink);
+  color: var(--pine);
+  font-family: var(--f-pixel);
+  font-size: 1.05rem;
+  text-align: center;
 }
 
 .rd-trouble-meta {
-  color: var(--muted);
   font-size: 0.78rem;
-  text-align: right;
+  color: var(--ink-2);
 }
 
 .rd-tips {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding-left: 18px;
-  color: var(--muted);
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
   font-size: 0.86rem;
 }
 
-.rd-tips li::marker {
-  color: var(--accent);
+.rd-tips li {
+  position: relative;
+  padding-left: 1.2rem;
 }
 
-.rd-empty {
-  color: var(--muted);
-  font-size: 0.86rem;
+.rd-tips li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.35em;
+  width: 0.55rem;
+  height: 0.55rem;
+  background: var(--pine);
+  border: 1.5px solid var(--ink);
 }
 
 .rd-foot {
-  flex: none;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  padding: 10px 18px;
-  border-top: 1px solid var(--line);
+  gap: 0.7rem;
+  flex-wrap: wrap;
 }
 
-@media (max-width: 480px) {
-  .rd-body {
-    padding: 12px 14px 14px;
-  }
+.rd-foot-text {
+  font-family: var(--f-pixel);
+  font-size: 0.85rem;
+  color: var(--ink-2);
+}
 
-  .rd-foot {
-    padding: 10px 14px;
+@keyframes cell-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.2);
   }
+}
 
-  .rd-foot .btn {
-    width: 100%;
+@keyframes mark-in {
+  from {
+    left: 50%;
+    opacity: 0;
   }
 }

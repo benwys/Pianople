@@ -97,8 +97,8 @@ function afterRecord(p: Progress, patch: Partial<Progress>, entry: SessionEntry)
   const unlocked = pendingAchievements(merged);
   const achievements = { ...(p.achievements ?? {}) };
   for (const a of unlocked) achievements[a.id] = entry.t;
-  if (unlocked.length === 1) toast(`Nowa odznaka: ${unlocked[0].title}`);
-  else if (unlocked.length > 1) toast(`Nowe odznaki: ${unlocked.length}`);
+  if (unlocked.length === 1) toast(`Nowa odznaka: ${unlocked[0].title}`, 4200, 'happy');
+  else if (unlocked.length > 1) toast(`Nowe odznaki: ${unlocked.length}`, 4200, 'happy');
   return { ...patch, history, achievements };
 }
 

@@ -1,64 +1,53 @@
-/* Import MIDI — okno, ścieżki, podgląd. */
-.overlay.mi-overlay {
-  padding: calc(14px + var(--safe-t)) calc(14px + var(--safe-r)) calc(14px + var(--safe-b)) calc(14px + var(--safe-l));
-}
+/* Import MIDI — dwukolumnowe okno: plik i ścieżki po lewej, ustawienia i podgląd po prawej. */
 
-.dialog.wide.mi-dialog {
-  height: min(100%, 640px);
+.mi-dialog {
+  width: min(56rem, 100%);
+  height: min(100%, 22rem);
   max-height: 100%;
   overflow: hidden;
-  align-items: stretch;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 12px;
+  gap: 0.45rem;
+  padding: 0.55rem 0.6rem 0.6rem;
 }
 
-.mi-head {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.mi-head h2 {
-  flex: 1;
+.mi-dialog > .win-bar {
+  margin: -0.55rem -0.6rem 0;
+  padding: 0.2rem 0.35rem;
 }
 
 .mi-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 16px;
-  min-height: 0;
-  min-width: 0;
+  gap: 0.7rem;
 }
 
-.mi-pane {
-  min-height: 0;
+.mi-left,
+.mi-right {
   min-width: 0;
-  overflow: auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding-right: 4px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--surface3) transparent;
+  gap: 0.3rem;
 }
 
-.mi-pane > * {
-  flex-shrink: 0;
+.mi-right {
+  gap: 0.35rem;
 }
 
-.mi-foot {
-  grid-column: 1 / -1;
+/* ───────── plik i ścieżki ───────── */
+.mi-file-row {
+  flex: none;
+  min-width: 0;
   display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 .mi-file {
   position: relative;
-  align-self: flex-start;
+  flex: none;
   overflow: hidden;
 }
 
@@ -72,181 +61,410 @@
 }
 
 .mi-file-name {
-  color: var(--muted);
-  font-size: 0.82rem;
-  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.76rem;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.mi-label {
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--faint);
+.mi-loading {
+  flex: none;
+  font-size: 0.76rem;
+  color: var(--ink-2);
+}
+
+.mi-tracks-head {
+  flex: none;
+  min-height: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.mi-count {
+  height: auto;
+  padding: 0.08em 0.4em 0.12em;
+  font-size: 0.62rem;
 }
 
 .mi-tracks {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0.3rem;
+  overflow: hidden;
+}
+
+.mi-track-toggle .tgl-text {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .mi-track {
+  flex: 1 1 2.2rem;
+  min-width: 0;
+  min-height: var(--ctl-sm);
+  max-height: 3.2rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas:
-    'check hand'
-    'info info';
   align-items: center;
-  gap: 4px 10px;
-  padding: 8px 10px;
-  background: var(--bg2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  gap: 0.35rem;
+  padding: 0.12rem 0.3rem;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+  overflow: hidden;
+  transition: background-color 0.16s;
 }
 
 .mi-track.on {
-  background: var(--surface2);
-  border-color: var(--accent);
+  background: var(--pine-lt);
 }
 
-.mi-check {
-  grid-area: check;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 40px;
+.mi-track-toggle {
   min-width: 0;
-  cursor: pointer;
+  min-height: var(--ctl-sm);
+  gap: 0.35em;
+  font-size: 0.74rem;
 }
 
-.mi-check input {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  accent-color: var(--accent);
+.mi-track-toggle .tgl-box {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.mi-track-label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+  line-height: 1.1;
 }
 
 .mi-track-name {
-  font-weight: 600;
-  font-size: 0.9rem;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .mi-track-info {
-  grid-area: info;
-  color: var(--muted);
-  font-size: 0.78rem;
+  display: block;
+  min-width: 0;
+  font-family: var(--f-text);
+  font-size: 0.62rem;
+  font-weight: 400;
+  line-height: 1.15;
+  text-transform: none;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mi-hand {
-  grid-area: hand;
-  min-height: 40px;
+  flex: none;
 }
 
+.mi-placeholder {
+  margin: auto;
+  font-size: 0.76rem;
+  text-align: center;
+  color: var(--ink-3);
+}
+
+.mi-pager {
+  min-height: var(--ctl-sm);
+}
+
+/* ───────── ustawienia i podgląd ───────── */
 .mi-field {
+  flex: none;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0.08rem;
+}
+
+.mi-field > .label {
+  font-size: 0.7rem;
+  line-height: 1.05;
+}
+
+.mi-field .stepper {
+  align-self: flex-start;
 }
 
 .mi-input {
   width: 100%;
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--bg2);
-  color: var(--text);
-  outline: none;
-}
-
-.mi-input:focus {
-  border-color: var(--accent);
-}
-
-.mi-select {
-  width: 100%;
-  min-height: 40px;
-}
-
-.mi-field input[type='range'] {
-  width: 100%;
-}
-
-.mi-preview {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  background: var(--bg2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-}
-
-.mi-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  color: var(--muted);
-  font-size: 0.82rem;
-}
-
-.mi-stats b,
-.mi-line b {
-  color: var(--text);
-}
-
-.mi-line {
-  color: var(--muted);
-  font-size: 0.82rem;
-}
-
-.mi-error {
-  margin: 0;
-  padding: 6px 9px;
-  border-radius: 8px;
-  background: rgba(239, 83, 80, 0.12);
-  color: var(--bad);
-  font-size: 0.82rem;
-  overflow-wrap: anywhere;
-}
-
-.mi-warning {
-  margin: 0;
-  color: var(--star);
+  height: var(--ctl-sm);
+  padding: 0 0.55em;
   font-size: 0.8rem;
 }
 
-.mi-user-card {
-  position: relative;
+.mi-field .stepper,
+.mi-field .seg {
   min-width: 0;
 }
 
-.mi-user-card .song-card {
-  width: 100%;
-  height: 100%;
-  padding-right: 48px;
+.mi-hint {
+  display: none;
+  font-size: 0.66rem;
+  line-height: 1.2;
+  color: var(--ink-2);
 }
 
-.mi-delete {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 1;
-  background: var(--surface2);
+.mi-preview {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.3rem 0.4rem;
+  overflow: hidden;
 }
 
-@media (max-width: 720px) {
-  .mi-body {
-    grid-template-columns: minmax(0, 1fr);
-    overflow-y: auto;
+.mi-preview-head {
+  display: none;
+  flex: none;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.mi-grid-tag {
+  height: auto;
+  padding: 0.08em 0.38em 0.12em;
+  font-size: 0.62rem;
+}
+
+.mi-kv {
+  flex: 0 0 auto;
+  min-height: 0;
+  margin: 0;
+  align-content: start;
+  gap: 0.05rem 0.45rem;
+  font-size: 0.7rem;
+  overflow: hidden;
+}
+
+.mi-kv dt {
+  font-size: 0.64rem;
+}
+
+.mi-kv dd {
+  min-width: 0;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mi-sub {
+  flex: none;
+  font-size: 0.64rem;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mi-warnings {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.mi-warning {
+  height: auto;
+  max-width: 100%;
+  padding: 0.1em 0.4em 0.14em;
+  font-size: 0.62rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mi-error {
+  flex: none;
+  max-width: 100%;
+  height: auto;
+  padding: 0.14em 0.45em 0.18em;
+  font-size: 0.66rem;
+  line-height: 1.2;
+  white-space: normal;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* ───────── stopka ───────── */
+.mi-foot {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.mi-foot-note {
+  min-width: 0;
+  margin-right: auto;
+  font-size: 0.68rem;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ───────── laptop ───────── */
+@media (min-width: 1100px) and (min-height: 680px) {
+  .mi-dialog {
+    width: min(60rem, 100%);
+    height: min(100%, 34rem);
+    gap: 0.7rem;
+    padding: 1rem 1.1rem 1.1rem;
   }
 
-  .mi-pane {
-    overflow: visible;
-    padding-right: 0;
+  .mi-dialog > .win-bar {
+    margin: -1rem -1.1rem 0;
+    padding: 0.5rem 0.6rem;
+  }
+
+  .mi-body {
+    gap: 1rem;
+  }
+
+  .mi-left {
+    gap: 0.4rem;
+  }
+
+  .mi-right {
+    gap: 0.55rem;
+  }
+
+  .mi-file-name {
+    font-size: 0.84rem;
+  }
+
+  .mi-preview-head {
+    display: flex;
+  }
+
+  .mi-tracks-head {
+    min-height: 1.3rem;
+  }
+
+  .mi-track {
+    flex-basis: 2.6rem;
+    max-height: 3.4rem;
+    padding: 0.18rem 0.45rem;
+  }
+
+  .mi-track-toggle {
+    font-size: 0.82rem;
+  }
+
+  .mi-track-toggle .tgl-box {
+    width: 1.4rem;
+    height: 1.4rem;
+  }
+
+  .mi-track-info {
+    font-size: 0.68rem;
+  }
+
+  .mi-input {
+    height: var(--ctl);
+    font-size: 0.92rem;
+  }
+
+  .mi-field > .label {
+    font-size: 0.82rem;
+    line-height: 1.15;
+  }
+
+  .mi-hint {
+    display: block;
+    font-size: 0.72rem;
+  }
+
+  .mi-preview {
+    gap: 0.3rem;
+    padding: 0.5rem 0.6rem;
+  }
+
+  .mi-kv {
+    font-size: 0.8rem;
+  }
+
+  .mi-kv dt {
+    font-size: 0.72rem;
+  }
+
+  .mi-kv dd {
+    font-size: 0.82rem;
+  }
+
+  .mi-sub {
+    font-size: 0.74rem;
+  }
+
+  .mi-warning {
+    font-size: 0.7rem;
+  }
+
+  .mi-error {
+    font-size: 0.74rem;
+  }
+
+  .mi-foot-note {
+    font-size: 0.76rem;
+  }
+}
+
+/* ───────── niskie ekrany ───────── */
+@media (max-height: 430px) {
+  .mi-dialog {
+    gap: 0.35rem;
+    padding: 0.42rem 0.48rem 0.48rem;
+  }
+
+  .mi-dialog > .win-bar {
+    margin: -0.42rem -0.48rem 0;
+    padding: 0.12rem 0.28rem;
+  }
+
+  .mi-left {
+    gap: 0.24rem;
+  }
+
+  .mi-right {
+    gap: 0.3rem;
+  }
+
+  .mi-hint,
+  .mi-foot-note {
+    display: none;
+  }
+
+  .mi-preview {
+    gap: 0.14rem;
+    padding: 0.24rem 0.32rem;
+  }
+
+  .mi-kv dd {
+    font-size: 0.68rem;
+  }
+
+  .mi-sub {
+    font-size: 0.6rem;
   }
 }

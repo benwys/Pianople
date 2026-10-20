@@ -1,5 +1,6 @@
 import type { Grade, NoteMark } from '../../engine/ExerciseEngine';
 import type { Hand, HandSelection, NoteEvent } from '../../music/types';
+import { PAL } from '../theme';
 
 /** Czas życia efektu trafienia (s). */
 export const HIT_FX_LIFE = 0.5;
@@ -12,15 +13,15 @@ export const POPUP_GAP = 0.15;
 /** Czas przejścia podpowiedzi pozycji ręki (s). */
 export const GUIDE_FADE = 0.28;
 
-/** Kolory ocen czasu (perfect = COLORS.ok, good = teal, ok = COLORS.free). */
+/** Kolory ocen czasu: idealnie = liść, dobrze = morze, blisko = ciemny ananas. */
 export const FX_COLORS: Record<Grade, string> = {
-  perfect: '#66bb6a',
-  good: '#3fd0b0',
-  ok: '#ffd54f',
+  perfect: PAL.leaf,
+  good: PAL.sea,
+  ok: PAL.pineDk,
 };
 
-/** Wyblakła czerwień dla nietrafionych nut. */
-export const MISS_COLOR = '#9a7378';
+/** Wyblakły pomidor dla nietrafionych nut. */
+export const MISS_COLOR = PAL.tomatoLt;
 
 export interface TimingPopup {
   text: string;

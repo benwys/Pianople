@@ -32,7 +32,7 @@ export const ADVANCED_STAGES: StageDef[] = [
     title: 'Tonacje molowe',
     subtitle: 'a-moll, krzyżyki i Greensleeves',
     goal: 'Poznasz dźwięki a-moll, podwyższony Gis i zagrasz Greensleeves obiema rękami.',
-    color: '#d4e157',
+    color: '#e9a36f',
     lessons: [
       {
         id: 's9-1',
@@ -149,7 +149,7 @@ export const ADVANCED_STAGES: StageDef[] = [
     title: 'Harmonia: progresja akordów',
     subtitle: 'Kanon: I–V–vi–iii–IV–I–IV–V',
     goal: 'Usłyszysz powtarzalną progresję I–V–vi–iii–IV–I–IV–V i zagrasz melodię Kanonu nad basem ostinato.',
-    color: '#26c6da',
+    color: '#ec8f78',
     lessons: [
       {
         id: 's10-1',
@@ -247,7 +247,7 @@ export const ADVANCED_STAGES: StageDef[] = [
     title: 'Akordy łamane i szesnastki',
     subtitle: 'Preludium C-dur: drobne nuty i dwa głosy',
     goal: 'Opanujesz równy wzór rozłożonego akordu i trzymane dźwięki lewej ręki w Preludium C-dur.',
-    color: '#ffd54f',
+    color: '#e6cf6a',
     lessons: [
       {
         id: 's11-1',
@@ -329,7 +329,7 @@ export const ADVANCED_STAGES: StageDef[] = [
     title: 'Przekładanie rąk i metrum 3/8',
     subtitle: 'Dla Elizy: chromatyka i przedtakt',
     goal: 'Nauczysz się liczyć w 3/8, zagrasz chromatyczne E–Dis i przekażesz melodię między rękami w utworze Dla Elizy.',
-    color: '#8d6e63',
+    color: '#c9b28a',
     lessons: [
       {
         id: 's12-1',

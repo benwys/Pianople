@@ -11,13 +11,14 @@ import { practiceStore, type SavedPractice } from '../store/practice';
 import { settingsStore } from '../store/settings';
 import { useStore } from '../store/store';
 import { Icon, Stars } from './Icons';
+import { Group, Mascot, Seg, Sheet, Stepper, Toggle, type Mood } from './kit';
 import { MicChip } from './MicChip';
 import { ResultsDetails } from './ResultsDetails';
 import { COLORS, drawPiano, hitTest, layoutKeys, type KeyLayout, type Target } from './render/piano';
 import { computeAccidentals, drawStaff } from './render/staff';
 import { useWakeLock } from './hooks';
 import { toast } from './toast';
-import './practice.css';
+import './player.css';
 
 export type ViewMode = 'falling' | 'staff';
 
@@ -411,6 +412,7 @@ export function PlayerView(props: PlayerProps) {
     const onKey = (ev: KeyboardEvent) => {
       const t = ev.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (t?.tagName === 'BUTTON' && (ev.code === 'Space' || ev.key === ' ')) return;
       const ph = phaseRef.current;
       if (ev.code === 'Space' || ev.key === ' ') {
         if (ph !== 'play' && ph !== 'paused') return;
@@ -691,203 +693,230 @@ export function PlayerView(props: PlayerProps) {
   const practiceDone = loopInfo !== null || (session.practiceRun && phase === 'done');
   const canNext = !practiceDone && !!props.next && !!result && result.stars >= 1;
   const resultEngine = resultEngineRef.current;
+  const auto = autoRef.current.on;
+  const outcome: Outcome = auto
+    ? 'demo'
+    : loopInfo
+      ? 'loop'
+      : practiceDone
+        ? session.fragment
+          ? 'fragment'
+          : 'loop'
+        : result && result.stars >= 1
+          ? result.stars === 3
+            ? 'great'
+            : 'pass'
+          : 'fail';
+  const doneText =
+    outcome === 'demo' && result
+      ? `Syntezator zagrał utwór, a detektor rozpoznał ${result.hits} z ${result.total} dźwięków. Pokaz nie zapisuje wyniku — teraz Twoja kolej!`
+      : outcome === 'loop'
+        ? loopInfo
+          ? 'Pętla zakończona. Widzisz ostatnie przejście — gwiazdki się nie zapisują, czas ćwiczeń tak.'
+          : 'Przerwana pętla nie zapisuje gwiazdek — liczy się czas ćwiczeń.'
+        : outcome === 'fragment'
+          ? 'Fragment nie zapisuje gwiazdek ani postępu utworu — liczy się czas ćwiczeń. Zagraj całość, gdy będziesz gotowy.'
+          : outcome === 'fail'
+            ? 'Do zaliczenia potrzeba co najmniej 70% skuteczności. Spróbuj wolniej albo w trybie „Czekaj na mnie”.'
+            : 'Ćwiczenie zaliczone. Idź dalej albo powtórz dla lepszego wyniku.';
+  const playing = phase === 'play' || phase === 'paused';
 
   return (
     <div className="player">
-      <div className="bar">
-        <button className="icon-btn" onClick={props.onExit} aria-label="Wróć">
+      <header className="pl-bar">
+        <button className="icon-btn" onClick={props.onExit} aria-label="Wróć" title="Wróć">
           <Icon name="back" />
         </button>
-        <div className="titles">
+        <div className="pl-titles">
           <h1>{props.title}</h1>
-          {props.subtitle && <div className="sub hide-short">{props.subtitle}</div>}
+          {props.subtitle && <div className="sub">{props.subtitle}</div>}
         </div>
-        {(phase === 'play' || phase === 'paused') && (
-          <>
-            <button className="icon-btn" onClick={togglePause} aria-label={phase === 'play' ? 'Pauza' : 'Wznów'}>
+        {playing && (
+          <div className="pl-transport">
+            <button
+              className={`icon-btn ${phase === 'paused' ? 'on' : ''}`}
+              onClick={togglePause}
+              aria-label={phase === 'play' ? 'Pauza' : 'Wznów'}
+              title={phase === 'play' ? 'Pauza (spacja)' : 'Wznów (spacja)'}
+            >
               <Icon name={phase === 'play' ? 'pause' : 'play'} />
             </button>
-            <button className="icon-btn" onClick={() => void startPlay(autoRef.current.on)} aria-label="Od początku">
+            <button className="icon-btn" onClick={() => void startPlay(autoRef.current.on)} aria-label="Od początku" title="Od początku">
               <Icon name="restart" />
             </button>
-          </>
+          </div>
         )}
         {phase === 'listen' && (
-          <button className="btn" onClick={stopToIntro}>
+          <button className="btn sm" onClick={stopToIntro}>
             <Icon name="close" /> Stop
           </button>
         )}
+        <Seg
+          size="sm"
+          className="pl-view"
+          label="Widok nut"
+          value={cfg.view}
+          onChange={(v) => set({ view: v })}
+          options={[
+            { v: 'falling', label: '', icon: 'falling', title: 'Spadające nuty' },
+            { v: 'staff', label: '', icon: 'staff', title: 'Pięciolinia' },
+          ]}
+        />
         <button
-          className={`icon-btn ${cfg.view === 'staff' ? 'active' : ''}`}
-          onClick={() => set({ view: cfg.view === 'staff' ? 'falling' : 'staff' })}
-          aria-label="Przełącz widok nut"
-          title={cfg.view === 'staff' ? 'Widok: pięciolinia' : 'Widok: spadające nuty'}
-        >
-          <Icon name={cfg.view === 'staff' ? 'notes' : 'falling'} />
-        </button>
-        <button
-          className={`icon-btn hide-narrow ${cfg.labels ? 'active' : ''}`}
+          className={`icon-btn pl-labels ${cfg.labels ? 'on' : ''}`}
           onClick={() => set({ labels: !cfg.labels })}
           aria-label="Nazwy dźwięków"
+          aria-pressed={cfg.labels}
           title="Nazwy dźwięków"
         >
-          <span style={{ fontWeight: 800, fontSize: 13 }}>C D</span>
+          C D
         </button>
         <button
-          className={`icon-btn ${settings.metronome ? 'active' : ''}`}
+          className={`icon-btn ${settings.metronome ? 'on' : ''}`}
           onClick={() => settingsStore.set({ metronome: !settings.metronome })}
           aria-label="Metronom"
+          aria-pressed={settings.metronome}
           title="Metronom (tryb w tempie)"
         >
           <Icon name="metronome" />
         </button>
         <MicChip compact />
-      </div>
+      </header>
 
-      <div className="stage-area" ref={wrapRef}>
+      <div className={`pl-stage view-${cfg.view}`} ref={wrapRef}>
         <canvas ref={canvasRef} />
-        <div className="progress">
-          <i style={{ width: `${hud.progress * 100}%` }} />
+        <div className="pl-progress" aria-hidden="true">
+          <i style={{ transform: `scaleX(${hud.progress})` }} />
         </div>
-        {(phase === 'play' || phase === 'paused') && (
-          <div className="hud pr-hud">
+        {playing && (
+          <div className="pl-hud">
             {(session.fragment || session.active) && (
-              <span className="pill">
+              <span className="pl-pill">
+                <Icon name="loop" />
                 {session.fragment ? `Takty ${session.from}–${session.to}` : 'Cały utwór'}
-                {session.active ? ` · pętla ${session.pass}` : ''}
-                {` · ${Math.round(hud.accuracy * 100)} %`}
+                {session.active ? ` · ${session.pass}.` : ''}
               </span>
             )}
-            {session.active && session.accel && <span className="pill">tempo {Math.round(session.tempo * 100)} %</span>}
-            {passMsg && <span className="pill ok">{passMsg}</span>}
+            {session.active && session.accel && (
+              <span className="pl-pill">
+                <Icon name="speed" /> {Math.round(session.tempo * 100)}%
+              </span>
+            )}
+            {cfg.mode === 'wait' ? (
+              <span className="pl-pill num">
+                {hud.hits}/{hud.total}
+              </span>
+            ) : (
+              <span className="pl-pill num">{Math.round(hud.accuracy * 100)}%</span>
+            )}
+            {hud.wrong > 0 && (
+              <span className="pl-pill bad" key={`w${hud.wrong}`}>
+                <Icon name="close" /> {hud.wrong}
+              </span>
+            )}
+            {hud.streak >= 5 && (
+              <span className="pl-pill ok">
+                <Icon name="flame" /> {hud.streak}
+              </span>
+            )}
             {session.active && (
-              <button className="btn pr-stop" onClick={endPractice}>
+              <button className="btn sm pl-endloop" onClick={endPractice}>
                 Zakończ pętlę
               </button>
             )}
-            {cfg.mode === 'wait' ? (
-              <span className="pill">
-                {hud.hits}/{hud.total}
-              </span>
-            ) : session.fragment || session.active ? null : (
-              <span className="pill">{Math.round(hud.accuracy * 100)}%</span>
-            )}
-            {hud.wrong > 0 && <span className="pill bad">✕ {hud.wrong}</span>}
-            {hud.streak >= 5 && <span className="pill ok">seria {hud.streak}</span>}
           </div>
         )}
-        {phase === 'play' && hud.count !== null && <div className="countdown">{hud.count}</div>}
+        {passMsg && (
+          <div className="pl-pass" key={passMsg} role="status">
+            {passMsg}
+          </div>
+        )}
+        {phase === 'play' && hud.count !== null && (
+          <div className="pl-count" key={hud.count} aria-live="assertive">
+            {hud.count}
+          </div>
+        )}
 
         {phase === 'paused' && (
-          <div className="overlay">
-            <div className="dialog">
-              <h2>Pauza</h2>
-              <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled />
-              {(practice.from !== session.from || practice.to !== session.to) && (
-                <p className="faint" style={{ fontSize: '0.82rem' }}>
-                  Nowy fragment zadziała po „Od początku”.
-                </p>
+          <Sheet title="Pauza" className="pl-sheet pl-pause" onClose={togglePause} dismissible={false} closeLabel="Wznów">
+            <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled />
+            {(practice.from !== session.from || practice.to !== session.to) && <p className="pl-note">Nowy fragment zadziała po „Od początku”.</p>}
+            <div className="pl-actions">
+              <button className="btn primary big" onClick={togglePause}>
+                <Icon name="play" /> Wznów
+              </button>
+              <button className="btn" onClick={() => void startPlay(autoRef.current.on)}>
+                <Icon name="restart" /> Od początku
+              </button>
+              {session.active && (
+                <button className="btn ghost" onClick={endPractice}>
+                  Zakończ pętlę
+                </button>
               )}
-              <div className="row">
-                <button className="btn primary big" onClick={togglePause}>
-                  <Icon name="play" /> Wznów
-                </button>
-                <button className="btn big" onClick={() => void startPlay(autoRef.current.on)}>
-                  <Icon name="restart" /> Od początku
-                </button>
-                {session.active && (
-                  <button className="btn ghost big" onClick={endPractice}>
-                    Zakończ pętlę
-                  </button>
-                )}
-                <button className="btn ghost big" onClick={stopToIntro}>
-                  Ustawienia
-                </button>
-              </div>
+              <button className="btn ghost" onClick={stopToIntro}>
+                <Icon name="sliders" /> Ustawienia
+              </button>
             </div>
-          </div>
+          </Sheet>
         )}
 
         {phase === 'intro' && (
-          <div className="overlay">
-            <div className="dialog wide">
-              <div className="dmain">
-                {props.intro?.badge && <span className="badge">{props.intro.badge}</span>}
-                <h2>{props.intro?.heading ?? props.title}</h2>
-                {props.intro?.text && <p className="muted">{props.intro.text}</p>}
-                {props.intro?.tips && (
-                  <ul className="tips">
-                    {props.intro.tips.map((t) => (
-                      <li key={t}>{t}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <div className="dside">
+          <Sheet className="pl-sheet pl-intro" onClose={props.onExit} dismissible={false}>
+            <div className="pl-intro-main">
+              {props.intro?.badge && <span className="badge">{props.intro.badge}</span>}
+              <h2>{props.intro?.heading ?? props.title}</h2>
+              {props.intro?.text && <p className="pl-intro-text">{props.intro.text}</p>}
+              {props.intro?.tips && props.intro.tips.length > 0 && (
+                <ul className="pl-tips">
+                  {props.intro.tips.map((t) => (
+                    <li key={t}>{t}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="pl-intro-side">
+              <Group label="Ustawienia" className="pl-setup">
                 <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled={!editable} />
-                {!hasPedagogyHands && (
-                  <p className="faint">{isFragment ? 'Ten fragment nie ma nut dla wybranej ręki.' : 'Ten utwór nie ma partii dla wybranej ręki.'}</p>
-                )}
-                <div className="row">
-                  <button className="btn primary big" onClick={() => void startPlay()} disabled={!hasPedagogyHands}>
-                    <Icon name="play" /> Start
-                  </button>
-                  <button className="btn big" onClick={() => void startListen()}>
-                    <Icon name="listen" /> Posłuchaj
-                  </button>
-                  <button className="btn ghost big" onClick={() => void startPlay(true)} disabled={!hasPedagogyHands} title="Syntezator gra, a detektor słucha i zalicza nuty — pokaz bez pianina">
-                    <Icon name="wave" /> Pokaz
-                  </button>
-                </div>
-                <p className="faint hide-short" style={{ fontSize: '0.8rem' }}>
-                  Graj na pianinie (mikrofon), na pianinie cyfrowym przez MIDI albo na klawiaturze ekranowej i komputerowej (rzędy Z–M i Q–U).
-                </p>
+              </Group>
+              {!hasPedagogyHands && (
+                <p className="pl-note bad">{isFragment ? 'Ten fragment nie ma nut dla wybranej ręki.' : 'Ten utwór nie ma partii dla wybranej ręki.'}</p>
+              )}
+              <div className="pl-actions">
+                <button className="btn primary big pl-start" onClick={() => void startPlay()} disabled={!hasPedagogyHands}>
+                  <Icon name="play" /> Start
+                </button>
+                <button className="btn" onClick={() => void startListen()} title="Posłuchaj, jak to brzmi">
+                  <Icon name="listen" /> Posłuchaj
+                </button>
+                <button
+                  className="btn ghost pl-demo"
+                  onClick={() => void startPlay(true)}
+                  disabled={!hasPedagogyHands}
+                  title="Pokaz: syntezator gra, a detektor słucha i zalicza nuty"
+                  aria-label="Pokaz bez pianina"
+                >
+                  <Icon name="wave" />
+                  <span className="pl-btn-text">Pokaz</span>
+                </button>
               </div>
             </div>
-          </div>
+          </Sheet>
         )}
 
         {phase === 'done' && result && (
-          <div className="overlay">
-            <div className="dialog">
-              <div className="row" style={{ justifyContent: 'space-between' }}>
-                <h2>
-                  {autoRef.current.on
-                    ? 'Pokaz zakończony'
-                    : loopInfo
-                    ? 'Koniec pętli'
-                    : practiceDone
-                    ? session.fragment
-                      ? 'Fragment ukończony'
-                      : 'Koniec pętli'
-                    : result.stars >= 1
-                    ? result.stars === 3
-                      ? 'Znakomicie!'
-                      : 'Brawo!'
-                    : 'Jeszcze raz?'}
-                </h2>
-                {!practiceDone && (
-                  <span className="big-stars">
-                    <Stars n={result.stars} />
-                  </span>
-                )}
-              </div>
-              <p className="muted">
-                {autoRef.current.on
-                  ? `Syntezator zagrał utwór, a detektor rozpoznał ${result.hits} z ${result.total} dźwięków. Wynik pokazu nie jest zapisywany — teraz Twoja kolej!`
-                  : loopInfo
-                  ? 'Pętla zakończona. Ostatnie przejście widzisz powyżej — wynik nie zapisuje gwiazdek, ale czas ćwiczeń tak.'
-                  : practiceDone
-                  ? session.fragment
-                    ? 'Przećwiczony fragment nie zapisuje gwiazdek ani postępu utworu — liczy się czas ćwiczeń. Powtórz cały utwór, gdy będziesz gotowy.'
-                    : 'Przerwana pętla nie zapisuje gwiazdek — liczy się czas ćwiczeń.'
-                  : result.stars >= 1
-                  ? 'Ćwiczenie zaliczone. Możesz iść dalej albo powtórzyć dla lepszego wyniku.'
-                  : 'Do zaliczenia potrzebujesz co najmniej 70% skuteczności. Spróbuj wolniej albo w trybie „czekaj na mnie”.'}
-              </p>
-              <div className="result-grid">
+          <Sheet className="pl-sheet pl-done" onClose={stopToIntro} dismissible={false}>
+            <div className="pl-done-hero">
+              <Mascot mood={DONE_MOOD[outcome]} className="pl-done-mascot" />
+              {!practiceDone && !auto && <Stars n={result.stars} pop />}
+            </div>
+            <div className="pl-done-main">
+              <h2>{DONE_TITLE[outcome]}</h2>
+              <p className="pl-done-text">{doneText}</p>
+              <div className="pl-stats">
                 <div className="stat">
-                  <b>{Math.round(result.accuracy * 100)}%</b>
+                  <b>
+                    <CountUp value={Math.round(result.accuracy * 100)} />%
+                  </b>
                   <span>skuteczność</span>
                 </div>
                 <div className="stat">
@@ -898,7 +927,7 @@ export function PlayerView(props: PlayerProps) {
                 </div>
                 <div className="stat">
                   <b>{result.wrong}</b>
-                  <span>błędne</span>
+                  <span>pomyłki</span>
                 </div>
                 <div className="stat">
                   <b>{result.mode === 'tempo' ? result.perfect : result.bestStreak}</b>
@@ -906,14 +935,14 @@ export function PlayerView(props: PlayerProps) {
                 </div>
               </div>
               {loopInfo && (
-                <div className="result-grid pr-loop-summary">
+                <div className="pl-stats pl-loop">
                   <div className="stat">
                     <b>{loopInfo.passes}</b>
                     <span>{passWord(loopInfo.passes)}</span>
                   </div>
                   <div className="stat">
                     <b>{Math.round(loopInfo.best * 100)}%</b>
-                    <span>najlepsza skuteczność</span>
+                    <span>najlepsze</span>
                   </div>
                   <div className="stat">
                     <b>{Math.round(loopInfo.tempo * 100)}%</b>
@@ -922,25 +951,55 @@ export function PlayerView(props: PlayerProps) {
                 </div>
               )}
               {resultEngine && <ResultsDetails engine={resultEngine} result={result} onPracticeBars={practiceBars} />}
-              <div className="row">
+              <div className="pl-actions">
                 {canNext && (
                   <button className="btn primary big" onClick={props.next!.go}>
-                    {props.next!.label} →
+                    {props.next!.label} <Icon name="next" />
                   </button>
                 )}
-                <button className={`btn big ${canNext ? '' : 'primary'}`} onClick={() => void startPlay()}>
+                <button className={`btn ${canNext ? '' : 'primary big'}`} onClick={() => void startPlay()}>
                   <Icon name="restart" /> Powtórz
                 </button>
-                <button className="btn ghost big" onClick={stopToIntro}>
-                  Zmień ustawienia
+                <button className="btn ghost" onClick={stopToIntro}>
+                  <Icon name="sliders" /> Ustawienia
                 </button>
               </div>
             </div>
-          </div>
+          </Sheet>
         )}
       </div>
     </div>
   );
+}
+
+type Outcome = 'demo' | 'loop' | 'fragment' | 'great' | 'pass' | 'fail';
+
+const DONE_TITLE: Record<Outcome, string> = {
+  demo: 'Pokaz zakończony',
+  loop: 'Koniec pętli',
+  fragment: 'Fragment ukończony',
+  great: 'Znakomicie!',
+  pass: 'Brawo!',
+  fail: 'Jeszcze raz?',
+};
+
+const DONE_MOOD: Record<Outcome, Mood> = { demo: 'wow', loop: 'idle', fragment: 'idle', great: 'happy', pass: 'wave', fail: 'sad' };
+
+/** Liczba „nabijana” od zera przy pojawieniu się wyniku. */
+function CountUp({ value, ms = 650 }: { value: number; ms?: number }) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    let raf = 0;
+    const t0 = performance.now();
+    const tick = () => {
+      const p = Math.min(1, (performance.now() - t0) / ms);
+      setShown(Math.round(value * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value, ms]);
+  return <>{shown}</>;
 }
 
 function Options({
@@ -965,124 +1024,90 @@ function Options({
   const whole = practice.from === bars.first && practice.to === bars.last;
   const [open, setOpen] = useState(!whole || practice.loop);
   const tempoMode = cfg.mode === 'tempo';
-  const stepFrom = (d: number) => {
-    const v = Math.max(bars.first, Math.min(bars.last, practice.from + d));
-    setPractice(v > practice.to ? { from: v, to: v } : { from: v });
-  };
-  const stepTo = (d: number) => {
-    const v = Math.max(bars.first, Math.min(bars.last, practice.to + d));
-    setPractice(v < practice.from ? { from: v, to: v } : { to: v });
-  };
   return (
-    <div className="opts">
-      <div className="opt-row">
-        <label>Tryb</label>
-        <div className="seg">
-          <button className={cfg.mode === 'wait' ? 'on' : ''} disabled={disabled} onClick={() => set({ mode: 'wait' })}>
-            Czekaj na mnie
-          </button>
-          <button className={cfg.mode === 'tempo' ? 'on' : ''} disabled={disabled} onClick={() => set({ mode: 'tempo' })}>
-            W tempie
-          </button>
-        </div>
+    <div className="pl-opts">
+      <div className="pl-opt">
+        <span className="label">Tryb</span>
+        <Seg
+          size="sm"
+          label="Tryb"
+          value={cfg.mode}
+          disabled={disabled}
+          onChange={(v) => set({ mode: v })}
+          options={[
+            { v: 'wait', label: 'Czekaj na mnie', title: 'Nuty czekają, aż zagrasz' },
+            { v: 'tempo', label: 'W tempie', title: 'Gra z metronomem, liczy się rytm' },
+          ]}
+        />
       </div>
       {hasR && hasL && (
-        <div className="opt-row">
-          <label>Ręce</label>
-          <div className="seg">
-            {HANDS.map((h) => (
-              <button key={h.v} className={cfg.hands === h.v ? 'on' : ''} disabled={disabled} onClick={() => set({ hands: h.v })}>
-                {h.label}
-              </button>
-            ))}
-          </div>
+        <div className="pl-opt">
+          <span className="label">Ręce</span>
+          <Seg size="sm" label="Ręce" value={cfg.hands} disabled={disabled} onChange={(v) => set({ hands: v })} options={HANDS.map((h) => ({ v: h.v, label: h.label }))} />
         </div>
       )}
-      <div className="opt-row">
-        <div className="pr-head">
-          <label>Tempo</label>
-          {!open && (
-            <button className="pr-link" onClick={() => setOpen(true)}>
-              {whole ? 'Ćwicz fragment' : `Takty ${practice.from}–${practice.to}`}
-              {practice.loop ? ' · pętla' : ''} ›
-            </button>
-          )}
-        </div>
-        <div className="tempo">
-          <input
-            type="range"
-            min={40}
-            max={120}
-            step={5}
-            value={Math.round(cfg.tempo * 100)}
-            disabled={disabled}
-            onChange={(e) => set({ tempo: Number(e.target.value) / 100 })}
-            aria-label="Tempo w procentach"
-          />
-          <output>{Math.round(cfg.tempo * 100)}%</output>
-        </div>
+      <div className="pl-opt">
+        <span className="label">Tempo</span>
+        <Stepper
+          size="sm"
+          value={Math.round(cfg.tempo * 100)}
+          min={40}
+          max={120}
+          step={5}
+          disabled={disabled}
+          format={(v) => `${v}%`}
+          onChange={(v) => set({ tempo: v / 100 })}
+          ariaLabel="Tempo w procentach"
+        />
       </div>
-      {open ? (
-        <>
-          <div className="opt-row">
-            <label>
-              Fragment: takty {practice.from}–{practice.to}
-            </label>
-            <div className="pr-frag-controls">
-              <div className="pr-stepper">
-                <button
-                  className="pr-step"
-                  onClick={() => stepFrom(-1)}
-                  disabled={practice.from <= bars.first}
-                  aria-label="Zmniejsz pierwszy takt fragmentu"
-                >
-                  <Icon name="minus" />
-                </button>
-                <b>{practice.from}</b>
-                <button
-                  className="pr-step"
-                  onClick={() => stepFrom(1)}
-                  disabled={practice.from >= bars.last}
-                  aria-label="Zwiększ pierwszy takt fragmentu"
-                >
-                  <Icon name="plus" />
-                </button>
-              </div>
-              <span className="pr-dash">–</span>
-              <div className="pr-stepper">
-                <button className="pr-step" onClick={() => stepTo(-1)} disabled={practice.to <= bars.first} aria-label="Zmniejsz ostatni takt fragmentu">
-                  <Icon name="minus" />
-                </button>
-                <b>{practice.to}</b>
-                <button className="pr-step" onClick={() => stepTo(1)} disabled={practice.to >= bars.last} aria-label="Zwiększ ostatni takt fragmentu">
-                  <Icon name="plus" />
-                </button>
-              </div>
-              <button className="pr-all" onClick={() => setPractice({ from: bars.first, to: bars.last })} disabled={whole}>
-                Cały utwór
+      {!open ? (
+        <button className="pl-frag-link" onClick={() => setOpen(true)}>
+          <Icon name="loop" />
+          <span>
+            {whole ? 'Ćwicz fragment' : `Takty ${practice.from}–${practice.to}`}
+            {practice.loop ? ' · pętla' : ''}
+          </span>
+          <Icon name="next" />
+        </button>
+      ) : (
+        <div className="pl-frag">
+          <div className="pl-opt">
+            <span className="label">Takty</span>
+            <div className="pl-frag-steps">
+              <Stepper
+                size="sm"
+                value={practice.from}
+                min={bars.first}
+                max={bars.last}
+                onChange={(v) => setPractice(v > practice.to ? { from: v, to: v } : { from: v })}
+                ariaLabel="Pierwszy takt fragmentu"
+              />
+              <span className="pl-dash">–</span>
+              <Stepper
+                size="sm"
+                value={practice.to}
+                min={bars.first}
+                max={bars.last}
+                onChange={(v) => setPractice(v < practice.from ? { from: v, to: v } : { to: v })}
+                ariaLabel="Ostatni takt fragmentu"
+              />
+              <button className="btn sm ghost" onClick={() => setPractice({ from: bars.first, to: bars.last })} disabled={whole} title="Cały utwór">
+                Całość
               </button>
             </div>
           </div>
-          <div className="pr-toggles">
-            <button className="pr-toggle" role="switch" aria-checked={practice.loop} aria-label="Powtarzaj w pętli" onClick={() => setPractice({ loop: !practice.loop })}>
-              <span>Powtarzaj w pętli</span>
-              <span className={`switch ${practice.loop ? 'on' : ''}`} />
-            </button>
-            <button
-              className="pr-toggle"
-              role="switch"
-              aria-checked={practice.accel}
-              aria-label="Przyspieszaj po każdym przejściu"
+          <div className="pl-frag-toggles">
+            <Toggle on={practice.loop} onChange={(v) => setPractice({ loop: v })} label="Pętla" title="Powtarzaj fragment w kółko" />
+            <Toggle
+              on={practice.accel}
+              onChange={(v) => setPractice({ accel: v })}
+              label="Przyspieszaj"
               disabled={!tempoMode}
-              title={tempoMode ? 'Dostępne w trybie „W tempie”' : 'Przyspieszanie działa tylko w trybie „W tempie”'}
-              onClick={() => setPractice({ accel: !practice.accel })}
-            >
-              <span>Przyspieszaj</span>
-              <span className={`switch ${practice.accel ? 'on' : ''}`} />
-            </button>
+              title={tempoMode ? 'Po przejściu z ≥90% tempo rośnie o 5 punktów' : 'Przyspieszanie działa w trybie „W tempie”'}
+            />
           </div>
-        </>
-      ) : null}
+        </div>
+      )}
     </div>
   );
 }

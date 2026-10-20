@@ -7,8 +7,9 @@ import { go, goUp } from '../../router';
 import { recordSong } from '../../store/progress';
 import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
+import { Empty, TopBar } from '../kit';
 import { PlayerView } from '../PlayerView';
-import { formatDuration } from './LibraryScreen';
+import { formatDuration } from '../format';
 
 export function SongScreen({ id }: { id: string }) {
   const settings = useStore(settingsStore);
@@ -17,10 +18,14 @@ export function SongScreen({ id }: { id: string }) {
   if (!def || !song) {
     return (
       <div className="screen">
-        <p>Nie znaleziono utworu.</p>
-        <button className="btn" onClick={() => go('/biblioteka')}>
-          Biblioteka
-        </button>
+        <TopBar title="Utwór" onBack={() => goUp('/biblioteka')} />
+        <div className="body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Empty mood="sad" title="Nie znaleziono utworu">
+            <button className="btn primary" style={{ marginTop: '0.6rem' }} onClick={() => go('/biblioteka')}>
+              Biblioteka
+            </button>
+          </Empty>
+        </div>
       </div>
     );
   }
