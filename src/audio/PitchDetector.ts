@@ -1,0 +1,963 @@
+import { RealFFT, hann } from './fft';
+
+/**
+ * Polifoniczny detektor dźwięków pianina.
+ * Widmo z dwóch okien (≈85 ms i ≈170 ms) → piki z interpolacją → sumowanie harmonicznych
+ * z modelem nieharmoniczności strun → iteracyjny wybór dźwięków z odejmowaniem wygładzonej
+ * obwiedni → śledzenie w czasie (onset, offset, ponowne uderzenie). Oczekiwane dźwięki
+ * (z nut ćwiczenia) mają niższe progi — to „score-informed” detekcja jak w aplikacjach do nauki.
+ */
+
+export interface DetectorOptions {
+  sampleRate: number;
+  a4?: number;
+  minMidi?: number;
+  maxMidi?: number;
+  /** 0..1, domyślnie 0.5. Wyżej = czulej. */
+  sensitivity?: number;
+  maxPolyphony?: number;
+}
+
+export interface DetectorEvent {
+  type: 'on' | 'off';
+  midi: number;
+  time: number;
+  velocity: number;
+  /** Która reguła włączyła dźwięk (diagnostyka). */
+  why?: 'new' | 'again' | 'restrike' | 'masked';
+}
+
+export interface DetectorFrame {
+  time: number;
+  active: number[];
+  levelDb: number;
+  events: DetectorEvent[];
+  pitch: { midi: number; cents: number; freq: number } | null;
+}
+
+interface Peak {
+  f: number;
+  a: number;
+  r: number;
+  snr: number;
+}
+
+const LOG_EPS = 1e-12;
+
+function pow2Near(x: number): number {
+  return Math.pow(2, Math.round(Math.log2(x)));
+}
+
+class Spectrum {
+  readonly n: number;
+  readonly binHz: number;
+  readonly fMax: number;
+  private readonly fft: RealFFT;
+  private readonly win: Float64Array;
+  private readonly frame: Float64Array;
+  readonly mag: Float64Array;
+  private readonly pow: Float64Array;
+  private readonly minPow: Float64Array;
+  private readonly floor: Float64Array;
+  private readonly kMin: number;
+  private readonly kMax: number;
+  private readonly scale: number;
+  private frames = 0;
+  private readonly block = 24;
+  private readonly medians: Float64Array;
+  private readonly scratch: Float64Array;
+  peaks: Peak[] = [];
+
+  constructor(n: number, sr: number, fMin: number, fMax: number) {
+    this.n = n;
+    this.binHz = sr / n;
+    this.fMax = fMax;
+    this.fft = new RealFFT(n);
+    this.win = hann(n);
+    this.frame = new Float64Array(n);
+    const bins = n / 2 + 1;
+    this.mag = new Float64Array(bins);
+    this.pow = new Float64Array(bins);
+    this.minPow = new Float64Array(bins);
+    this.floor = new Float64Array(bins);
+    this.kMin = Math.max(4, Math.floor(fMin / this.binHz));
+    this.kMax = Math.min(n / 2 - 4, Math.ceil(fMax / this.binHz));
+    let s = 0;
+    for (let i = 0; i < n; i++) s += this.win[i];
+    this.scale = 2 / s;
+    this.medians = new Float64Array(Math.ceil((this.kMax - this.kMin + 1) / this.block) + 1);
+    this.scratch = new Float64Array(this.block);
+  }
+
+  compute(ring: Float32Array, writePos: number): void {
+    const { n, frame, win, mag } = this;
+    const len = ring.length;
+    let idx = (writePos - n + len) % len;
+    for (let i = 0; i < n; i++) {
+      frame[i] = ring[idx] * win[i];
+      idx++;
+      if (idx === len) idx = 0;
+    }
+    this.fft.magnitude(frame, mag);
+    const sc = this.scale;
+    for (let k = 0; k < mag.length; k++) mag[k] *= sc;
+  }
+
+  /**
+   * Próg szumu = max(dolny kwartyl widma w paśmie, minimum czasowe mocy).
+   * Kwartyl tłumi szum szerokopasmowy i stuk młoteczka, minimum czasowe — stałe buczenie.
+   */
+  updateFloor(fps: number): void {
+    const { mag, pow, minPow, floor, kMin, kMax, block, medians, scratch } = this;
+    const rel = Math.pow(10, 2 / 10 / fps);
+    const first = this.frames === 0;
+    this.frames++;
+    for (let k = kMin - 3; k <= kMax + 3; k++) {
+      const p = mag[k] * mag[k];
+      pow[k] = first ? p : pow[k] * 0.6 + p * 0.4;
+      minPow[k] = first ? pow[k] : Math.min(minPow[k] * rel, pow[k]);
+    }
+    let b = 0;
+    for (let start = kMin; start <= kMax; start += block, b++) {
+      const end = Math.min(kMax, start + block - 1);
+      const cnt = end - start + 1;
+      for (let i = 0; i < cnt; i++) scratch[i] = mag[start + i];
+      // 25. percentyl: w gęstym akordzie trafia w doliny między alikwotami (mediana leżałaby na nich)
+      const sub = scratch.subarray(0, cnt).sort();
+      medians[b] = sub[cnt >> 2];
+    }
+    const nb = b;
+    for (let k = kMin - 3; k <= kMax + 3; k++) {
+      const pos = (k - kMin) / block - 0.5;
+      const i0 = Math.max(0, Math.min(nb - 1, Math.floor(pos)));
+      const i1 = Math.min(nb - 1, i0 + 1);
+      const fr = Math.max(0, Math.min(1, pos - i0));
+      const med = medians[i0] * (1 - fr) + medians[i1] * fr;
+      floor[k] = Math.max(med * 1.85, Math.sqrt(minPow[k] * 5), 1e-6);
+    }
+  }
+
+  findPeaks(snrMin: number): void {
+    const { mag, floor, kMin, kMax, binHz } = this;
+    const peaks: Peak[] = [];
+    const bins: number[] = [];
+    for (let k = kMin; k <= kMax; k++) {
+      const b = mag[k];
+      if (b <= mag[k - 1] || b < mag[k + 1] || b < 2e-5) continue;
+      const snr = b / Math.max(floor[k], floor[k - 1], floor[k + 1]);
+      if (snr < snrMin) continue;
+      const lMin = Math.min(mag[k - 1], mag[k - 2], mag[k - 3]);
+      const rMin = Math.min(mag[k + 1], mag[k + 2], mag[k + 3]);
+      if (b < 1.5 * Math.min(lMin, rMin) || b < 1.08 * Math.max(lMin, rMin)) continue;
+      const la = Math.log(mag[k - 1] + LOG_EPS);
+      const lb = Math.log(b + LOG_EPS);
+      const lc = Math.log(mag[k + 1] + LOG_EPS);
+      const den = la - 2 * lb + lc;
+      const p = den < 0 ? (0.5 * (la - lc)) / den : 0;
+      const off = Math.max(-0.5, Math.min(0.5, p));
+      const amp = Math.exp(lb - 0.25 * (la - lc) * off);
+      peaks.push({ f: (k + off) * binHz, a: amp, r: amp, snr });
+      bins.push(k);
+    }
+    // listki boczne okna Hanna (≤ −31 dB) przy silnych pikach nie są osobnymi składowymi
+    const keep: Peak[] = [];
+    for (let i = 0; i < peaks.length; i++) {
+      let masked = false;
+      for (let j = i - 1; j >= 0 && bins[i] - bins[j] <= 5 && !masked; j--) masked = peaks[j].a > peaks[i].a * 22;
+      for (let j = i + 1; j < peaks.length && bins[j] - bins[i] <= 5 && !masked; j++) masked = peaks[j].a > peaks[i].a * 22;
+      if (!masked) keep.push(peaks[i]);
+    }
+    this.peaks = keep;
+  }
+
+  resetResidual(): void {
+    for (const p of this.peaks) p.r = p.a;
+  }
+
+  /** Indeks najsilniejszego (residualnie) piku w przedziale [lo, hi] Hz albo -1. */
+  bestIn(lo: number, hi: number): number {
+    const peaks = this.peaks;
+    let a = 0;
+    let b = peaks.length;
+    while (a < b) {
+      const mid = (a + b) >> 1;
+      if (peaks[mid].f < lo) a = mid + 1;
+      else b = mid;
+    }
+    let best = -1;
+    let bestR = 0;
+    for (let i = a; i < peaks.length && peaks[i].f <= hi; i++) {
+      if (peaks[i].r > bestR) {
+        bestR = peaks[i].r;
+        best = i;
+      }
+    }
+    return best;
+  }
+}
+
+interface NoteModel {
+  midi: number;
+  f0: number;
+  lo: Float64Array;
+  hi: Float64Array;
+  count: number;
+  /** Rozszerzone okna alikwotów (do 30.) — do „wyjaśniania” widma i strażnika harmonicznych. */
+  xlo: Float64Array;
+  xhi: Float64Array;
+  xcount: number;
+}
+
+interface Match {
+  amps: Float64Array;
+  idx: Int32Array;
+  sal: number;
+  present: number;
+  resSnr: number;
+  n: number;
+}
+
+interface NoteTrack {
+  on: boolean;
+  onTime: number;
+  onFrame: number;
+  peakSal: number;
+  hits: number;
+  misses: number;
+  firstSeen: number;
+  startSal: number;
+  streakMax: number;
+  onsetAtStart: boolean;
+  offTime: number;
+  offSal: number;
+  offPending: number;
+  offByDecay: boolean;
+  lastSal: number;
+  history: Float64Array;
+  hPos: number;
+}
+
+interface Detected {
+  model: NoteModel;
+  sal: number;
+}
+
+const MAX_PARTIALS = 12;
+const MAX_EXT = 30;
+const HISTORY = 32;
+const SETTLE = 0.15;
+
+export class PitchDetector {
+  readonly sampleRate: number;
+  readonly hop: number;
+  private a4: number;
+  private sensitivity: number;
+  private readonly minMidi: number;
+  private readonly maxMidi: number;
+  private readonly maxPoly: number;
+  private readonly ring: Float32Array;
+  private writePos = 0;
+  private filled = 0;
+  private sinceHop = 0;
+  private samplesTotal = 0;
+  private frameIndex = 0;
+  private readonly specs: [Spectrum, Spectrum];
+  private readonly onsetSpec: Spectrum;
+  private readonly prevOnsetMag: Float64Array;
+  private fluxHist: number[] = [];
+  /** Log-amplitudy średniego widma z ostatnich ramek (pierścień) — do wykrywania uderzeń konkretnych dźwięków. */
+  private logRing: Float32Array[] = [];
+  private logPos = 0;
+  /** To samo dla długiego okna (lepsza rozdzielczość dla dźwięków poniżej C5). */
+  private logRingLong: Float32Array[] = [];
+  private logPosLong = 0;
+  private lastOnsetTime = -1;
+  private models: NoteModel[] = [];
+  private tracks = new Map<number, NoteTrack>();
+  private expected = new Set<number>();
+  private strikes = new Set<number>();
+  /** Poniżej tej wysokości (C4) używamy tylko długiego okna — krótkie nie rozdziela tonów podstawowych. */
+  private readonly lowSplit = 60;
+  private readonly fps: number;
+  private readonly mA: Match;
+  private readonly mB: Match;
+  private readonly mC: Match;
+  private longReady = false;
+  /** Tony podstawowe oczekiwanych, jeszcze niewybranych dźwięków — chronione przy odejmowaniu. */
+  private protect: number[] = [];
+  /** Dźwięki widziane w ostatnich ramkach (histereza). */
+  private recent = new Set<number>();
+  /** Dźwięki niedawno brzmiące (ich alikwoty mogą jeszcze wybrzmiewać). */
+  private lingering: Detected[] = [];
+
+  constructor(opts: DetectorOptions) {
+    this.sampleRate = opts.sampleRate;
+    this.a4 = opts.a4 ?? 440;
+    this.sensitivity = opts.sensitivity ?? 0.5;
+    this.minMidi = opts.minMidi ?? 28;
+    this.maxMidi = opts.maxMidi ?? 96;
+    this.maxPoly = opts.maxPolyphony ?? 6;
+    const sr = this.sampleRate;
+    this.hop = pow2Near(sr / 94);
+    this.fps = sr / this.hop;
+    const nMid = pow2Near(sr * 0.085);
+    const nLong = nMid * 2;
+    this.specs = [new Spectrum(nMid, sr, 120, 5200), new Spectrum(nLong, sr, 38, 2600)];
+    this.onsetSpec = new Spectrum(pow2Near(sr * 0.021), sr, 100, 5000);
+    this.prevOnsetMag = new Float64Array(this.onsetSpec.mag.length);
+    for (let i = 0; i < 40; i++) {
+      // ln(1e-6): „cisza” — zera oznaczałyby ln 1, czyli poziom wyższy niż jakikolwiek rzeczywisty
+      this.logRing.push(new Float32Array(this.specs[0].mag.length).fill(-13.8));
+      this.logRingLong.push(new Float32Array(this.specs[1].mag.length).fill(-13.8));
+    }
+    this.ring = new Float32Array(nLong);
+    this.mA = this.newMatch();
+    this.mB = this.newMatch();
+    this.mC = this.newMatch();
+    this.buildModels();
+  }
+
+  private newMatch(): Match {
+    return { amps: new Float64Array(MAX_PARTIALS + 1), idx: new Int32Array(MAX_PARTIALS + 1), sal: 0, present: 0, resSnr: 0, n: 0 };
+  }
+
+  setA4(a4: number): void {
+    this.a4 = a4;
+    this.buildModels();
+  }
+
+  setSensitivity(s: number): void {
+    this.sensitivity = Math.max(0, Math.min(1, s));
+  }
+
+  /**
+   * Podpowiedź z nut: `midis` — dźwięki, które teraz brzmią albo zaraz zabrzmią (niższe progi),
+   * `strikes` — te, które mają być właśnie uderzone (łagodniejsze reguły ponownego uderzenia).
+   */
+  setExpected(midis: Iterable<number>, strikes?: Iterable<number>): void {
+    this.expected = new Set(midis);
+    this.strikes = new Set(strikes ?? this.expected);
+  }
+
+  reset(): void {
+    this.tracks.clear();
+  }
+
+  private inharmonicity(m: number): number {
+    return m >= 48 ? 0.00015 * Math.pow(2, (m - 48) / 14) : 0.00015 * Math.pow(2, (48 - m) / 30);
+  }
+
+  private buildModels(): void {
+    this.models = [];
+    for (let m = this.minMidi; m <= this.maxMidi; m++) {
+      const f0 = this.a4 * Math.pow(2, (m - 69) / 12);
+      const B = this.inharmonicity(m);
+      const lo = new Float64Array(MAX_PARTIALS + 1);
+      const hi = new Float64Array(MAX_PARTIALS + 1);
+      const xlo = new Float64Array(MAX_EXT + 1);
+      const xhi = new Float64Array(MAX_EXT + 1);
+      let count = 0;
+      let xcount = 0;
+      for (let k = 1; k <= MAX_EXT; k++) {
+        const fk = k * f0 * Math.sqrt(1 + B * k * k);
+        if (fk > 5200) break;
+        const xtol = Math.min(160, 35 + 5 * k) / 1200;
+        // przy dużych k rzeczywista nieharmoniczność bywa większa — okno przesunięte w górę
+        xlo[k] = fk * Math.pow(2, -xtol * 0.6);
+        xhi[k] = fk * Math.pow(2, xtol);
+        xcount = k;
+        if (k <= MAX_PARTIALS) {
+          const tol = Math.min(65, 35 + 3 * k) / 1200;
+          lo[k] = fk * Math.pow(2, -tol);
+          hi[k] = fk * Math.pow(2, tol);
+          count = k;
+        }
+      }
+      this.models.push({ midi: m, f0, lo, hi, count, xlo, xhi, xcount });
+    }
+  }
+
+  process(input: Float32Array): DetectorFrame[] {
+    const frames: DetectorFrame[] = [];
+    const ring = this.ring;
+    for (let i = 0; i < input.length; i++) {
+      ring[this.writePos] = input[i];
+      this.writePos++;
+      if (this.writePos === ring.length) this.writePos = 0;
+      this.samplesTotal++;
+      if (this.filled < ring.length) this.filled++;
+      this.sinceHop++;
+      if (this.sinceHop >= this.hop) {
+        this.sinceHop = 0;
+        frames.push(this.analyze());
+      }
+    }
+    return frames;
+  }
+
+  private match(model: NoteModel, spec: Spectrum, out: Match): Match {
+    const { lo, hi } = model;
+    let n = model.count;
+    while (n > 0 && lo[n] > spec.fMax) n--;
+    let sal = 0;
+    let present = 0;
+    let resSnr = 0;
+    const firstK = Math.min(n, 6);
+    for (let k = 1; k <= n; k++) {
+      const i = spec.bestIn(lo[k], hi[k]);
+      out.idx[k] = i;
+      if (i < 0) {
+        out.amps[k] = 0;
+        continue;
+      }
+      const p = spec.peaks[i];
+      out.amps[k] = p.r;
+      if (p.r <= 0) continue;
+      sal += p.r / Math.pow(k, 0.6);
+      if (k <= firstK) present++;
+      const rs = (p.snr * p.r) / p.a;
+      if (rs > resSnr) resSnr = rs;
+    }
+    for (let k = n + 1; k <= model.count; k++) {
+      out.amps[k] = 0;
+      out.idx[k] = -1;
+    }
+    out.sal = sal;
+    out.present = firstK > 0 ? present / firstK : 0;
+    out.resSnr = resSnr;
+    out.n = n;
+    return out;
+  }
+
+  private scoreOf(model: NoteModel, m: Match, exp: boolean, lowRange: boolean): number {
+    if (m.sal <= 0 || m.n === 0) return 0;
+    const a = m.amps;
+    // Bez tonu podstawowego akceptujemy tylko oczekiwany albo właśnie śledzony niski dźwięk
+    // (mikrofony telefonów mocno tłumią bas).
+    if (a[1] <= 0) {
+      const relaxed = (exp && model.midi < 48) || (this.recent.has(model.midi) && model.midi < this.lowSplit);
+      if (!(relaxed && a[2] > 0 && a[3] > 0)) return 0;
+    }
+    if (lowRange && m.present < 0.5) return 0;
+    return m.sal * (0.35 + 0.65 * m.present);
+  }
+
+  /** Najlepsza ocena kandydata z obu widm; `out` dostaje dopasowanie z widma, które wygrało. */
+  private evaluate(model: NoteModel, exp: boolean, out: Match, tmp: Match): { score: number; spec: 0 | 1 } {
+    const low = model.midi < this.lowSplit;
+    if (low) {
+      if (!this.longReady) return { score: 0, spec: 1 };
+      this.match(model, this.specs[1], out);
+      return { score: this.scoreOf(model, out, exp, true), spec: 1 };
+    }
+    this.match(model, this.specs[0], out);
+    const sMid = this.scoreOf(model, out, exp, false);
+    if (!this.longReady || model.midi > 84) return { score: sMid, spec: 0 };
+    this.match(model, this.specs[1], tmp);
+    const sLong = this.scoreOf(model, tmp, exp, false);
+    if (sLong > sMid) {
+      copyMatch(tmp, out);
+      return { score: sLong, spec: 1 };
+    }
+    return { score: sMid, spec: 0 };
+  }
+
+  private subtract(model: NoteModel, spec: Spectrum, m: Match): void {
+    const n = m.n;
+    for (let k = 1; k <= n; k++) {
+      const i = m.idx[k];
+      if (i < 0) continue;
+      const ak = m.amps[k];
+      if (ak <= 0) continue;
+      let sum = ak;
+      let cnt = 1;
+      if (k > 1 && m.amps[k - 1] > 0) {
+        sum += m.amps[k - 1];
+        cnt++;
+      }
+      if (k < n && m.amps[k + 1] > 0) {
+        sum += m.amps[k + 1];
+        cnt++;
+      }
+      let env = Math.min(ak, Math.max(sum / cnt, ak * 0.55));
+      const p = spec.peaks[i];
+      for (const pf of this.protect) {
+        if (p.f > pf * 0.975 && p.f < pf * 1.026) {
+          env = Math.min(env, ak * 0.45);
+          break;
+        }
+      }
+      p.r = Math.max(0, p.r - env);
+    }
+    let tailAmp = 0;
+    let tc = 0;
+    for (let k = Math.max(1, n - 2); k <= n; k++) {
+      if (m.amps[k] > 0) {
+        tailAmp += m.amps[k];
+        tc++;
+      }
+    }
+    if (tc === 0) return;
+    tailAmp /= tc;
+    for (let k = n + 1; k <= model.xcount; k++) {
+      if (model.xlo[k] > spec.fMax) break;
+      const i = spec.bestIn(model.xlo[k], model.xhi[k]);
+      if (i < 0) continue;
+      const p = spec.peaks[i];
+      p.r = Math.max(0, p.r - tailAmp * (n / k) * 2.5);
+    }
+  }
+
+  /** Minimalna siła kandydata, gdy jest alikwotem albo podharmoniczną już wykrytego dźwięku. */
+  private harmonicGuard(model: NoteModel, detected: Detected[], exp: boolean): number {
+    let req = 0;
+    const f = model.f0;
+    for (const d of detected.concat(this.lingering)) {
+      const dm = d.model;
+      if (dm.midi === model.midi) continue;
+      for (let k = 2; k <= dm.xcount; k++) {
+        if (f >= dm.xlo[k] && f <= dm.xhi[k]) {
+          req = Math.max(req, d.sal * (exp ? 0.08 : k <= 8 ? 0.42 : 0.3));
+          break;
+        }
+      }
+      const down = dm.f0 / f;
+      const kd = Math.round(down);
+      if (kd >= 2 && kd <= 6 && Math.abs(down / kd - 1) < 0.03) req = Math.max(req, d.sal * (exp ? 0.2 : 0.7));
+    }
+    return req;
+  }
+
+  private analyze(): DetectorFrame {
+    const time = this.samplesTotal / this.sampleRate;
+    this.frameIndex++;
+    const events: DetectorEvent[] = [];
+    const [sMid, sLong] = this.specs;
+
+    let rms = 0;
+    {
+      const ring = this.ring;
+      const len = ring.length;
+      let idx = (this.writePos - this.hop + len) % len;
+      for (let i = 0; i < this.hop; i++) {
+        rms += ring[idx] * ring[idx];
+        idx++;
+        if (idx === len) idx = 0;
+      }
+      rms = Math.sqrt(rms / this.hop);
+    }
+    const levelDb = 20 * Math.log10(rms + 1e-9);
+
+    if (this.filled < sMid.n) return { time, active: [], levelDb, events, pitch: null };
+
+    this.detectOnset(time);
+
+    const snrMin = 5 - this.sensitivity * 2.5;
+    sMid.compute(this.ring, this.writePos);
+    {
+      const L = this.logRing[this.logPos];
+      const m = sMid.mag;
+      for (let k = 0; k < m.length; k++) L[k] = Math.log(m[k] + 1e-6);
+      this.logPos = (this.logPos + 1) % this.logRing.length;
+    }
+    sMid.updateFloor(this.fps);
+    sMid.findPeaks(snrMin);
+    this.longReady = this.filled >= sLong.n;
+    if (this.longReady) {
+      sLong.compute(this.ring, this.writePos);
+      const L = this.logRingLong[this.logPosLong];
+      const m = sLong.mag;
+      for (let k = 0; k < m.length; k++) L[k] = Math.log(m[k] + 1e-6);
+      this.logPosLong = (this.logPosLong + 1) % this.logRingLong.length;
+      sLong.updateFloor(this.fps);
+      sLong.findPeaks(snrMin);
+    } else sLong.peaks = [];
+
+    this.recent.clear();
+    this.lingering = [];
+    for (const [midi, tr] of this.tracks) {
+      if (tr.on || tr.misses < 8) this.recent.add(midi);
+      if ((tr.on || time - tr.offTime < 0.35) && tr.lastSal > 0) this.lingering.push({ model: this.models[midi - this.minMidi], sal: tr.lastSal });
+    }
+    this.protect = [];
+    for (const m of this.expected) if (m >= this.minMidi && m <= this.maxMidi) this.protect.push(this.models[m - this.minMidi].f0);
+
+    const detected: Detected[] = [];
+    const chosen = new Set<number>();
+    let firstSal = 0;
+    const snrNeeded = 10 - this.sensitivity * 6;
+    const scores = new Float64Array(this.models.length);
+    for (let iter = 0; iter < this.maxPoly; iter++) {
+      let bestI = -1;
+      let bestScore = 0;
+      scores.fill(0);
+      for (let mi = 0; mi < this.models.length; mi++) {
+        const model = this.models[mi];
+        if (chosen.has(model.midi)) continue;
+        const exp = this.expected.has(model.midi);
+        const ev = this.evaluate(model, exp, this.mA, this.mB);
+        const raw = ev.score;
+        if (raw <= 0) continue;
+        if (this.mA.resSnr < (exp ? snrNeeded * 0.4 : snrNeeded)) continue;
+        if (iter > 0 && raw < firstSal * (exp ? 0.05 : 0.15)) continue;
+        if (raw < this.harmonicGuard(model, detected, exp)) continue;
+        scores[mi] = raw;
+        const s = exp ? raw * 1.25 : raw;
+        if (s > bestScore) {
+          bestScore = s;
+          bestI = mi;
+        }
+      }
+      if (bestI < 0) break;
+      // Oktawy: niższy dźwięk z obecnym tonem podstawowym wyjaśnia więcej — wybieramy go najpierw.
+      while (bestI >= 12 && scores[bestI - 12] > scores[bestI] * 0.4) bestI -= 12;
+      const best = this.models[bestI];
+      const bestRaw = scores[bestI];
+      if (iter === 0) firstSal = bestRaw;
+      chosen.add(best.midi);
+      detected.push({ model: best, sal: bestRaw });
+      this.protect = [];
+      for (const m of this.expected) {
+        if (!chosen.has(m) && m >= this.minMidi && m <= this.maxMidi) this.protect.push(this.models[m - this.minMidi].f0);
+      }
+      for (const spec of this.specs) {
+        if (!spec.peaks.length) continue;
+        this.subtract(best, spec, this.match(best, spec, this.mC));
+      }
+    }
+
+    this.track(time, detected, events);
+
+    const active: number[] = [];
+    for (const [midi, tr] of this.tracks) if (tr.on || tr.offPending >= 0) active.push(midi);
+    active.sort((a, b) => a - b);
+    return { time, active, levelDb, events, pitch: this.finePitch(detected) };
+  }
+
+  private track(time: number, detected: Detected[], events: DetectorEvent[]): void {
+    const salByMidi = new Map(detected.map((d) => [d.model.midi, d.sal]));
+    const recentOnset = this.lastOnsetTime >= 0 && time - this.lastOnsetTime < 0.14;
+    for (const d of detected) {
+      if (!this.tracks.has(d.model.midi)) {
+        this.tracks.set(d.model.midi, {
+          on: false, onTime: 0, onFrame: 0, peakSal: 0, hits: 0, misses: 0, firstSeen: time, startSal: 0, streakMax: 0,
+          onsetAtStart: false, offTime: -10, offSal: 0, offPending: -1, offByDecay: false, lastSal: 0, history: new Float64Array(HISTORY), hPos: 0,
+        });
+      }
+    }
+    for (const [midi, tr] of this.tracks) {
+      const sal = salByMidi.get(midi) ?? 0;
+      let minPrev = Infinity;
+      for (let j = 1; j <= 10; j++) minPrev = Math.min(minPrev, tr.history[(tr.hPos - j + HISTORY * 2) % HISTORY]);
+      tr.history[tr.hPos] = sal;
+      tr.hPos = (tr.hPos + 1) % HISTORY;
+      const exp = this.expected.has(midi);
+      // według nut ten dźwięk ma teraz brzmieć, ale nie być uderzany — ponowne uderzenie wymaga mocnego dowodu
+      const held = exp && !this.strikes.has(midi);
+      const windowAge = (midi < this.lowSplit ? this.specs[1].n : this.specs[0].n) / this.sampleRate;
+      if (sal > 0) {
+        if (tr.hits === 0) {
+          tr.firstSeen = time;
+          tr.startSal = sal;
+          tr.streakMax = sal;
+          tr.onsetAtStart = false;
+        }
+        tr.hits++;
+        tr.misses = 0;
+        tr.lastSal = sal;
+        if (sal > tr.streakMax) tr.streakMax = sal;
+        // transjent tuż przed pierwszym pojawieniem się (szybkie okno wykrywa go wcześniej)
+        if (tr.hits <= 4 && this.lastOnsetTime >= 0 && this.lastOnsetTime >= tr.firstSeen - windowAge - 0.03) tr.onsetAtStart = true;
+      } else {
+        tr.misses++;
+        if (tr.misses >= 2) tr.hits = 0;
+      }
+
+      if (tr.offPending >= 0 && !tr.on && time - tr.offPending >= 0.08) {
+        events.push({ type: 'off', midi, time: tr.offPending, velocity: 0 });
+        tr.offPending = -1;
+      }
+      if (!tr.on) {
+        if (sal <= 0) {
+          if (tr.misses > 16 && time - tr.offTime > 0.5 && tr.offPending < 0) this.tracks.delete(midi);
+          continue;
+        }
+        const rose = tr.hits >= 3 && tr.streakMax >= tr.startSal * 1.6;
+        const recentlyOff = time - tr.offTime < 0.45;
+        let ok: boolean;
+        if (exp) {
+          ok = tr.onsetAtStart || rose;
+        } else {
+          // Nieoczekiwany dźwięk ze średniego okna czeka, aż długie okno pokaże ewentualny bas,
+          // którego alikwotem może być ten „dźwięk”.
+          const settle = midi < this.lowSplit ? 0 : SETTLE;
+          ok = tr.hits >= 2 && ((tr.onsetAtStart && time - this.lastOnsetTime >= settle) || (tr.hits >= 9 && rose));
+        }
+        const newStrike = this.lastOnsetTime > tr.onTime + 0.08;
+        if (
+          tr.offPending >= 0 &&
+          !tr.offByDecay &&
+          sal >= tr.offSal * 0.5 &&
+          (exp || tr.hits >= 2) &&
+          !(newStrike && recentOnset && sal > tr.offSal * 1.8 && this.noteRise(midi, time, true) > 0.4)
+        ) {
+          // chwilowy zanik — ten sam dźwięk trwa dalej
+          tr.on = true;
+          tr.offPending = -1;
+          continue;
+        }
+        if (ok && recentlyOff) ok = sal > tr.offSal * 1.8 && (recentOnset || tr.onsetAtStart) && newStrike;
+        // Włączenie wymaga własnego wzrostu energii alikwotów: alikwot innego, brzmiącego dźwięku
+        // (np. oktawa basu) nie „włącza się” przy okazji uderzenia innej nuty.
+        if (ok) {
+          const recent = time - tr.offTime < 1.5;
+          ok = this.noteRise(midi, time, recent) > (recent ? (held ? 0.75 : 0.4) : 0.5) && (!recent || newStrike);
+          // powrót dźwięku, który jest alikwotem świeżo uderzonego basu, wymaga własnej, dużej siły
+          if (ok && recent) {
+            const low = this.lowerStrike(midi, time, detected);
+            if (low > 0 && sal < low * 0.5) ok = false;
+          }
+        }
+        if (ok) {
+          if (tr.offPending >= 0) {
+            events.push({ type: 'off', midi, time: tr.offPending, velocity: 0 });
+            tr.offPending = -1;
+          }
+          tr.on = true;
+          tr.onFrame = this.frameIndex;
+          tr.peakSal = sal;
+          tr.onTime = this.onsetTimeFor(tr, windowAge, time);
+          events.push({ type: 'on', midi, time: tr.onTime, velocity: this.velocity(sal), why: time - tr.offTime < 1.5 ? 'again' : 'new' });
+        }
+      } else {
+        if (sal > tr.peakSal) tr.peakSal = sal;
+        const age = (this.frameIndex - tr.onFrame) / this.fps;
+        const decayed = sal > 0 && sal < tr.peakSal * 0.08;
+        if (tr.misses >= 5 || decayed) {
+          tr.on = false;
+          tr.hits = 0;
+          tr.offTime = time;
+          tr.offByDecay = decayed;
+          tr.offSal = decayed ? sal : tr.lastSal;
+          tr.offPending = time;
+        } else if (
+          sal > 0 &&
+          recentOnset &&
+          this.lastOnsetTime > tr.onTime + 0.08 &&
+          age > Math.max(0.22, windowAge * 0.5 + 0.05) &&
+          sal >= tr.peakSal * (exp ? 0.15 : 0.3) &&
+          ((sal >= minPrev * (held ? 1.8 : 1.35) && this.noteRise(midi, time, true) > (held ? 0.75 : 0.4)) ||
+            (this.strikes.has(midi) && this.releasedAndRestruck(tr, sal, time))) &&
+          !(this.lowerStrike(midi, time, detected) > sal * 2)
+        ) {
+          // ponowne uderzenie tego samego klawisza
+          events.push({ type: 'off', midi, time, velocity: 0 });
+          tr.onFrame = this.frameIndex;
+          tr.peakSal = sal;
+          tr.onTime = this.lastOnsetTime;
+          events.push({ type: 'on', midi, time: tr.onTime, velocity: this.velocity(sal), why: 'restrike' });
+        }
+      }
+    }
+    this.maskedExpected(time, detected, events);
+  }
+
+  /**
+   * Oczekiwany dźwięk, którego alikwoty pokrywają się z alikwotami brzmiącego akordu (np. G4 nad C–E–G),
+   * bywa „wyjaśniony” przez inne dźwięki i nie wygrywa w wyborze. Wtedy rozstrzyga własny skok energii
+   * jego alikwotów przy świeżym transjencie — chyba że tłumaczy go świeżo uderzony niższy dźwięk.
+   */
+  private maskedExpected(time: number, detected: Detected[], events: DetectorEvent[]): void {
+    const since = time - this.lastOnsetTime;
+    if (this.lastOnsetTime < 0 || since < 0.05 || since > 0.15) return;
+    for (const m of this.strikes) {
+      const model = this.models[m - this.minMidi];
+      if (!model) continue;
+      const tr = this.tracks.get(m);
+      if (tr && (tr.on || tr.offPending >= 0) && (this.frameIndex - tr.onFrame) / this.fps < 0.3) continue;
+      if (tr && tr.on && this.lastOnsetTime <= tr.onTime + 0.08) continue;
+      if (tr && !tr.on && tr.offPending < 0 && this.lastOnsetTime <= tr.onTime + 0.08) continue;
+      const restrike = !!tr && (tr.on || time - tr.offTime < 1.5);
+      if (this.noteRise(m, time, restrike) < 0.8) continue;
+      // ton podstawowy musi być w widmie (choćby „cudzy”)
+      const spec = this.specs[m < this.lowSplit && this.longReady ? 1 : 0];
+      const lo = model.lo[1];
+      const hi = model.hi[1];
+      if (!spec.peaks.some((p) => p.f >= lo && p.f <= hi)) continue;
+      // skok tłumaczy świeżo uderzony niższy dźwięk, którego alikwotem jest ten dźwięk
+      if (this.lowerStrike(m, time, detected) > 0) continue;
+      const t = tr ?? {
+        on: false, onTime: 0, onFrame: 0, peakSal: 0, hits: 0, misses: 0, firstSeen: time, startSal: 0, streakMax: 0,
+        onsetAtStart: true, offTime: -10, offSal: 0, offPending: -1, offByDecay: false, lastSal: 0, history: new Float64Array(HISTORY), hPos: 0,
+      };
+      if (!tr) this.tracks.set(m, t);
+      if (t.on || t.offPending >= 0) events.push({ type: 'off', midi: m, time: t.offPending >= 0 ? t.offPending : time, velocity: 0 });
+      t.on = true;
+      t.offPending = -1;
+      t.onFrame = this.frameIndex;
+      t.onTime = this.lastOnsetTime;
+      t.peakSal = Math.max(t.lastSal, 1e-4);
+      events.push({ type: 'on', midi: m, time: t.onTime, velocity: 0.5, why: 'masked' });
+    }
+  }
+
+  /**
+   * Ponowne uderzenie z tą samą siłą po krótkim puszczeniu klawisza: siła dźwięku zaczęła wyraźnie
+   * spadać jeszcze przed transjentem (tłumik), a po nim znów rośnie. Trzymany dźwięk tak się nie zachowuje.
+   */
+  private releasedAndRestruck(tr: NoteTrack, sal: number, time: number): boolean {
+    const since = Math.round((time - this.lastOnsetTime) * this.fps);
+    if (since < 3 || since + 11 >= HISTORY) return false;
+    const H = (j: number) => tr.history[(tr.hPos - 1 - j + HISTORY * 2) % HISTORY];
+    let preMax = 0;
+    for (let j = since + 1; j <= since + 10; j++) preMax = Math.max(preMax, H(j));
+    let dip = Infinity;
+    for (let j = 0; j <= since; j++) dip = Math.min(dip, H(j));
+    const justBefore = H(since + 1);
+    return preMax > 0 && dip > 0 && justBefore < preMax * 0.92 && preMax >= dip * 1.25 && sal >= dip * 1.15;
+  }
+
+  private velocity(sal: number): number {
+    const db = 20 * Math.log10(sal + 1e-9);
+    return Math.max(0.05, Math.min(1, (db + 60) / 50));
+  }
+
+  /** Czas uderzenia: ostatni wykryty transjent, jeśli poprzedza pierwsze pojawienie się dźwięku. */
+  private onsetTimeFor(tr: NoteTrack, windowAge: number, time: number): number {
+    if (this.lastOnsetTime > tr.onTime + 0.05 && time - this.lastOnsetTime < windowAge + SETTLE + 0.05) return this.lastOnsetTime;
+    const t0 = tr.firstSeen;
+    if (this.lastOnsetTime >= 0 && this.lastOnsetTime <= t0 + 0.02 && t0 - this.lastOnsetTime < windowAge + 0.03) {
+      return this.lastOnsetTime;
+    }
+    return t0 - windowAge * 0.35;
+  }
+
+  /**
+   * Czy skok energii w alikwotach dźwięku `m` tłumaczy świeżo uderzony niższy dźwięk, którego `m` jest
+   * harmoniczną (oktawa, duodecyma…)? Zwraca siłę tego niższego dźwięku albo 0.
+   */
+  private lowerStrike(m: number, time: number, detected: Detected[]): number {
+    const model = this.models[m - this.minMidi];
+    if (!model) return 0;
+    let sal = 0;
+    for (const d of detected) {
+      const dm = d.model;
+      if (dm.midi >= m) continue;
+      const r = model.f0 / dm.f0;
+      const k = Math.round(r);
+      if (k < 2 || k > 8 || Math.abs(r / k - 1) > 0.03) continue;
+      const tr = this.tracks.get(dm.midi);
+      const struckNow = tr && tr.on && tr.onTime >= this.lastOnsetTime - 0.03;
+      if (struckNow || this.noteRise(dm.midi, time) > 0.5) sal = Math.max(sal, d.sal);
+    }
+    return sal;
+  }
+
+  /**
+   * Dowód uderzenia właśnie tego klawisza przy ostatnim transjencie: o ile (ln) poziom w pasmach trzech
+   * pierwszych alikwotów po transjencie przewyższa maksimum sprzed niego. Dudnienia brzmiących dźwięków
+   * mieszczą się w swojej obwiedni, nowe uderzenie ją przekracza. Mediana, bo inna nuta podbija
+   * najwyżej jeden z tych alikwotów.
+   */
+  private noteRise(midi: number, time: number, restrike = false): number {
+    const model = this.models[midi - this.minMidi];
+    if (!model || this.lastOnsetTime < 0) return 0;
+    // ponowne uderzenie: krótsze okno lepiej widzi przerwę; nowy dźwięk: dłuższe lepiej oddziela sąsiednie półtony
+    const long = !restrike && midi < 72 && this.longReady;
+    const spec = long ? this.specs[1] : this.specs[0];
+    const ring = long ? this.logRingLong : this.logRing;
+    const pos = long ? this.logPosLong : this.logPos;
+    const n = ring.length;
+    const since = Math.round((time - this.lastOnsetTime) * this.fps);
+    if (since < 0 || since > n - 6) return 0;
+    const at = (i: number) => ring[(pos - 1 - i + n * 2) % n];
+    const rises: number[] = [];
+    for (let k = 1; k <= 3; k++) {
+      const f = model.f0 * k;
+      if (f > spec.fMax) break;
+      const c = Math.round(f / spec.binHz);
+      if (c < 3 || c >= ring[0].length - 2) continue;
+      let best = 0;
+      for (let b = c - 1; b <= c + 1; b++) {
+        let rise: number;
+        if (restrike) {
+          // ponowne uderzenie: obecny poziom (średnia 3 ramek) ponad najniższą 3-ramkową średnią wokół
+          // transjentu — dołek po puszczeniu klawisza bywa rozmyty i wypada już po transjencie
+          const last = Math.min(n - 3, since + 6);
+          let minAvg = Infinity;
+          for (let i = 0; i <= last; i++) minAvg = Math.min(minAvg, (at(i)[b] + at(i + 1)[b] + at(i + 2)[b]) / 3);
+          rise = (at(0)[b] + at(1)[b] + at(2)[b]) / 3 - minAvg;
+        } else {
+          // nowy dźwięk: ponad maksimum sprzed transjentu
+          let after = -Infinity;
+          for (let i = 0; i <= since; i++) after = Math.max(after, at(i)[b]);
+          let before = -Infinity;
+          for (let i = since + 2; i <= Math.min(n - 1, since + 12); i++) before = Math.max(before, at(i)[b]);
+          rise = after - before;
+        }
+        best = Math.max(best, rise);
+      }
+      rises.push(best);
+    }
+    if (!rises.length) return 0;
+    rises.sort((a, b) => a - b);
+    return rises[(rises.length - 1) >> 1];
+  }
+
+  private detectOnset(time: number): void {
+    const s = this.onsetSpec;
+    s.compute(this.ring, this.writePos);
+    const mag = s.mag;
+    const prev = this.prevOnsetMag;
+    const k0 = Math.floor(100 / s.binHz);
+    const k1 = Math.min(mag.length - 1, Math.ceil(5000 / s.binHz));
+    let flux = 0;
+    for (let k = k0; k <= k1; k++) {
+      const d = Math.log(mag[k] + 1e-5) - Math.log(prev[k] + 1e-5);
+      if (d > 0) flux += d;
+      prev[k] = mag[k];
+    }
+    flux /= k1 - k0 + 1;
+    const hist = this.fluxHist;
+    hist.push(flux);
+    if (hist.length > 50) hist.shift();
+    const sorted = [...hist].sort((a, b) => a - b);
+    const med = sorted[sorted.length >> 1];
+    const last = hist.length > 1 ? hist[hist.length - 2] : 0;
+    if (flux > med * 2.2 + 0.035 && flux > last && (this.lastOnsetTime < 0 || time - this.lastOnsetTime > 0.05)) {
+      this.lastOnsetTime = time - (s.n * 0.5) / this.sampleRate;
+    }
+  }
+
+  private finePitch(detected: Detected[]) {
+    if (!detected.length) return null;
+    const top = detected.reduce((a, b) => (b.sal > a.sal ? b : a));
+    const model = top.model;
+    const spec = this.specs[model.midi < this.lowSplit ? 1 : 0];
+    spec.resetResidual();
+    const mt = this.match(model, spec, this.mA);
+    const B = this.inharmonicity(model.midi);
+    let wsum = 0;
+    let csum = 0;
+    for (let k = 1; k <= Math.min(mt.n, 4); k++) {
+      const i = mt.idx[k];
+      if (i < 0) continue;
+      const p = spec.peaks[i];
+      const cents = 1200 * Math.log2(p.f / (k * Math.sqrt(1 + B * k * k)) / model.f0);
+      wsum += p.a;
+      csum += cents * p.a;
+    }
+    if (wsum <= 0) return null;
+    const cents = csum / wsum;
+    return { midi: model.midi, cents, freq: model.f0 * Math.pow(2, cents / 1200) };
+  }
+}
+
+function copyMatch(src: Match, dst: Match): void {
+  dst.amps.set(src.amps);
+  dst.idx.set(src.idx);
+  dst.sal = src.sal;
+  dst.present = src.present;
+  dst.resSnr = src.resSnr;
+  dst.n = src.n;
+}

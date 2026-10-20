@@ -1,0 +1,310 @@
+import { computeSteps, filterHands } from '../music/song';
+import type { HandSelection, NoteEvent, Song, Step } from '../music/types';
+
+export type PlayMode = 'wait' | 'tempo';
+export type Grade = 'perfect' | 'good' | 'ok';
+
+export interface NoteMark {
+  state: 'pending' | 'hit' | 'missed';
+  grade?: Grade;
+  /** Błąd czasu w sekundach (dodatni = za późno). */
+  error?: number;
+}
+
+export interface Feedback {
+  kind: 'hit' | 'wrong' | 'ignored';
+  midi: number;
+  noteId?: number;
+  grade?: Grade;
+}
+
+export interface EngineStats {
+  total: number;
+  hits: number;
+  missed: number;
+  wrong: number;
+  perfect: number;
+  good: number;
+  ok: number;
+  streak: number;
+  bestStreak: number;
+}
+
+export interface EngineResult extends EngineStats {
+  accuracy: number;
+  stars: 0 | 1 | 2 | 3;
+  seconds: number;
+  mode: PlayMode;
+}
+
+export interface EngineOptions {
+  hands: HandSelection;
+  mode: PlayMode;
+  /** Mnożnik tempa (0.5–1.2). */
+  tempo: number;
+  countIn: boolean;
+}
+
+const WINDOW = { perfect: 0.08, good: 0.16, ok: 0.3 };
+const POINTS: Record<Grade, number> = { perfect: 1, good: 0.8, ok: 0.5 };
+
+export function starsFor(accuracy: number): 0 | 1 | 2 | 3 {
+  if (accuracy >= 0.95) return 3;
+  if (accuracy >= 0.85) return 2;
+  if (accuracy >= 0.7) return 1;
+  return 0;
+}
+
+export class ExerciseEngine {
+  readonly song: Song;
+  readonly opts: EngineOptions;
+  readonly notes: NoteEvent[];
+  readonly steps: Step[];
+  readonly marks = new Map<number, NoteMark>();
+  readonly bpm: number;
+  readonly countInBeats: number;
+  stats: EngineStats;
+  /** Pozycja „głowicy” w ćwierćnutach (do rysowania). */
+  displayBeat: number;
+  stepIndex = 0;
+  started = false;
+  done = false;
+  paused = false;
+  private startTime = 0;
+  private pauseBeat = 0;
+  private lastUpdate = 0;
+  private pending = new Set<number>();
+  private recentHits: { midi: number; time: number }[] = [];
+  private lastWrong = new Map<number, number>();
+  /** Błędne dźwięki (do podglądu po ćwiczeniu). */
+  readonly wrongLog: { midi: number; time: number }[] = [];
+  private beganAt = 0;
+  private finishedAt = 0;
+  private readonly otherHand: NoteEvent[];
+
+  constructor(song: Song, opts: EngineOptions) {
+    this.song = song;
+    this.opts = opts;
+    this.notes = filterHands(song.notes, opts.hands);
+    this.otherHand = opts.hands === 'both' ? [] : song.notes.filter((n) => n.hand !== opts.hands);
+    this.steps = computeSteps(this.notes);
+    this.bpm = song.bpm * opts.tempo;
+    this.countInBeats = opts.mode === 'tempo' && opts.countIn ? song.barLength : 0;
+    for (const n of this.notes) this.marks.set(n.id, { state: 'pending' });
+    this.stats = { total: this.notes.length, hits: 0, missed: 0, wrong: 0, perfect: 0, good: 0, ok: 0, streak: 0, bestStreak: 0 };
+    this.displayBeat = (this.steps[0]?.start ?? 0) - (opts.mode === 'tempo' ? this.countInBeats : 0);
+    this.loadStep(0);
+  }
+
+  get secondsPerBeat(): number {
+    return 60 / this.bpm;
+  }
+
+  beatToTime(beat: number): number {
+    return this.startTime + beat * this.secondsPerBeat;
+  }
+
+  timeToBeat(t: number): number {
+    return (t - this.startTime) / this.secondsPerBeat;
+  }
+
+  start(now: number): void {
+    this.started = true;
+    this.beganAt = now;
+    this.lastUpdate = now;
+    if (this.opts.mode === 'tempo') {
+      const first = this.steps[0]?.start ?? 0;
+      this.startTime = now + (this.countInBeats - first) * this.secondsPerBeat + 0.25;
+    }
+  }
+
+  pause(now: number): void {
+    if (!this.started || this.paused || this.done) return;
+    this.paused = true;
+    this.pauseBeat = this.timeToBeat(now);
+  }
+
+  resume(now: number): void {
+    if (!this.paused) return;
+    this.paused = false;
+    if (this.opts.mode === 'tempo') this.startTime = now - (this.pauseBeat - 1) * this.secondsPerBeat;
+    this.lastUpdate = now;
+  }
+
+  /** Dźwięki, na które detektor ma być wyczulony w tej chwili. */
+  expectedAt(now: number): number[] {
+    if (this.opts.mode === 'wait') {
+      const cur = [...this.pending];
+      const prev = this.steps[this.stepIndex - 1];
+      if (prev) for (const n of prev.notes) cur.push(n.midi);
+      return cur;
+    }
+    const beat = this.timeToBeat(now);
+    const span = 0.4 / this.secondsPerBeat;
+    const out = new Set<number>();
+    for (const n of this.notes) {
+      if (n.start > beat + span) break;
+      if (n.start + n.dur > beat - span) out.add(n.midi);
+    }
+    return [...out];
+  }
+
+  /** Dźwięki, które według nut mają być uderzone właśnie teraz (a nie tylko brzmieć). */
+  strikesAt(now: number): number[] {
+    if (this.opts.mode === 'wait') return [...this.pending];
+    const beat = this.timeToBeat(now);
+    const span = 0.35 / this.secondsPerBeat;
+    const out = new Set<number>();
+    for (const n of this.notes) {
+      if (n.start > beat + span) break;
+      if (n.start >= beat - span && this.marks.get(n.id)?.state === 'pending') out.add(n.midi);
+    }
+    return [...out];
+  }
+
+  /** Dźwięki do podświetlenia na klawiaturze jako „zagraj teraz”. */
+  targets(now: number): NoteEvent[] {
+    if (this.opts.mode === 'wait') {
+      const step = this.steps[this.stepIndex];
+      return step ? step.notes.filter((n) => this.pending.has(n.midi)) : [];
+    }
+    const beat = this.timeToBeat(now);
+    const lead = 0.18 / this.secondsPerBeat;
+    return this.notes.filter((n) => n.start <= beat + lead && n.start + Math.min(n.dur, 1) > beat && this.marks.get(n.id)?.state === 'pending');
+  }
+
+  update(now: number): void {
+    const dt = Math.max(0, Math.min(0.1, now - this.lastUpdate));
+    this.lastUpdate = now;
+    if (!this.started || this.paused) return;
+    if (this.opts.mode === 'wait') {
+      const target = this.steps[this.stepIndex]?.start ?? this.song.totalBeats;
+      this.displayBeat += (target - this.displayBeat) * (1 - Math.exp(-dt * 10));
+      if (Math.abs(target - this.displayBeat) < 0.001) this.displayBeat = target;
+      return;
+    }
+    const beat = this.timeToBeat(now);
+    this.displayBeat = beat;
+    const tNow = now;
+    for (const n of this.notes) {
+      const mark = this.marks.get(n.id)!;
+      if (mark.state !== 'pending') continue;
+      if (this.beatToTime(n.start) + WINDOW.ok < tNow) {
+        mark.state = 'missed';
+        this.stats.missed++;
+        this.stats.streak = 0;
+      }
+    }
+    const end = this.notes.length ? Math.max(...this.notes.map((n) => n.start + n.dur)) : 0;
+    if (!this.done && beat > end + 0.5) this.finish(now);
+  }
+
+  noteOn(midi: number, time: number): Feedback {
+    if (!this.started || this.done || this.paused) return { kind: 'ignored', midi };
+    const fb = this.opts.mode === 'wait' ? this.noteOnWait(midi, time) : this.noteOnTempo(midi, time);
+    if (fb.kind === 'hit') {
+      this.recentHits.push({ midi, time });
+      if (this.recentHits.length > 12) this.recentHits.shift();
+    }
+    return fb;
+  }
+
+  private loadStep(i: number): void {
+    this.stepIndex = i;
+    this.pending = new Set(this.steps[i]?.notes.map((n) => n.midi) ?? []);
+  }
+
+  private registerHit(n: NoteEvent, grade: Grade, error = 0): void {
+    const mark = this.marks.get(n.id)!;
+    mark.state = 'hit';
+    mark.grade = grade;
+    mark.error = error;
+    this.stats.hits++;
+    this.stats[grade]++;
+    this.stats.streak++;
+    this.stats.bestStreak = Math.max(this.stats.bestStreak, this.stats.streak);
+  }
+
+  /** Detektor bywa niepewny: oktawy i powtórzone zdarzenia tuż po trafieniu nie są karane. */
+  private isArtifact(midi: number, time: number): boolean {
+    for (const h of this.recentHits) {
+      if (Math.abs(time - h.time) > 0.35) continue;
+      const d = Math.abs(midi - h.midi);
+      if (d === 0 || d === 12 || d === 19 || d === 24) return true;
+    }
+    for (const n of this.otherHand) {
+      const t = this.opts.mode === 'tempo' ? this.beatToTime(n.start) : null;
+      if (n.midi !== midi) continue;
+      if (t === null || Math.abs(t - time) < 0.4) return true;
+    }
+    const lw = this.lastWrong.get(midi);
+    if (lw !== undefined && time - lw < 0.25) return true;
+    return false;
+  }
+
+  private registerWrong(midi: number, time: number): Feedback {
+    if (this.isArtifact(midi, time)) return { kind: 'ignored', midi };
+    this.lastWrong.set(midi, time);
+    this.wrongLog.push({ midi, time });
+    this.stats.wrong++;
+    this.stats.streak = 0;
+    return { kind: 'wrong', midi };
+  }
+
+  private noteOnWait(midi: number, time: number): Feedback {
+    const step = this.steps[this.stepIndex];
+    if (!step) return { kind: 'ignored', midi };
+    if (this.pending.has(midi)) {
+      const n = step.notes.find((x) => x.midi === midi)!;
+      this.registerHit(n, 'perfect');
+      this.pending.delete(midi);
+      if (this.pending.size === 0) {
+        this.loadStep(this.stepIndex + 1);
+        if (this.stepIndex >= this.steps.length) this.finish(time);
+      }
+      return { kind: 'hit', midi, noteId: n.id, grade: 'perfect' };
+    }
+    // dźwięk z akordu, który już zaliczyliśmy (np. drugie wykrycie)
+    if (step.notes.some((x) => x.midi === midi)) return { kind: 'ignored', midi };
+    return this.registerWrong(midi, time);
+  }
+
+  private noteOnTempo(midi: number, time: number): Feedback {
+    let best: NoteEvent | null = null;
+    let bestErr = Infinity;
+    for (const n of this.notes) {
+      if (n.midi !== midi) continue;
+      if (this.marks.get(n.id)!.state !== 'pending') continue;
+      const err = time - this.beatToTime(n.start);
+      if (Math.abs(err) <= WINDOW.ok && Math.abs(err) < Math.abs(bestErr)) {
+        best = n;
+        bestErr = err;
+      }
+    }
+    if (best) {
+      const a = Math.abs(bestErr);
+      const grade: Grade = a <= WINDOW.perfect ? 'perfect' : a <= WINDOW.good ? 'good' : 'ok';
+      this.registerHit(best, grade, bestErr);
+      return { kind: 'hit', midi, noteId: best.id, grade };
+    }
+    return this.registerWrong(midi, time);
+  }
+
+  private finish(now: number): void {
+    this.done = true;
+    this.finishedAt = now;
+  }
+
+  result(): EngineResult {
+    const s = this.stats;
+    let accuracy: number;
+    if (this.opts.mode === 'wait') {
+      accuracy = s.hits / Math.max(1, s.hits + s.wrong);
+    } else {
+      const pts = s.perfect * POINTS.perfect + s.good * POINTS.good + s.ok * POINTS.ok;
+      accuracy = pts / Math.max(1, s.total + s.wrong * 0.5);
+    }
+    accuracy = Math.max(0, Math.min(1, accuracy));
+    return { ...s, accuracy, stars: starsFor(accuracy), seconds: Math.max(0, (this.finishedAt || this.lastUpdate) - this.beganAt), mode: this.opts.mode };
+  }
+}

@@ -1,0 +1,34 @@
+import type { NamingSystem } from '../music/theory';
+import { persistentStore } from './store';
+
+export interface Settings {
+  naming: NamingSystem;
+  showLabels: boolean;
+  showFingers: boolean;
+  sensitivity: number;
+  a4: number;
+  latencyMs: number;
+  metronome: boolean;
+  metronomeVolume: number;
+  synthForMidi: boolean;
+  unlockAll: boolean;
+  micWanted: boolean;
+  onboarded: boolean;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  naming: 'pl',
+  showLabels: true,
+  showFingers: true,
+  sensitivity: 0.5,
+  a4: 440,
+  latencyMs: 40,
+  metronome: true,
+  metronomeVolume: 0.6,
+  synthForMidi: false,
+  unlockAll: false,
+  micWanted: true,
+  onboarded: false,
+};
+
+export const settingsStore = persistentStore<Settings>('pianople.settings.v1', DEFAULT_SETTINGS);

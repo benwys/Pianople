@@ -1,0 +1,67 @@
+import type { Spelling } from './theory';
+
+export type Hand = 'R' | 'L';
+export type HandSelection = 'R' | 'L' | 'both';
+
+export interface NoteEvent {
+  id: number;
+  midi: number;
+  /** Początek i długość w ćwierćnutach. */
+  start: number;
+  dur: number;
+  hand: Hand;
+  voice: number;
+  finger?: number;
+  spelling: Spelling;
+}
+
+export type SongCategory = 'dziecięce' | 'ludowe' | 'klasyka' | 'świąteczne' | 'okolicznościowe' | 'ćwiczenie';
+
+export type Level = 1 | 2 | 3 | 4 | 5;
+
+export interface SongDef {
+  id: string;
+  title: string;
+  original?: string;
+  composer: string;
+  level: Level;
+  category: SongCategory;
+  /** Ćwierćnuty na minutę. */
+  bpm: number;
+  timeSig: [number, number];
+  keySig: number;
+  keyName: string;
+  R?: string | string[];
+  L?: string | string[];
+  description?: string;
+  skills?: string[];
+}
+
+export interface Song extends SongDef {
+  notes: NoteEvent[];
+  totalBeats: number;
+  barLength: number;
+  pickup: number;
+  /** Puls metronomu w ćwierćnutach (np. 1.5 w 6/8). */
+  pulse: number;
+  hands: Hand[];
+  range: [number, number];
+  stats: SongStats;
+}
+
+export interface SongStats {
+  noteCount: number;
+  seconds: number;
+  notesPerSecond: number;
+  maxChord: number;
+  blackKeys: number;
+  span: number;
+  /** Surowa złożoność wyliczana z nut (tempo, akordy, zmiany pozycji, znaki chromatyczne). */
+  complexity: number;
+}
+
+export interface Step {
+  index: number;
+  start: number;
+  notes: NoteEvent[];
+}

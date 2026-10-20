@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { ExerciseEngine } from '../src/engine/ExerciseEngine';
+import { parseSong } from '../src/music/song';
+import type { SongDef } from '../src/music/types';
+
+const def: SongDef = {
+  id: 't',
+  title: 't',
+  composer: 'x',
+  level: 1,
+  category: 'ćwiczenie',
+  bpm: 60,
+  timeSig: [4, 4],
+  keySig: 0,
+  keyName: 'C',
+  R: 'C4q D4q E4q [C4 E4]q |',
+  L: 'C3w |',
+};
+const song = parseSong(def).song;
+
+describe('tryb „czekaj na mnie”', () => {
+  it('przechodzi przez kroki i liczy błędy', () => {
+    const e = new ExerciseEngine(song, { hands: 'R', mode: 'wait', tempo: 1, countIn: false });
+    e.start(0);
+    expect(e.targets(0).map((n) => n.midi)).toEqual([60]);
+    expect(e.noteOn(62, 0.5).kind).toBe('wrong');
+    expect(e.noteOn(60, 1).kind).toBe('hit');
+    expect(e.noteOn(72, 1.1).kind).toBe('ignored'); // oktawa tuż po trafieniu
+    e.noteOn(62, 2);
+    e.noteOn(64, 3);
+    e.noteOn(64, 4);
+    expect(e.done).toBe(false);
+    e.noteOn(60, 4.05);
+    expect(e.done).toBe(true);
+    const r = e.result();
+    expect(r.hits).toBe(5);
+    expect(r.wrong).toBe(1);
+    expect(r.stars).toBe(1);
+  });
+
+  it('ignoruje dźwięki drugiej ręki, gdy ćwiczymy jedną', () => {
+    const e = new ExerciseEngine(song, { hands: 'R', mode: 'wait', tempo: 1, countIn: false });
+    e.start(0);
+    expect(e.noteOn(48, 0.2).kind).toBe('ignored');
+  });
+});
+
+describe('tryb „w tempie”', () => {
+  it('ocenia precyzję i oznacza pominięte nuty', () => {
+    const e = new ExerciseEngine(song, { hands: 'both', mode: 'tempo', tempo: 1, countIn: false });
+    e.start(10);
+    const t0 = e.beatToTime(0);
+    expect(e.noteOn(60, t0 + 0.03).grade).toBe('perfect');
+    expect(e.noteOn(48, t0 + 0.05).grade).toBe('perfect');
+    expect(e.noteOn(62, t0 + 1.12).grade).toBe('good');
+    expect(e.noteOn(64, t0 + 2 - 0.25).grade).toBe('ok');
+    expect(e.noteOn(67, t0 + 2.5).kind).toBe('wrong');
+    e.update(t0 + 6);
+    expect(e.done).toBe(true);
+    const r = e.result();
+    expect(r.missed).toBe(2);
+    expect(r.hits).toBe(4);
+    expect(r.accuracy).toBeLessThan(0.7);
+  });
+
+  it('pauza nie zalicza nut jako pominiętych', () => {
+    const e = new ExerciseEngine(song, { hands: 'R', mode: 'tempo', tempo: 1, countIn: true });
+    e.start(0);
+    e.pause(1);
+    e.update(30);
+    expect(e.stats.missed).toBe(0);
+    e.resume(30);
+    e.update(30.1);
+    expect(e.stats.missed).toBe(0);
+  });
+});
