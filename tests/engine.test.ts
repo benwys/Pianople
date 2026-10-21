@@ -54,7 +54,7 @@ describe('tryb „w tempie”', () => {
     expect(e.noteOn(48, t0 + 0.05).grade).toBe('perfect');
     expect(e.noteOn(62, t0 + 1.12).grade).toBe('good');
     expect(e.noteOn(64, t0 + 2 - 0.25).grade).toBe('ok');
-    expect(e.noteOn(67, t0 + 2.5).kind).toBe('wrong');
+    expect(e.noteOn(66, t0 + 2.5).kind).toBe('wrong'); // Fis4 — G4 byłby duodecymą trzymanego C3
     e.update(t0 + 6);
     expect(e.done).toBe(true);
     const r = e.result();
@@ -72,5 +72,39 @@ describe('tryb „w tempie”', () => {
     e.resume(30);
     e.update(30.1);
     expect(e.stats.missed).toBe(0);
+  });
+});
+
+describe('artefakty detektora w trybie „w tempie” (pomiary na nagraniach fortepianu)', () => {
+  // start(0): uderzenie b wypada w chwili 0,25 + b s
+  const engine = (hands: 'R' | 'both' = 'both') => {
+    const e = new ExerciseEngine(song, { hands, mode: 'tempo', tempo: 1, countIn: false });
+    e.start(0);
+    return e;
+  };
+
+  it('drugie wykrycie trafionej, wciąż brzmiącej nuty nie jest błędem', () => {
+    const e = engine();
+    expect(e.noteOn(60, 0.25).kind).toBe('hit');
+    expect(e.noteOn(60, 0.8).kind).toBe('ignored');
+    expect(e.result().wrong).toBe(0);
+  });
+
+  it('dźwięk wykryty tuż przed oknem nuty, która ma zabrzmieć, czeka na właściwe uderzenie', () => {
+    const e = engine();
+    expect(e.noteOn(64, 1.85).kind).toBe('ignored');
+    expect(e.noteOn(64, 2.25).kind).toBe('hit');
+  });
+
+  it('alikwot trzymanej nuty basu jest ignorowany, prawdziwa pomyłka — nie', () => {
+    const e = engine();
+    expect(e.noteOn(48, 0.25).kind).toBe('hit');
+    expect(e.noteOn(67, 2.6).kind).toBe('ignored'); // G4 = duodecyma C3
+    expect(e.noteOn(66, 2.6).kind).toBe('wrong'); // Fis4 — nie ma go w nutach
+  });
+
+  it('zła oktawa zamiast właściwej nuty jest błędem', () => {
+    const e = engine('R');
+    expect(e.noteOn(72, 0.25).kind).toBe('wrong');
   });
 });

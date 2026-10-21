@@ -76,6 +76,61 @@
   color: var(--ink-2);
 }
 
+.mi-progress {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.3rem 0.45rem;
+}
+
+.mi-progress-label {
+  font-size: 0.76rem;
+  color: var(--ink-2);
+}
+
+.mi-progress-bar {
+  grid-column: 1;
+  height: 0.9rem;
+  padding: 0.12rem;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+}
+
+.mi-progress-bar i {
+  display: block;
+  height: 100%;
+  background: var(--leaf);
+  transition: width 0.2s;
+}
+
+.mi-progress .btn {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.mi-progress .mi-hint {
+  grid-column: 1 / -1;
+}
+
+.mi-range {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.6rem;
+}
+
+.mi-recording {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.mi-tracks[hidden] {
+  display: none;
+}
+
 .mi-tracks-head {
   flex: none;
   min-height: 1rem;

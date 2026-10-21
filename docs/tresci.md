@@ -110,6 +110,17 @@ deterministycznie z identyfikatora ćwiczenia (np. `t-gama-g-dur-obie`, `v-2-17`
 - **Lekcje** (`src/data/curriculum.ts`, `curriculumAdvanced.ts`) — wprowadzenia i wskazówki własne; ćwiczenia w lekcjach
   to krótkie motywy napisane na potrzeby ścieżki.
 
+## Model i dane do pomiarów
+
+- **Basic Pitch** (`public/models/basic-pitch/`, kod w `src/audio/transcribe/basicPitch.ts`) — sieć do transkrypcji
+  nagrań, © 2022 Spotify AB, Apache License 2.0 (`public/models/basic-pitch/LICENSE.txt`). Uruchamiana przez
+  TensorFlow.js (Apache 2.0).
+- **Progi i wagi klasyfikatora** w `src/audio/transcribe/params.ts` dobrano na 24 fragmentach części walidacyjnej
+  MAESTRO v3 (Google Magenta, CC BY-NC-SA 4.0). Same nagrania i pliki MIDI nie są częścią aplikacji ani repozytorium —
+  służą tylko do pomiarów (`docs/ewaluacja.md`, `scripts/eval/`).
+- Do pomiarów w warunkach „jak z sieci” nagrania renderuje się bankami brzmień Salamander Grand Piano (Alexander Holm,
+  CC BY 3.0) i Upright Piano KW (CC0) — również tylko lokalnie, poza repozytorium.
+
 ## Narzędzia
 
 - `scripts/ly2pianople.mjs` — konwerter podzbioru LilyPond na zapis Pianople (przepisywanie z Mutopii i Wikipedii).
