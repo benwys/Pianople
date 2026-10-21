@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { TranscribedNote } from '../audio/transcribe/notes';
+import { notesToParsedMidi } from '../audio/transcribe/rhythm';
 import { newUserSongId, saveUserSong } from '../data/userSongs';
 import { parseMidi, type MidiTrack, type ParsedMidi } from '../music/midifile';
 import { midiToSongDef, type HandMode, type QuantGrid, type ResolvedGrid } from '../music/midiToSong';
@@ -41,9 +43,38 @@ const HAND_OPTIONS: { v: HandMode; label: string; title: string }[] = [
   { v: 'auto', label: 'auto', title: 'podział automatyczny' },
 ];
 
+type Meter = 'auto' | 3 | 4;
+
+const METER_OPTIONS: { v: Meter; label: string; title: string }[] = [
+  { v: 'auto', label: 'auto', title: 'wykryj z nagrania' },
+  { v: 4, label: '4/4', title: 'cztery ćwierćnuty w takcie' },
+  { v: 3, label: '3/4', title: 'trzy ćwierćnuty w takcie' },
+];
+
+const AUDIO_EXT = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|webm)$/i;
+
+function isAudioFile(file: File): boolean {
+  return AUDIO_EXT.test(file.name) || (file.type.startsWith('audio/') && !/midi/.test(file.type));
+}
+
+interface Recording {
+  notes: TranscribedNote[];
+  duration: number;
+}
+
+interface Progress {
+  label: string;
+  fraction: number;
+}
+
+function clock(sec: number): string {
+  const s = Math.round(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 function fileBaseName(fileName: string): string {
   const name = fileName.split(/[\\/]/).pop() ?? fileName;
-  return name.replace(/\.(mid|midi)$/i, '').trim();
+  return name.replace(/\.(mid|midi|mp3|wav|ogg|oga|opus|m4a|aac|flac|webm)$/i, '').trim();
 }
 
 function trackRange(track: MidiTrack): [number, number] | null {
@@ -63,7 +94,13 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
   const settings = useStore(settingsStore);
   const [songId] = useState(() => newUserSongId());
   const [fileName, setFileName] = useState('');
-  const [parsed, setParsed] = useState<ParsedMidi | null>(null);
+  const [midiFile, setMidiFile] = useState<ParsedMidi | null>(null);
+  const [recording, setRecording] = useState<Recording | null>(null);
+  const [meter, setMeter] = useState<Meter>('auto');
+  /** Fragment nagrania (s). */
+  const [range, setRange] = useState<[number, number]>([0, 0]);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const [choices, setChoices] = useState<TrackChoice[]>([]);
   const [splitMidi, setSplitMidi] = useState(60);
   const [grid, setGrid] = useState<QuantGrid>('auto');
@@ -76,6 +113,18 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
 
   const nm = (midi: number) => noteName(midi, { system: settings.naming, octave: true });
 
+  // nagranie: nuty z transkrypcji zamienione na „plik MIDI” (uderzenia, metrum, tonacja)
+  const parsed = useMemo<ParsedMidi | null>(() => {
+    if (!recording) return midiFile;
+    const [from, to] = range;
+    const notes = recording.notes
+      .filter((n) => n.start >= from && n.start < to)
+      .map((n) => ({ ...n, start: n.start - from, end: Math.min(n.end, to) - from }));
+    return notesToParsedMidi(notes, { beatsPerBar: meter === 'auto' ? undefined : meter }).midi;
+  }, [midiFile, recording, meter, range]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
   const preview = useMemo<PreviewState | null>(() => {
     if (!parsed) return null;
     const handByTrack: Record<number, HandMode> = {};
@@ -83,12 +132,16 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
     const trackIndices = choices.flatMap((choice, i) => (choice.selected ? [i] : []));
     try {
       const result = midiToSongDef(parsed, { trackIndices, handByTrack, splitMidi, grid, title, fileName, id: songId });
+      if (recording) {
+        result.def.composer = 'Transkrypcja nagrania';
+        result.def.description = `Nuty rozpoznane automatycznie z nagrania „${fileName}”. Transkrypcja bywa niedokładna — przy szybkich i gęstych fragmentach sprawdź nuty ze słuchu.`;
+      }
       const { song, errors } = parseSong(result.def);
       return { def: result.def, warnings: result.warnings, grid: result.grid, song, errors, error: null };
     } catch (e) {
       return { def: null, warnings: [], grid: null, song: null, errors: [], error: e instanceof Error ? e.message : 'Nie udało się przetworzyć pliku MIDI.' };
     }
-  }, [parsed, choices, splitMidi, grid, title, fileName, songId]);
+  }, [parsed, recording, choices, splitMidi, grid, title, fileName, songId]);
 
   const trackRows = useMemo(() => parsed?.tracks.map((track, index) => ({ track, index })) ?? [], [parsed]);
   const trackPages = chunk(trackRows, trackFit.per);
@@ -98,20 +151,68 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
     if (trackPage > trackPages.length - 1) setTrackPage(Math.max(0, trackPages.length - 1));
   }, [trackPage, trackPages.length]);
 
+  async function loadRecording(file: File) {
+    const abort = new AbortController();
+    abortRef.current = abort;
+    setProgress({ label: 'Dekodowanie nagrania', fraction: 0 });
+    try {
+      // TensorFlow.js i model ładujemy dopiero teraz — nie obciążają reszty aplikacji
+      const { transcribeAudio } = await import('../audio/transcribe');
+      const result = await transcribeAudio(await file.arrayBuffer(), {
+        signal: abort.signal,
+        onProgress: (p) =>
+          setProgress({ label: p.stage === 'decode' ? 'Dekodowanie nagrania' : p.stage === 'model' ? 'Rozpoznawanie nut' : 'Zapis nut', fraction: p.fraction }),
+      });
+      if (abort.signal.aborted) return;
+      if (!result.notes.length) {
+        setError('W tym nagraniu nie rozpoznano dźwięków pianina.');
+        return;
+      }
+      setRecording({ notes: result.notes, duration: result.duration });
+      setRange([0, Math.ceil(result.duration)]);
+      setChoices([
+        { selected: true, hand: 'R' },
+        { selected: true, hand: 'L' },
+      ]);
+    } catch (e) {
+      if (abort.signal.aborted) return;
+      setError(e instanceof Error ? e.message : 'Nie udało się rozpoznać nut z nagrania.');
+    } finally {
+      if (abortRef.current === abort) abortRef.current = null;
+      setProgress(null);
+    }
+  }
+
+  function cancelRecording() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setProgress(null);
+    setFileName('');
+    setTitle('');
+  }
+
   async function loadFile(file: File) {
+    abortRef.current?.abort();
     setLoading(true);
     setError(null);
-    setParsed(null);
+    setMidiFile(null);
+    setRecording(null);
+    setMeter('auto');
     setChoices([]);
     setTrackPage(0);
     setFileName(file.name);
     setTitle(fileBaseName(file.name));
+    if (isAudioFile(file)) {
+      setLoading(false);
+      await loadRecording(file);
+      return;
+    }
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const midi = parseMidi(bytes);
       const hasNotes = midi.tracks.some((t) => t.notes.length > 0);
       const noteTracks = midi.tracks.flatMap((track, i) => (track.notes.length > 0 ? [i] : []));
-      setParsed(midi);
+      setMidiFile(midi);
       setChoices(
         midi.tracks.map((track, i) => {
           const pos = noteTracks.indexOf(i);
@@ -144,7 +245,7 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
   const visibleTracks = trackPages[trackPageSafe] ?? [];
 
   return (
-    <Sheet fixed title="Import MIDI" onClose={onClose} className="mi-dialog">
+    <Sheet fixed title="Import MIDI lub nagrania" onClose={onClose} className="mi-dialog">
       <div className="mi-body">
         <div className="mi-left">
           <div className="mi-file-row">
@@ -153,7 +254,7 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
               <input
                 className="mi-file-input"
                 type="file"
-                accept=".mid,.midi,audio/midi,audio/x-midi"
+                accept=".mid,.midi,audio/midi,audio/x-midi,.mp3,.wav,.ogg,.oga,.opus,.m4a,.aac,.flac,.webm,audio/*"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.currentTarget.value = '';
@@ -162,24 +263,87 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
               />
             </label>
             <span className="mi-file-name" title={fileName}>
-              {fileName || 'wybierz plik .mid'}
+              {fileName || 'plik .mid albo nagranie (MP3, WAV…)'}
             </span>
           </div>
           {loading && <p className="mi-loading">Wczytywanie pliku…</p>}
+          {progress && (
+            <div className="mi-progress" role="status" aria-live="polite">
+              <span className="mi-progress-label">
+                {progress.label}… {progress.fraction > 0 ? `${Math.round(progress.fraction * 100)}%` : ''}
+              </span>
+              <div className="mi-progress-bar" aria-hidden>
+                <i style={{ width: `${Math.round(progress.fraction * 100)}%` }} />
+              </div>
+              <button className="btn ghost sm" onClick={cancelRecording}>
+                Przerwij
+              </button>
+              <span className="mi-hint">Nagranie nie opuszcza urządzenia — nuty rozpoznaje sieć neuronowa w przeglądarce.</span>
+            </div>
+          )}
           {error && (
             <span className="tag tomato mi-error" role="alert" title={error}>
               {error}
             </span>
           )}
 
-          {trackRows.length > 0 && (
+          {recording && (
+            <div className="well mi-recording">
+              <span className="label">Nagranie</span>
+              <p className="mi-sub">
+                {clock(recording.duration)} min · rozpoznane dźwięki: {recording.notes.length}
+              </p>
+              <p className="mi-hint">
+                Tempo, metrum i tonację wykryto automatycznie. Jeśli takty wyglądają źle, zmień metrum albo siatkę kwantyzacji.
+              </p>
+            </div>
+          )}
+
+          {recording && (
+            <div className="mi-field">
+              <span className="label">Fragment nagrania</span>
+              <div className="mi-range">
+                <Stepper
+                  size="sm"
+                  label="od"
+                  value={range[0]}
+                  min={0}
+                  max={Math.max(0, range[1] - 5)}
+                  step={5}
+                  onChange={(v) => setRange([v, range[1]])}
+                  format={clock}
+                  ariaLabel="Początek fragmentu"
+                />
+                <Stepper
+                  size="sm"
+                  label="do"
+                  value={range[1]}
+                  min={range[0] + 5}
+                  max={Math.ceil(recording.duration)}
+                  step={5}
+                  onChange={(v) => setRange([range[0], v])}
+                  format={clock}
+                  ariaLabel="Koniec fragmentu"
+                />
+              </div>
+            </div>
+          )}
+
+          {recording && (
+            <div className="mi-field">
+              <span className="label">Metrum</span>
+              <Seg size="sm" full value={meter} onChange={setMeter} label="Metrum" options={METER_OPTIONS} />
+            </div>
+          )}
+
+          {!recording && trackRows.length > 0 && (
             <div className="mi-tracks-head">
               <span className="label">Ścieżki</span>
               <span className="tag mi-count">{trackRows.length}</span>
             </div>
           )}
 
-          <div className="mi-tracks" ref={tracksRef}>
+          <div className="mi-tracks" ref={tracksRef} hidden={!!recording}>
             {visibleTracks.length > 0 ? (
               visibleTracks.map(({ track, index }) => {
                 const range = trackRange(track);
@@ -219,11 +383,11 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
                 );
               })
             ) : (
-              <p className="mi-placeholder">Wybierz plik, aby zobaczyć ścieżki.</p>
+              <p className="mi-placeholder">{progress ? '' : 'Wybierz plik MIDI albo nagranie pianina (MP3, WAV, M4A, OGG, FLAC).'}</p>
             )}
           </div>
 
-          {trackPages.length > 1 && (
+          {!recording && trackPages.length > 1 && (
             <PagerNav className="mi-pager" count={trackPages.length} page={trackPageSafe} onPage={setTrackPage} />
           )}
         </div>
@@ -243,20 +407,22 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
             />
           </div>
 
-          <div className="mi-field">
-            <span className="label">Podział rąk</span>
-            <Stepper
-              size="sm"
-              label="od"
-              value={splitMidi}
-              min={36}
-              max={84}
-              onChange={setSplitMidi}
-              format={nm}
-              ariaLabel="Dźwięk podziału rąk"
-            />
-            <span className="mi-hint">Od tego dźwięku w górę gra prawa ręka, poniżej lewa.</span>
-          </div>
+          {!recording && (
+            <div className="mi-field">
+              <span className="label">Podział rąk</span>
+              <Stepper
+                size="sm"
+                label="od"
+                value={splitMidi}
+                min={36}
+                max={84}
+                onChange={setSplitMidi}
+                format={nm}
+                ariaLabel="Dźwięk podziału rąk"
+              />
+              <span className="mi-hint">Od tego dźwięku w górę gra prawa ręka, poniżej lewa.</span>
+            </div>
+          )}
 
           <div className="mi-field">
             <span className="label">Siatka kwantyzacji</span>
@@ -283,7 +449,7 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
                 </p>
               </>
             ) : (
-              <p className="mi-placeholder">Wybierz plik MIDI, aby zobaczyć podgląd.</p>
+              <p className="mi-placeholder">Wybierz plik, aby zobaczyć podgląd.</p>
             )}
             {preview?.error && (
               <span className="tag tomato mi-error" role="alert">
@@ -310,7 +476,7 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
       </div>
 
       <div className="mi-foot">
-        <span className="mi-foot-note">{preview?.def && canSave ? 'Gotowe do zapisu' : 'Wybierz ścieżki i sprawdź podgląd'}</span>
+        <span className="mi-foot-note">{preview?.def && canSave ? 'Gotowe do zapisu' : recording ? 'Sprawdź podgląd' : 'Wybierz ścieżki i sprawdź podgląd'}</span>
         <button className="btn primary sm" onClick={save} disabled={!canSave}>
           <Icon name="check" /> Zapisz w bibliotece
         </button>

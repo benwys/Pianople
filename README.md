@@ -30,7 +30,7 @@ npm run build
 ```
 
 Testy (zapis nut wszystkich utworów i lekcji, silnik ćwiczeń i analiza wyników, detektor na syntetycznym pianinie,
-gry, import MIDI, układ pięciolinii, statystyki):
+gry, import MIDI i nagrań, układ pięciolinii, statystyki):
 
 ```bash
 npm test
@@ -72,9 +72,12 @@ node scripts/build-icons.mjs
 | Widok | `src/ui/render/*.ts` | canvas: spadające nuty jak wycinanki z papieru, pikselowe efekty trafień i pozycja dłoni, pięciolinia z belkami, pauzami, łukami i dwoma głosami |
 | Gry | `src/games/*.ts` | czytanie nut i trening słuchu (czysta logika, testowana w Node) |
 | Import | `src/music/midifile.ts`, `midiToSong.ts` | parser plików MIDI, kwantyzacja i zamiana na zapis nut |
+| Nagrania | `src/audio/transcribe/*.ts` | MP3/WAV/OGG/M4A/FLAC → sieć Basic Pitch (TensorFlow.js, ładowana tylko przy imporcie) → nuty z klasyfikatorem alikwotów → uderzenia metrum, tempo, metrum, tonacja, podział na ręce |
 
-Detekcja jest „score-informed”: silnik podaje detektorowi dźwięki oczekiwane w danej chwili, dla nich progi są niższe,
-a alikwoty i oktawy innych brzmiących dźwięków nie są brane za nowe uderzenia. Kreator kalibracji (Ustawienia →
+Detekcja jest „score-informed”: silnik podaje detektorowi dźwięki oczekiwane w danej chwili, dla nich progi są niższe
+i działa dla nich dodatkowy, odporny na szum detektor uderzeń (pasma 1/3 oktawy), a alikwoty i oktawy innych brzmiących
+dźwięków nie są brane za nowe uderzenia. Silnik ćwiczeń nie liczy jako błąd zdarzeń, które tłumaczą same nuty (drugie
+wykrycie brzmiącej nuty, alikwot trafionego basu). Kreator kalibracji (Ustawienia →
 Mikrofon) mierzy szum tła, strój pianina, rozpoznawanie akordu i opóźnienie (granie razem z kliknięciami metronomu)
 i proponuje czułość, A4 i kompensację opóźnienia.
 
@@ -95,7 +98,23 @@ i proponuje czułość, A4 i kompensację opóźnienia.
   - **Słowniczek** — 48 pojęć (zapis nut, rytm i metrum, gamy i akordy, gra) z etapem, w którym pojawiają się na ścieżce.
 - **Statystyki** — czas ćwiczeń z 14 dni, dokładność z ostatnich sesji, najlepsze wyniki, 20 odznak,
   kopia zapasowa postępów (eksport/import JSON).
-- **Moje utwory** — import plików MIDI (wybór ścieżek i rąk, kwantyzacja, łuki przez kreski taktowe, do dwóch głosów na rękę).
+- **Moje utwory** — import plików MIDI (wybór ścieżek i rąk, kwantyzacja, łuki przez kreski taktowe, do dwóch głosów na rękę)
+  i nagrań fortepianu (zob. niżej).
+
+## Import nagrań (MP3)
+
+W Bibliotece „Importuj MIDI / MP3” przyjmuje też nagranie pianina — MP3, WAV, OGG, M4A albo FLAC do 15 minut, np.
+aranżację, którą masz na dysku. Nagranie nie opuszcza urządzenia: dekoduje je przeglądarka, a nuty rozpoznaje sieć
+neuronowa Basic Pitch (Spotify, Apache 2.0) uruchamiana lokalnie przez TensorFlow.js (WebGL, zapasowo CPU). Potem
+fortepianowy klasyfikator odrzuca alikwoty, a z nut powstaje zapis: tempo z uderzeń metrum (rubato nie psuje taktów),
+metrum 3/4 albo 4/4, tonacja, podział na ręce w zasięgu dłoni. W oknie importu można wybrać fragment nagrania,
+zmienić metrum i siatkę kwantyzacji.
+
+Na prawdziwym fortepianie (MAESTRO, fragmenty, których model nie widział) początki nut rozpoznaje z F1 85%
+(precyzja 88%, czułość 82%); na nagraniach cyfrowego fortepianu, jak w aranżacjach z sieci, 87–88%, także
+w gęstych utworach w tempie 160–200 BPM w stylu Rush E (85%). Pomiary i sposób ich powtórzenia:
+[docs/ewaluacja.md](docs/ewaluacja.md) (`npm run eval`). Aplikacja nie pobiera nagrań z serwisów takich jak YouTube —
+importujesz plik, do którego masz prawo.
 
 ## Ścieżka nauki — 3 tory, 21 etapów, każdy kończy się utworem
 
@@ -163,9 +182,9 @@ node scripts/ly2pianople.mjs utwor.ly --var upper
 
 ## Ograniczenia MVP
 
-- Detektor był strojony na syntetycznych dźwiękach pianina (szum, pogłos, filtr mikrofonu telefonu) i na wbudowanym
-  syntezatorze w przeglądarce. W symulowanym wykonaniu czterech utworów na obie ręce rozpoznaje 81–100% nut
-  (`tests/songplay.test.ts`); na prawdziwych instrumentach i różnych telefonach trzeba go jeszcze sprawdzić i skalibrować.
+- Detektor jest mierzony na nagraniach prawdziwego fortepianu z zapisem MIDI (MAESTRO) z symulacją telefonu, pogłosu,
+  szumu i rozstrojenia ([docs/ewaluacja.md](docs/ewaluacja.md)); na prawdziwych telefonach i pianinach trzeba go jeszcze
+  sprawdzić — zwłaszcza mikrofony z agresywnym przetwarzaniem dźwięku.
 - Bez nut oczekiwanych (wolna gra) bardzo niskie dźwięki (poniżej A2) mogą być rozpoznawane o oktawę za wysoko,
   bo mikrofony telefonów tłumią ton podstawowy; w ćwiczeniach ten problem kompensuje podpowiedź z nut.
 - Postępy, ustawienia i zaimportowane utwory są zapisywane lokalnie w przeglądarce (localStorage); przeniesienie

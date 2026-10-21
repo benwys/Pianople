@@ -269,6 +269,28 @@ export class ExerciseEngine {
     }
     const lw = this.lastWrong.get(midi);
     if (lw !== undefined && time - lw < 0.25) return true;
+    if (this.opts.mode === 'tempo' && this.scoreExplains(midi, time)) return true;
+    return false;
+  }
+
+  /**
+   * Zdarzenie, które tłumaczą same nuty (pomiary na nagraniach fortepianu): ten sam dźwięk wykryty
+   * drugi raz, póki trafiona nuta jeszcze brzmi; dźwięk wyprzedzający o kilka setnych granicę okna
+   * nutę, która dopiero ma zabrzmieć (zostaje do zagrania); alikwot trafionej nuty, która jeszcze brzmi.
+   */
+  private scoreExplains(midi: number, time: number): boolean {
+    for (const n of this.notes) {
+      const start = this.beatToTime(n.start);
+      if (start > time + 0.5) break;
+      const d = midi - n.midi;
+      if (d !== 0 && d !== 12 && d !== 19 && d !== 24 && d !== 28) continue;
+      const mark = this.marks.get(n.id)!;
+      // alikwoty wybrzmiewają dłużej niż zapisana nuta (pedał, rezonans strun)
+      const len = n.dur * this.secondsPerBeat;
+      const end = start + (d === 0 ? Math.max(0.6, len) : Math.max(1.5, len + 0.5));
+      if (d === 0 && mark.state === 'pending' && start > time) return true;
+      if (mark.state === 'hit' && mark.time !== undefined && time > mark.time && time < end) return true;
+    }
     return false;
   }
 

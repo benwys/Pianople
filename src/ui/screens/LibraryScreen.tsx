@@ -141,7 +141,7 @@ export function LibraryScreen() {
     <div className="screen lib-screen">
       <TopBar title="Biblioteka" sub={`${SONGS.length} ${plural(SONGS.length, 'utwór', 'utwory', 'utworów')} z domeny publicznej`}>
         <button className="btn sm lib-import" onClick={() => setImportOpen(true)}>
-          <Icon name="upload" /> Importuj MIDI
+          <Icon name="upload" /> Importuj MIDI / MP3
         </button>
       </TopBar>
 
