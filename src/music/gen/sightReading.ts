@@ -269,11 +269,12 @@ function bassEvents(key: KeyDef, plan: BarPlan[], m: Meter, texture: 'bass1' | '
   plan.forEach((bar, b) => {
     const [root, fifth] = BASS[bar.chord];
     const f = (d: number) => (b === 0 && ev.length === 0 ? finger('L', d) : undefined);
-    if (texture === 'bass1' || len === 3 || b === plan.length - 1) {
+    if (texture === 'bass1' || b === plan.length - 1) {
       ev.push(note(pos(key, 'L', root), len, f(root)));
     } else {
-      const half = len / 2;
-      ev.push(note(pos(key, 'L', root), half, f(root)), note(pos(key, 'L', fifth), half));
+      // pryma na raz, kwinta w drugiej części taktu: w 3/4 półnuta i ćwierćnuta, w 6/8 dwie ćwierćnuty z kropką
+      const first = len === 3 && m[1] === 4 ? 2 : len / 2;
+      ev.push(note(pos(key, 'L', root), first, f(root)), note(pos(key, 'L', fifth), len - first));
     }
   });
   return ev;

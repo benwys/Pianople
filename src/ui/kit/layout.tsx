@@ -53,6 +53,25 @@ export function useFitGrid(
   return fit;
 }
 
+/** Ile wierszy tekstu mieści się w kontenerze — do line-clamp pierwszego dziecka, gdy kontener rośnie z ekranem. */
+export function useFitLines(ref: RefObject<HTMLElement | null>): number {
+  const [lines, setLines] = useState(3);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const lh = parseFloat(getComputedStyle(el.firstElementChild ?? el).lineHeight) || remPx() * 1.35;
+      const n = Math.max(1, Math.floor((el.clientHeight + 1) / lh));
+      setLines((p) => (p === n ? p : n));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return lines;
+}
+
 export function chunk<T>(items: T[], per: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += Math.max(1, per)) out.push(items.slice(i, i + Math.max(1, per)));

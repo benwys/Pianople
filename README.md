@@ -88,15 +88,22 @@ i proponuje czułość, A4 i kompensację opóźnienia.
   i „Trening słuchu” (powtórz dźwięk, interwały, echo melodii, dur czy moll), a do tego ćwiczenia generowane
   (`src/music/gen/`, deterministycznie z identyfikatora, więc wyniki zapisują się jak przy utworach):
   - **Technika** — pozycje pięciopalcowe, gamy na jedną i dwie oktawy, ruch przeciwny, trójdźwięki z przewrotami,
-    pasaże, kadencja I–IV–I–V7–I i Hanon nr 1 w 14 tonacjach (8 durowych, 6 molowych), ze standardowym palcowaniem;
+    pasaże, kadencja I–IV–I–V7–I i Hanon nr 1, ze standardowym palcowaniem — łącznie 14 tonacji (8 durowych,
+    6 molowych; ruch przeciwny w 8, pasaże w 6, Hanon w C-dur);
   - **A vista** — za każdym razem nowa melodia do przeczytania z nut (5 poziomów powiązanych z etapami ścieżki)
     i ćwiczenia rytmiczne (4 poziomy, od ćwierćnut do 6/8);
   - **Słowniczek** — 48 pojęć (zapis nut, rytm i metrum, gamy i akordy, gra) z etapem, w którym pojawiają się na ścieżce.
-- **Statystyki** — czas ćwiczeń z 14 dni, dokładność z ostatnich sesji, najlepsze wyniki, 18 odznak,
+- **Statystyki** — czas ćwiczeń z 14 dni, dokładność z ostatnich sesji, najlepsze wyniki, 20 odznak,
   kopia zapasowa postępów (eksport/import JSON).
 - **Moje utwory** — import plików MIDI (wybór ścieżek i rąk, kwantyzacja, łuki przez kreski taktowe, do dwóch głosów na rękę).
 
-## Ścieżka nauki — 12 etapów, każdy kończy się utworem
+## Ścieżka nauki — 3 tory, 21 etapów, każdy kończy się utworem
+
+Tory odblokowują się niezależnie: lekcje idą po kolei w obrębie toru, a pierwsza lekcja każdego toru jest otwarta,
+więc grający już uczeń może zacząć od toru II. „Kontynuuj” prowadzi do toru, w którym ostatnio grano
+(`src/data/curriculum.ts`, `src/data/curriculumTracks.ts`, `src/store/progress.ts`).
+
+### Tor I — Podstawy (etapy 1–12)
 
 | Etap | Temat | Utwór końcowy |
 | --- | --- | --- |
@@ -112,6 +119,24 @@ i proponuje czułość, A4 i kompensację opóźnienia.
 | 10 | Harmonia: progresja I–V–vi–iii–IV–I–IV–V, przewroty, bas ostinato | Kanon (Pachelbel) |
 | 11 | Akordy łamane, szesnastki, dwa głosy w lewej ręce | Preludium C-dur (Bach, BWV 846) |
 | 12 | Metrum 3/8, chromatyka E–Dis, przekazywanie melodii między rękami | Dla Elizy (Beethoven) |
+
+### Tor II — Średniozaawansowany (etapy 13–18) i tor III — Chopin (etapy 19–21)
+
+Każdy etap zaczyna się rozgrzewką z generatora techniki w tonacji utworu, potem są fragmenty utworu wycięte z zapisu
+z biblioteki (`excerpt` w `src/data/lessonKit.ts`: ręce osobno, razem, najtrudniejsze miejsce), a na końcu cały utwór.
+Lekcje grane są z pięciolinii, bez podpisów nut.
+
+| Etap | Temat | Rozgrzewka | Utwór końcowy |
+| --- | --- | --- | --- |
+| 13 | Klasyczna fraza, F-dur, triola | gama F-dur | Menuet F-dur KV 2 (Mozart) |
+| 14 | Dwa głosy, g-moll i B-dur | gama g-moll | Menuet g-moll BWV Anh. 115 (Petzold) |
+| 15 | Chorał: dwa głosy w każdej ręce, dźwięk pedałowy | kadencja G-dur | Poranna modlitwa op. 39 nr 1 (Czajkowski) |
+| 16 | Równe ósemki, melodia w lewej ręce | Hanon nr 1 | Szczerość op. 100 nr 1 (Burgmüller) |
+| 17 | Forma sonatowa, biegniki, łamane oktawy | gama C-dur na 2 oktawy | Sonatina op. 36 nr 1, cz. I (Clementi) |
+| 18 | Szesnastki w obu rękach, lekkie akordy | gama a-moll na 2 oktawy | Arabeska op. 100 nr 2 (Burgmüller) |
+| 19 | Rytm mazurka, akordy z melodią w górnym głosie | kadencja A-dur | Preludium A-dur op. 28 nr 7 (Chopin) |
+| 20 | Melodia nad ósemkowymi akordami | przewroty e-moll | Preludium e-moll op. 28 nr 4 (Chopin) |
+| 21 | Akordy czterodźwiękowe, oktawy w basie | kadencja c-moll | Preludium c-moll op. 28 nr 20 (Chopin) |
 
 ## Biblioteka — 47 utworów, 5 poziomów
 

@@ -93,7 +93,7 @@ export function TrainingScreen() {
           icon="hand"
           tone="pine"
           title="Technika"
-          text="Pozycje pięciopalcowe, gamy ze standardowym palcowaniem, przewroty, pasaże, kadencje i Hanon — w 14 tonacjach."
+          text="Pozycje pięciopalcowe, gamy ze standardowym palcowaniem, przewroty, pasaże, kadencje i Hanon — łącznie 14 tonacji."
           tags={['14 tonacji', 'gamy', 'pasaże']}
           record={techDone > 0 ? `Zaliczone: ${techDone}` : 'Bez wyników'}
           path="/trening/technika"

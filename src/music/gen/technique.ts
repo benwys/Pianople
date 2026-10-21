@@ -91,8 +91,8 @@ export const TECH_KINDS: readonly TechKindInfo[] = [
     keys: ALL_KEYS,
     hands: HANDS3,
     desc: (k) =>
-      `Gama ${k.name}${k.mode === 'moll' ? ' harmoniczna' : ''} na jedną oktawę ze standardowym palcowaniem. W górę kciuk przechodzi pod dłonią, w dół palce przechodzą nad kciukiem.`,
-    tips: ['Kciuk przygotuj wcześnie — zanim zabraknie palców.', 'W molu harmonicznym VII stopień jest podwyższony o pół tonu.'],
+      `Gama ${k.name}${k.mode === 'moll' ? ' harmoniczna (z podwyższonym VII stopniem)' : ''} na jedną oktawę ze standardowym palcowaniem. Prawa ręka: w górę kciuk przechodzi pod dłonią, w dół palce nad kciukiem; lewa odwrotnie.`,
+    tips: ['Kciuk przygotuj wcześnie — zanim zabraknie palców.', 'Przy przejściu kciuka nadgarstek zostaje na tej samej wysokości.'],
   },
   {
     id: 'gama2',
@@ -151,7 +151,7 @@ export const TECH_KINDS: readonly TechKindInfo[] = [
     bpm: 60,
     keys: ARP_KEYS,
     hands: HANDS3,
-    desc: (k) => `Pasaż ${k.name} na dwie oktawy w ósemkach: po trzech dźwiękach kciuk przechodzi pod dłonią na kolejną tonikę.`,
+    desc: (k) => `Pasaż ${k.name} na dwie oktawy w ósemkach: co trzy dźwięki dłoń przenosi się na kolejną tonikę — kciuk przechodzi pod dłonią albo palec nad kciukiem.`,
     tips: ['Przejście kciuka ma być niesłyszalne.', 'Ramię płynie w bok razem z dłonią.'],
   },
   {
@@ -178,7 +178,7 @@ export const TECH_KINDS: readonly TechKindInfo[] = [
     hands: HANDS3,
     desc: () =>
       'Ćwiczenie nr 1 z „Pianisty wirtuoza” Charles’a-Louisa Hanona (1873): wzór pięciu dźwięków wędruje w górę i w dół gamy C-dur. Graj wolno i bardzo równo.',
-    tips: ['W górę palce 1-2-3-4-5-4-3-2, w dół 5-4-3-2-1-2-3-4.', 'Kilka minut dziennie wystarczy — przy zmęczeniu przerwij.'],
+    tips: ['Prawa ręka w górę 1-2-3-4-5-4-3-2, w dół 5-4-3-2-1-2-3-4; lewa odwrotnie.', 'Kilka minut dziennie wystarczy — przy zmęczeniu przerwij.'],
   },
 ];
 

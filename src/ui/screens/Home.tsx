@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { findLesson, STAGES } from '../../data/curriculum';
+import { findLesson, STAGES, TRACKS, trackOfStage } from '../../data/curriculum';
 import { getSongDef, SONGS } from '../../data/songs';
 import { go } from '../../router';
 import { dailySeries, isLessonUnlocked, localDate, nextLessonId, progressStore, stageProgress, streak, type Progress } from '../../store/progress';
@@ -193,6 +193,7 @@ export function Home() {
   const next = findLesson(nextId);
   const stageIndex = next ? STAGES.indexOf(next.stage) : 0;
   const stage = STAGES[stageIndex];
+  const track = trackOfStage(stage);
   const sp = stageProgress(p, stageIndex);
   const started = Object.keys(p.lessons).length > 0 || p.practiceSeconds > 0;
   const totalStars = Object.values(p.lessons).reduce((a, r) => a + r.stars, 0);
@@ -257,7 +258,7 @@ export function Home() {
             <span className="continue-head">
               <span className="label">{started ? 'Kontynuuj' : 'Zacznij tutaj'}</span>
               <span className="tag ink">
-                Etap {stage.n}/{STAGES.length}
+                {track === TRACKS[0] ? '' : `Tor ${track.roman} · `}Etap {stage.n}/{track.stages.at(-1)!.n}
               </span>
             </span>
             <span className="continue-title">{next?.lesson.title ?? 'Pierwsze kroki'}</span>

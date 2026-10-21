@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { STAGES } from '../../data/curriculum';
+import { STAGES, TRACKS, type TrackDef } from '../../data/curriculum';
 import { go } from '../../router';
-import { isLessonUnlocked, nextLessonId, progressStore, stageProgress } from '../../store/progress';
+import { isLessonUnlocked, nextLessonId, nextLessonInTrack, progressStore, stageProgress, trackOfLesson, type Progress } from '../../store/progress';
 import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
+import { plural } from '../format';
 import { Icon, Stars } from '../Icons';
-import { Pager, TopBar } from '../kit';
+import { Pager, Seg, TopBar } from '../kit';
 import './path.css';
 
 /** Pierwsze zdanie opisu lekcji — pełny akapit zostaje na ekranie lekcji. */
@@ -15,26 +16,48 @@ function firstSentence(text: string): string {
   return end >= 0 ? text.slice(0, end + 1) : text;
 }
 
+/** Etap, od którego zaczyna się przeglądanie toru: ten z następną lekcją, a w ukończonym torze — ostatni. */
+function startPage(p: Progress, track: TrackDef, nextId: string): number {
+  const id = track.stages.some((st) => st.lessons.some((l) => l.id === nextId)) ? nextId : nextLessonInTrack(p, track);
+  const i = track.stages.findIndex((st) => st.lessons.some((l) => l.id === id));
+  return i >= 0 ? i : track.stages.length - 1;
+}
+
 export function PathScreen() {
   const p = useStore(progressStore);
   useStore(settingsStore);
   const nextId = nextLessonId(p);
-  const startStage = Math.max(
-    0,
-    STAGES.findIndex((st) => st.lessons.some((l) => l.id === nextId)),
-  );
-  const [page, setPage] = useState(startStage);
+  const [trackId, setTrackId] = useState(() => trackOfLesson(nextId).id);
+  const track = TRACKS.find((t) => t.id === trackId) ?? TRACKS[0];
+  const stages = track.stages;
+  const [page, setPage] = useState(() => startPage(p, track, nextId));
 
-  const totalStars = STAGES.reduce(
+  const chooseTrack = (id: string) => {
+    const t = TRACKS.find((x) => x.id === id) ?? TRACKS[0];
+    setTrackId(t.id);
+    setPage(startPage(p, t, nextId));
+  };
+
+  const totalStars = stages.reduce(
     (sum, st) => sum + st.lessons.reduce((stars, l) => stars + (p.lessons[l.id]?.stars ?? 0), 0),
     0,
   );
-  const maxStars = STAGES.reduce((sum, st) => sum + st.lessons.length * 3, 0);
+  const maxStars = stages.reduce((sum, st) => sum + st.lessons.length * 3, 0);
 
   return (
     <div className="screen pa-screen">
-      <TopBar title="Ścieżka nauki" sub={`${STAGES.length} etapów · każdy kończy się utworem`}>
-        <span className="chip pa-total" title="Gwiazdki na całej ścieżce" aria-label={`${totalStars} z ${maxStars} gwiazdek`}>
+      <TopBar
+        title="Ścieżka nauki"
+        sub={`${track.title} · ${stages.length} ${plural(stages.length, 'etap', 'etapy', 'etapów')} · ${track.desc}`}
+      >
+        <Seg
+          value={track.id}
+          onChange={chooseTrack}
+          label="Tor nauki"
+          className="pa-tracks"
+          options={TRACKS.map((t) => ({ v: t.id, label: t.roman, title: `Tor ${t.roman}: ${t.title}` }))}
+        />
+        <span className="chip pa-total" title={`Gwiazdki w torze ${track.roman}`} aria-label={`${totalStars} z ${maxStars} gwiazdek`}>
           <Icon name="starFill" />
           <span className="pa-total-num">{totalStars}</span>
           <span className="pa-total-max">/{maxStars}</span>
@@ -53,8 +76,8 @@ export function PathScreen() {
         </button>
 
         <div className="pa-kb" role="group" aria-label="Wybierz etap">
-          {STAGES.map((st, si) => {
-            const prog = stageProgress(p, si);
+          {stages.map((st, si) => {
+            const prog = stageProgress(p, STAGES.indexOf(st));
             const complete = prog.done === st.lessons.length;
             const locked = !isLessonUnlocked(p, st.lessons[0].id);
             const current = st.lessons.some((l) => l.id === nextId);
@@ -90,8 +113,8 @@ export function PathScreen() {
 
         <button
           className="icon-btn sm"
-          onClick={() => setPage((v) => Math.min(STAGES.length - 1, v + 1))}
-          disabled={page >= STAGES.length - 1}
+          onClick={() => setPage((v) => Math.min(stages.length - 1, v + 1))}
+          disabled={page >= stages.length - 1}
           aria-label="Następny etap"
           title="Następny etap"
         >
@@ -99,12 +122,12 @@ export function PathScreen() {
         </button>
       </div>
 
-      <Pager count={STAGES.length} page={page} onPage={setPage} className="pa-pager" label="Etapy ścieżki nauki">
+      <Pager key={track.id} count={stages.length} page={page} onPage={setPage} className="pa-pager" label={`Etapy toru ${track.roman}`}>
         {(si) => {
-          const st = STAGES[si];
-          const prog = stageProgress(p, si);
+          const st = stages[si];
+          const prog = stageProgress(p, STAGES.indexOf(st));
           const many = st.lessons.length >= 7;
-          const icon = si === STAGES.length - 1 ? 'trophy' : 'flag';
+          const icon = si === stages.length - 1 ? 'trophy' : 'flag';
           return (
             <section className="pa-stage-page" aria-label={`Etap ${st.n}: ${st.title}`}>
               <article className="card pa-card" style={{ ['--stage' as string]: st.color }} aria-labelledby={`pa-stage-title-${st.id}`}>

@@ -7,7 +7,7 @@ trzeba dopisać go także tutaj. Test `tests/songs.test.ts` pilnuje, żeby każd
 ## Zasady
 
 - **Tylko domena publiczna lub wolne licencje.** Kompozycje i melodie muszą być w domenie publicznej. Zapis nutowy
-  przepisujemy z wydań, które same są w domenie publicznej (XIX w.), z plików Mutopia Project oznaczonych jako
+  przepisujemy z wydań, które same są w domenie publicznej (XIX i początek XX w.), z plików Mutopia Project oznaczonych jako
   Public Domain albo z zapisów w Wikipedii (CC BY-SA 4.0, z podaniem źródła).
 - **Opracowanie własne** oznacza, że melodia tradycyjna (albo temat z domeny publicznej) została zapisana od nowa,
   a bas, akordy i palcowanie są nasze. Nie przepisujemy współczesnych opracowań ani podręczników.
@@ -21,7 +21,7 @@ trzeba dopisać go także tutaj. Test `tests/songs.test.ts` pilnuje, żeby każd
 
 | Licencja | Utworów |
 | --- | --- |
-| Domena publiczna (wydania z XIX w.) | 14 |
+| Domena publiczna (wydania z XIX i początku XX w.) | 14 |
 | CC BY-SA 4.0 (zapisy z Wikipedii) | 12 |
 | Opracowanie własne | 21 |
 
@@ -30,19 +30,19 @@ Zapisy z Wikipedii zostały przepisane z kodu LilyPond w artykułach (`<score>`)
 Pole `source` takiego utworu zawiera źródło, link do artykułu i licencję; źródło, zmiany i licencja są pokazane
 we wprowadzeniu na ekranie utworu.
 
-### Domena publiczna — wg wydań z XIX w. (Mutopia Project, Bach-Gesellschaft, Breitkopf & Härtel) (14)
+### Domena publiczna — wg wydań z XIX i początku XX w. (Mutopia Project, Bach-Gesellschaft, Breitkopf & Härtel, Schirmer) (14)
 
 | Utwór | Poz. | Źródło | Zmiany |
 | --- | --- | --- | --- |
 | Menuet F-dur (KV 2) — Wolfgang Amadeus Mozart | 3 | [Mutopia Project: menuet_k2.ly (wg Breitkopf & Härtel, 1877–1910)](https://www.mutopiaproject.org/ftp/MozartWA/KV2/menuet_k2/menuet_k2.ly) | ozdobniki pominięte |
 | Musette D-dur (BWV Anh. 126, z Notatnika Anny Magdaleny Bach) — Autor nieznany (przypisywany J.S. Bachowi) | 3 | [Mutopia Project: anna-magdalena-22.ly (wg Bach-Gesellschaft)](https://www.mutopiaproject.org/ftp/BachJS/BWVAnh126/anna-magdalena-22/anna-magdalena-22.ly) | powtórzenia rozpisane |
-| Menuet G-dur (BWV Anh. 116) (BWV Anh. 116, z Notatnika Anny Magdaleny Bach) — Autor nieznany (przypisywany J.S. Bachowi) | 4 | [Mutopia Project: anna-magdalena-07.ly (wg Bach-Gesellschaft)](https://www.mutopiaproject.org/ftp/BachJS/BWVAnh116/anna-magdalena-07/anna-magdalena-07.ly) | powtórzenia rozpisane |
+| Menuet G-dur (BWV Anh. 116, z Notatnika Anny Magdaleny Bach) — Autor nieznany (przypisywany J.S. Bachowi) | 4 | [Mutopia Project: anna-magdalena-07.ly (wg Bach-Gesellschaft)](https://www.mutopiaproject.org/ftp/BachJS/BWVAnh116/anna-magdalena-07/anna-magdalena-07.ly) | powtórzenia rozpisane |
 | Menuet g-moll (BWV Anh. 115, z Notatnika Anny Magdaleny Bach) — Christian Petzold (przypisywany J.S. Bachowi) | 4 | [Mutopia Project: anna-magdalena-05.ly (wg Bach-Gesellschaft)](https://www.mutopiaproject.org/ftp/BachJS/BWVAnh115/anna-magdalena-05/anna-magdalena-05.ly) | powtórzenia rozpisane, głos akordowy wydzielony |
 | Poranna modlitwa (op. 39 nr 1, z Albumu dla młodzieży) — Piotr Czajkowski | 4 | [Mutopia Project: 01MorningPrayer.ly (wg Schirmer, 1904)](https://www.mutopiaproject.org/ftp/TchaikovskyPI/O39/01MorningPrayer/01MorningPrayer.ly) | — |
 | Preludium A-dur (op. 28 nr 7) — Fryderyk Chopin | 4 | [Mutopia Project: Chop-28-7 (wg Edition Peters)](https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-7/Chop-28-7-lys.zip) | przednutka pominięta, pedał nie jest oceniany |
 | Szczerość (La candeur, op. 100 nr 1) — Friedrich Burgmüller | 4 | [Mutopia Project: 25EF-01.ly (wg Collection Litolff, XIX w.)](https://www.mutopiaproject.org/ftp/BurgmullerJFF/O100/25EF-01/25EF-01.ly) | powtórzenia rozpisane |
 | Arabeska (L’arabesque, op. 100 nr 2) — Friedrich Burgmüller | 5 | [Mutopia Project: 25EF-02.ly (wg Collection Litolff, XIX w.)](https://www.mutopiaproject.org/ftp/BurgmullerJFF/O100/25EF-02/25EF-02.ly) | powtórzenia rozpisane |
-| Dla Elizy (Für Elise, WoO 59 (części A i B)) — Ludwig van Beethoven | 5 | L. van Beethoven, Für Elise WoO 59 — wydanie Breitkopf & Härtel (1888) | części A i B, powtórzenia rozpisane |
+| Dla Elizy (Für Elise, WoO 59, części A i B) — Ludwig van Beethoven | 5 | L. van Beethoven, Für Elise WoO 59 — wydanie Breitkopf & Härtel (1888) | części A i B, powtórzenia rozpisane |
 | Menuet G-dur (BWV Anh. 114, z Notatnika Anny Magdaleny Bach) — Christian Petzold (przypisywany J.S. Bachowi) | 5 | Notatnik Anny Magdaleny Bach (1725), BWV Anh. 114 — wydanie Bach-Gesellschaft | bez powtórzeń |
 | Preludium C-dur (Das Wohltemperierte Klavier I, BWV 846) — Johann Sebastian Bach | 5 | J.S. Bach, Das Wohltemperierte Klavier I (1722), BWV 846 — wydanie Bach-Gesellschaft | — |
 | Preludium c-moll (op. 28 nr 20) — Fryderyk Chopin | 5 | [Mutopia Project: Chop-28-20.ly (wg Edition Peters)](https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-20/Chop-28-20.ly) | — |
@@ -99,7 +99,7 @@ deterministycznie z identyfikatora ćwiczenia (np. `t-gama-g-dur-obie`, `v-2-17`
 
 | Ćwiczenie | Plik | Zakres | Uwagi |
 | --- | --- | --- | --- |
-| Technika | `technique.ts`, `keys.ts` | 11 rodzajów (pozycje pięciopalcowe, gamy na 1 i 2 oktawy, ruch przeciwny, trójdźwięki z przewrotami, pasaże, kadencja I–IV–I–V7–I, Hanon nr 1) w 14 tonacjach | palcowania gam wg standardowych tabel; Hanon nr 1 — „Le pianiste virtuose” (1873), domena publiczna |
+| Technika | `technique.ts`, `keys.ts` | 11 rodzajów (pozycje pięciopalcowe, gamy na 1 i 2 oktawy, ruch przeciwny, trójdźwięki z przewrotami, pasaże, kadencja I–IV–I–V7–I, Hanon nr 1) — łącznie 14 tonacji: ruch przeciwny w 8, pasaże w 6, Hanon w C-dur | palcowania gam wg standardowych tabel; Hanon nr 1 — „Le pianiste virtuose” (1873), domena publiczna |
 | A vista | `sightReading.ts` | 5 poziomów powiązanych z etapami ścieżki | nowa melodia z ziarna: kontur, skoki, kadencja na końcu frazy |
 | Rytm | `rhythm.ts` | 4 poziomy (ćwierćnuty → ósemki → kropki i 6/8) | rytm z komórek dobranych do poziomu |
 
@@ -107,8 +107,9 @@ deterministycznie z identyfikatora ćwiczenia (np. `t-gama-g-dur-obie`, `v-2-17`
 
 - **Słowniczek** (`src/data/glossary.ts`) — 48 haseł w 4 kategoriach (zapis nut, rytm i metrum, gamy i akordy, gra);
   definicje własne, pisane dla początkujących.
-- **Lekcje** (`src/data/curriculum.ts`, `curriculumAdvanced.ts`) — wprowadzenia i wskazówki własne; ćwiczenia w lekcjach
-  to krótkie motywy napisane na potrzeby ścieżki.
+- **Lekcje** (`src/data/curriculum.ts`, `curriculumAdvanced.ts`, `curriculumTracks.ts`) — wprowadzenia i wskazówki własne.
+  W torze I ćwiczenia to krótkie motywy napisane na potrzeby ścieżki; w torach II i III to rozgrzewki z generatora techniki
+  i fragmenty utworów z biblioteki (te same źródła i licencje co utwory, tabela wyżej).
 
 ## Narzędzia
 

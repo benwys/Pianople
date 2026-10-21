@@ -1,4 +1,4 @@
-import { STAGES } from '../data/curriculum';
+import { STAGES, TRACKS, type TrackDef } from '../data/curriculum';
 import type { EngineResult } from '../engine/ExerciseEngine';
 import { toast } from '../ui/toast';
 import { pendingAchievements } from './achievements';
@@ -206,9 +206,15 @@ export function dailySeries(days: number, p: Progress = progressStore.get(), now
   return out;
 }
 
+/** Tor, do którego należy lekcja (pierwszy, gdy takiej lekcji nie ma). */
+export function trackOfLesson(lessonId: string): TrackDef {
+  return TRACKS.find((t) => t.stages.some((s) => s.lessons.some((l) => l.id === lessonId))) ?? TRACKS[0];
+}
+
+/** Lekcje odblokowują się po kolei w obrębie toru; pierwsza lekcja każdego toru jest otwarta. */
 export function isLessonUnlocked(p: Progress, lessonId: string): boolean {
   if (settingsStore.get().unlockAll) return true;
-  const flat = STAGES.flatMap((s) => s.lessons);
+  const flat = trackOfLesson(lessonId).stages.flatMap((s) => s.lessons);
   const i = flat.findIndex((l) => l.id === lessonId);
   if (i <= 0) return true;
   return (p.lessons[flat[i - 1].id]?.stars ?? 0) >= 1;
@@ -226,9 +232,35 @@ export function stageProgress(p: Progress, stageIndex: number): { stars: number;
   return { stars, max: st.lessons.length * 3, done };
 }
 
-/** Pierwsza lekcja bez gwiazdki — tam „Kontynuuj”. */
+/** Pierwsza lekcja toru bez gwiazdki albo undefined, gdy tor jest ukończony. */
+export function nextLessonInTrack(p: Progress, track: TrackDef): string | undefined {
+  for (const st of track.stages) for (const l of st.lessons) if (!p.lessons[l.id]?.stars) return l.id;
+  return undefined;
+}
+
+/** Tor, w którym ostatnio grano lekcję (bez historii — pierwszy). */
+export function activeTrack(p: Progress): TrackDef {
+  let track = TRACKS[0];
+  let last = -1;
+  for (const t of TRACKS)
+    for (const st of t.stages)
+      for (const l of st.lessons) {
+        const r = p.lessons[l.id];
+        if (r && r.last > last) {
+          last = r.last;
+          track = t;
+        }
+      }
+  return track;
+}
+
+/** „Kontynuuj”: pierwsza lekcja bez gwiazdki w ostatnio używanym torze; po ukończeniu toru — w kolejnym. */
 export function nextLessonId(p: Progress): string {
-  for (const st of STAGES) for (const l of st.lessons) if (!(p.lessons[l.id]?.stars)) return l.id;
+  const start = TRACKS.indexOf(activeTrack(p));
+  for (let k = 0; k < TRACKS.length; k++) {
+    const id = nextLessonInTrack(p, TRACKS[(start + k) % TRACKS.length]);
+    if (id) return id;
+  }
   return STAGES[STAGES.length - 1].lessons.at(-1)!.id;
 }
 

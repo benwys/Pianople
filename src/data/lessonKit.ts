@@ -1,3 +1,5 @@
+import { parseTrack } from '../music/notation';
+import { barLengthOf } from '../music/song';
 import type { HandSelection, SongDef } from '../music/types';
 
 export type PlayMode = 'wait' | 'tempo';
@@ -30,6 +32,17 @@ export interface StageDef {
   lessons: LessonDef[];
 }
 
+/** Tor nauki: osobny ciąg etapów z własną kolejnością odblokowywania (numeracja etapów jest wspólna dla wszystkich torów). */
+export interface TrackDef {
+  id: string;
+  /** Numer toru na przełączniku: I, II, III. */
+  roman: string;
+  title: string;
+  /** Dla kogo jest tor — jedno zdanie na ekranie ścieżki. */
+  desc: string;
+  stages: StageDef[];
+}
+
 export interface ExOpts {
   timeSig?: [number, number];
   bpm?: number;
@@ -51,5 +64,43 @@ export function ex(id: string, title: string, R: string | undefined, L?: string,
     keyName: o.keyName ?? 'C-dur',
     R,
     L,
+  };
+}
+
+type Track = SongDef['R'];
+
+/**
+ * Takty `from`–`to` utworu jako osobne ćwiczenie (numeracja jak w nutach: przedtakt dołącza się do taktu 1).
+ * Łuk na końcu fragmentu jest obcinany, a dźwięk związany z poprzednim taktem zaczyna się od nowa.
+ */
+export function excerpt(id: string, title: string, def: SongDef, from: number, to: number): SongDef {
+  const barLength = barLengthOf(def.timeSig);
+  const first = Array.isArray(def.R) ? def.R[0] : (def.R ?? (Array.isArray(def.L) ? def.L[0] : def.L));
+  const pickup = first ? parseTrack(first, barLength).pickup > 0 : false;
+  const start = pickup ? (from === 1 ? 0 : from) : from - 1;
+  const end = pickup ? to : to - 1;
+  const cut = (voice: string): string => {
+    const bars = voice
+      .split('|')
+      .map((b) => b.trim())
+      .filter(Boolean);
+    if (end >= bars.length) throw new Error(`${def.id}: brak taktu ${to}`);
+    const part = bars.slice(start, end + 1);
+    part[part.length - 1] = part[part.length - 1].replace(/~$/, '');
+    return `${part.join(' | ')} |`;
+  };
+  const track = (t: Track): Track => (t === undefined ? undefined : Array.isArray(t) ? t.map(cut) : cut(t));
+  return {
+    id,
+    title,
+    composer: def.composer,
+    level: def.level,
+    category: 'ćwiczenie',
+    bpm: def.bpm,
+    timeSig: def.timeSig,
+    keySig: def.keySig,
+    keyName: def.keyName,
+    R: track(def.R),
+    L: track(def.L),
   };
 }

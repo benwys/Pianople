@@ -137,9 +137,16 @@
   line-height: 1.05;
 }
 
+/* opis zajmuje wolne miejsce, a liczbę wierszy dobiera useFitLines */
 .ds-desc {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
+}
+
+.ds-desc p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   font-size: 0.8rem;
   line-height: 1.35;
   color: var(--ink-2);
@@ -360,12 +367,6 @@
     min-height: 1.75rem;
     font-size: 0.86rem;
   }
-
-  .ds-desc {
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-  }
-
 }
 
 @media (min-width: 1100px) and (min-height: 680px) {
@@ -404,7 +405,7 @@
     font-size: 1.7rem;
   }
 
-  .ds-desc {
+  .ds-desc p {
     font-size: 0.95rem;
   }
 

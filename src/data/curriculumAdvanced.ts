@@ -76,7 +76,7 @@ export const ADVANCED_STAGES: StageDef[] = [
         title: 'Melodia z przedtaktem',
         kind: 'exercise',
         intro:
-          'To cała pierwsza część Greensleeves: przedtakt, rytm ćwierćnuta z kropką i ósemka oraz dwa krzyżyki — Gis i Fis. Licz „raz, dwa, trzy” i prowadź melodię równo, bez pośpiechu na ozdobnikach. Dłuższe dźwięki niech wybrzmią.',
+          'To cała pierwsza część Greensleeves: przedtakt, rytm ćwierćnuta z kropką i ósemka oraz dwa krzyżyki — Gis i Fis. Licz „raz, dwa, trzy” i prowadź melodię równo, bez pośpiechu na ósemkach po kropce. Dłuższe dźwięki niech wybrzmią.',
         tips: ['Kropka wydłuża nutę o połowę — ćwierćnuta z kropką trwa półtora uderzenia.', 'Ósemkę po kropce zagraj lekko, jak oddech.'],
         song: ex(
           'ex-s9-3',
@@ -137,7 +137,7 @@ export const ADVANCED_STAGES: StageDef[] = [
         kind: 'piece',
         intro:
           'Utwór końcowy etapu: pełne Greensleeves w a-moll. Melodia ma przedtakt, kropki i krzyżyki, a lewa ręka gra spokojne dźwięki podtrzymywane przez cały takt. Zagraj najpierw wolno, potem w tempie — najważniejszy jest płynny oddech frazy.',
-        tips: ['W drugiej części melodia wchodzi wyżej — słuchaj, czy nie napinasz ramion.', 'Powtórzenia nie muszą być identyczne; liczy się rytm i charakter.'],
+        tips: ['W drugiej części melodia wchodzi wyżej — słuchaj, czy nie napinasz ramion.', 'Fraza kończy się na Gis–Fis–Gis–A: podwyższony Gis prowadzi do toniki.'],
         song: 'greensleeves',
         hands: 'both',
         labels: false,
@@ -181,8 +181,8 @@ export const ADVANCED_STAGES: StageDef[] = [
         song: ex(
           'ex-s10-2',
           'Kanon — progresja i przewroty',
-          `[C4 E4 G4]w@1,3,5 | [B3 D4 G4]w@1,2,5 | [A3 C4 E4]w@1,3,5 | [G3 B3 E4]w@1,3,5 |
-           [F4 A4 C5]w@1,3,5 | [E4 G4 C5]w@1,2,5 | [F4 A4 C5]w@1,3,5 | [D4 G4 B4]w@1,3,5 |`,
+          `[C4 E4 G4]w@1,3,5 | [B3 D4 G4]w@1,2,5 | [A3 C4 E4]w@1,3,5 | [G3 B3 E4]w@1,2,5 |
+           [A3 C4 F4]w@1,2,5 | [G3 C4 E4]w@1,3,5 | [A3 C4 F4]w@1,2,5 | [B3 D4 G4]w@1,2,5 |`,
           undefined,
           { bpm: 66, keyName: 'C-dur' },
         ),
@@ -198,8 +198,8 @@ export const ADVANCED_STAGES: StageDef[] = [
         song: ex(
           'ex-s10-3',
           'Kanon — melodia i bas',
-          `E5h@5 D5h@4 | C5h@3 B4h@2 | A4h@1 G4h@1 | A4h@1 B4h@2 |
-           C5h@3 B4h@2 | A4h@1 G4h@1 | F4h@2 E4h@1 | F4h@2 G4h@3 |`,
+          `E5h@5 D5h@4 | C5h@3 B4h@2 | A4h@1 G4h@1 | A4h@2 B4h@3 |
+           C5h@4 B4h@3 | A4h@2 G4h@1 | F4h@3 E4h@2 | F4h@3 G4h@4 |`,
           `C3h@1 G2h@5 | A2h@3 E2h@5 | F2h@4 C3h@1 | F2h@5 G2h@4 |
            C3h@1 G2h@5 | A2h@3 E2h@5 | F2h@4 C3h@1 | F2h@5 G2h@4 |`,
           { bpm: 84, keyName: 'C-dur' },
@@ -215,12 +215,12 @@ export const ADVANCED_STAGES: StageDef[] = [
         kind: 'exercise',
         intro:
           'Druga część Kanonu zmienia melodię na ruchliwe ćwierćnuty, a bas zostaje ten sam. To doskonałe ćwiczenie niezależności rąk: lewa ręka nie może przyspieszać razem z prawą. Zagraj najpierw każdą rękę osobno, potem razem.',
-        tips: ['W tych taktach melodia schodzi do niskiego A — nie zgub palcowania.', 'Ostatni akord C-dur zagraj razem, spokojnie.'],
+        tips: ['Po niskie A sięgnij trzecim palcem nad kciukiem, a potem wróć kciukiem na C.', 'Ostatni akord C-dur zagraj razem, spokojnie.'],
         song: ex(
           'ex-s10-4',
           'Kanon — wariacje',
-          `C4q@1 E4q@2 G4q@3 F4q@4 | E4q@3 C4q@1 E4q@2 D4q@3 |
-           C4q@1 A3q@1 C4q@2 G4q@4 | F4q@2 A4q@4 G4q@3 F4q@2 | [C4 E4 G4 C5]w@1,2,3,5 |`,
+          `C4q@1 E4q@3 G4q@5 F4q@4 | E4q@3 C4q@1 E4q@3 D4q@2 |
+           C4q@1 A3q@3 C4q@1 G4q@4 | F4q@3 A4q@5 G4q@4 F4q@3 | [C4 E4 G4 C5]w@1,2,3,5 |`,
           `C3h@1 G2h@5 | A2h@3 E2h@5 | F2h@4 C3h@1 | F2h@5 G2h@4 | C3w@1 |`,
           { bpm: 84, keyName: 'C-dur' },
         ),
@@ -339,7 +339,7 @@ export const ADVANCED_STAGES: StageDef[] = [
         title: 'Metrum 3/8',
         kind: 'exercise',
         intro:
-          'W metrum 3/8 takt ma tylko trzy ósemki — licz „raz, dwa, trzy” i nie zwalniaj na końcu. Zagraj prosty łuk A–C–E, a potem A–E–A, żeby dłoń przyzwyczaiła się do trzech równych kroków. To ten sam puls, który usłyszysz w całym utworze.',
+          'W metrum 3/8 takt ma tylko trzy ósemki — licz „raz, dwa, trzy” i nie zwalniaj na końcu. Zagraj prosty wzór A–C–E, a potem A–E–A, żeby dłoń przyzwyczaiła się do trzech równych kroków. To ten sam puls, który usłyszysz w całym utworze.',
         tips: ['Jedna ósemka to jeden krótki krok, nie pół taktu.', 'Po trzech ósemkach od razu zaczyna się następny takt — bez przerwy.'],
         song: ex(
           'ex-s12-1',

@@ -1,10 +1,11 @@
+import { useRef } from 'react';
 import { KEYS, type KeyId } from '../../music/gen/keys';
 import { TECH_KINDS, techId, techKind, type TechHands, type TechKind } from '../../music/gen/technique';
 import { go, goUp } from '../../router';
 import { drillsStore } from '../../store/drills';
 import { persistentStore, useStore } from '../../store/store';
 import { Icon, Stars } from '../Icons';
-import { Group, Seg, TopBar } from '../kit';
+import { Group, Seg, TopBar, useFitLines } from '../kit';
 import { MicChip } from '../MicChip';
 import './drills.css';
 
@@ -30,6 +31,8 @@ const choiceStore = persistentStore<{ kind: TechKind; key: KeyId; hands: TechHan
 export function TechniqueScreen() {
   const choice = useStore(choiceStore);
   const drills = useStore(drillsStore);
+  const descRef = useRef<HTMLDivElement>(null);
+  const descLines = useFitLines(descRef);
   const active = techKind(choice.kind)!;
   const key = active.keys.includes(choice.key) ? choice.key : active.keys[0];
   const hands = active.hands.includes(choice.hands) ? choice.hands : active.hands[0];
@@ -113,7 +116,9 @@ export function TechniqueScreen() {
               <span className="label">{keyDef.name}</span>
             </div>
           </div>
-          <p className="ds-desc clamp-4">{active.desc(keyDef)}</p>
+          <div className="ds-desc" ref={descRef}>
+            <p style={{ WebkitLineClamp: descLines }}>{active.desc(keyDef)}</p>
+          </div>
           <p className="ds-tip">
             <Icon name="bulb" />
             <span className="clamp-2">{active.tips[0]}</span>

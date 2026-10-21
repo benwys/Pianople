@@ -1,5 +1,5 @@
-import { STAGES } from '../data/curriculum';
-import type { StageDef } from '../data/lessonKit';
+import { STAGES, TRACKS } from '../data/curriculum';
+import type { StageDef, TrackDef } from '../data/lessonKit';
 import { SONGS } from '../data/songs';
 import type { Progress } from './progress';
 
@@ -30,8 +30,8 @@ function firstStagesDone(p: Progress): boolean {
   return STAGES.length >= 4 && STAGES.slice(0, 4).every((s) => stageDone(p, s));
 }
 
-function allStagesDone(p: Progress): boolean {
-  return STAGES.length > 0 && STAGES.every((s) => stageDone(p, s));
+function trackDone(p: Progress, track: TrackDef | undefined): boolean {
+  return !!track && track.stages.length > 0 && track.stages.every((s) => stageDone(p, s));
 }
 
 function librarySongsWithStar(p: Progress): number {
@@ -108,10 +108,24 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
   {
     id: 'wszystkie-etapy',
-    title: 'Cała ścieżka',
-    description: 'Ukończ wszystkie etapy nauki.',
+    title: 'Tor Podstawy',
+    description: 'Ukończ wszystkie 12 etapów toru Podstawy.',
     icon: 'trophy',
-    predicate: allStagesDone,
+    predicate: (p) => trackDone(p, TRACKS[0]),
+  },
+  {
+    id: 'tor-sredni',
+    title: 'Średniozaawansowany',
+    description: 'Ukończ tor II — od Mozarta do Arabeski.',
+    icon: 'medal',
+    predicate: (p) => trackDone(p, TRACKS[1]),
+  },
+  {
+    id: 'tor-chopin',
+    title: 'Preludia Chopina',
+    description: 'Ukończ tor III — trzy preludia op. 28.',
+    icon: 'crown',
+    predicate: (p) => trackDone(p, TRACKS[2]),
   },
   {
     id: 'final-na-trzy',

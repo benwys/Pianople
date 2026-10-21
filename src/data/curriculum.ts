@@ -1,9 +1,10 @@
 import type { SongDef } from '../music/types';
 import { ADVANCED_STAGES } from './curriculumAdvanced';
-import { ex, type LessonDef, type StageDef } from './lessonKit';
+import { CHOPIN_STAGES, INTERMEDIATE_STAGES } from './curriculumTracks';
+import { ex, type LessonDef, type StageDef, type TrackDef } from './lessonKit';
 import { getSongDef } from './songs';
 
-export type { LessonDef, PlayMode, StageDef, ViewMode } from './lessonKit';
+export type { LessonDef, PlayMode, StageDef, TrackDef, ViewMode } from './lessonKit';
 
 const ODA_ETAP1 = ex(
   'oda-etap1',
@@ -181,7 +182,7 @@ const CORE_STAGES: StageDef[] = [
         id: 's2-4',
         title: 'Na zmianę, szybciej',
         kind: 'exercise',
-        intro: 'Teraz ręce zmieniają się co dwa uderzenia. Kolory podpowiadają: niebieskie nuty to prawa ręka, pomarańczowe — lewa.',
+        intro: 'Teraz ręce zmieniają się co dwa uderzenia. Kolory podpowiadają: niebieskie nuty to prawa ręka, żółte — lewa.',
         song: ex(
           'ex-s2-4',
           'Na zmianę',
@@ -294,7 +295,7 @@ const CORE_STAGES: StageDef[] = [
         id: 's4-1',
         title: 'Długie nuty w basie',
         kind: 'exercise',
-        intro: 'Lewa ręka gra długi dźwięk, a prawa w tym czasie melodię. Trzymaj klawisz lewej ręki, dopóki pomarańczowy pasek nie minie klawiatury.',
+        intro: 'Lewa ręka gra długi dźwięk, a prawa w tym czasie melodię. Trzymaj klawisz lewej ręki, dopóki żółty pasek nie minie klawiatury.',
         song: ex(
           'ex-s4-1',
           'Bas i melodia',
@@ -649,7 +650,7 @@ const CORE_STAGES: StageDef[] = [
         plan: 'takty 1–8 każdą ręką osobno → 1–16 razem w 70% tempa → 17–32 tak samo → całość, potem tempo +5%.',
         title: 'Menuet G-dur',
         kind: 'piece',
-        intro: 'Utwór końcowy kursu: cały Menuet G-dur, obie części po 16 taktów. Gratulacje — to już prawdziwa literatura fortepianowa!',
+        intro: 'Utwór końcowy etapu: cały Menuet G-dur, obie części po 16 taktów. Gratulacje — to już prawdziwa literatura fortepianowa!',
         song: 'menuet-g',
         hands: 'both',
         labels: false,
@@ -658,8 +659,37 @@ const CORE_STAGES: StageDef[] = [
   },
 ];
 
-/** Etapy 1–8 i dalsze (zaawansowane) — jedna ciągła ścieżka. */
-export const STAGES: StageDef[] = [...CORE_STAGES, ...ADVANCED_STAGES];
+/** Tory nauki. Każdy odblokowuje się od własnej pierwszej lekcji; numeracja etapów biegnie przez wszystkie tory. */
+export const TRACKS: TrackDef[] = [
+  {
+    id: 'podstawy',
+    roman: 'I',
+    title: 'Podstawy',
+    desc: 'Od środkowego C do Dla Elizy: czytanie nut, obie ręce, akordy, gamy i pierwsze utwory klasyczne.',
+    stages: [...CORE_STAGES, ...ADVANCED_STAGES],
+  },
+  {
+    id: 'sredni',
+    roman: 'II',
+    title: 'Średniozaawansowany',
+    desc: 'Dla czytających nuty w obu kluczach: Mozart, Bach, Czajkowski, Clementi i etiudy Burgmüllera.',
+    stages: INTERMEDIATE_STAGES,
+  },
+  {
+    id: 'chopin',
+    roman: 'III',
+    title: 'Zaawansowany: Chopin',
+    desc: 'Trzy preludia op. 28: rytm mazurka, śpiewna melodia nad akordami i pełne brzmienie.',
+    stages: CHOPIN_STAGES,
+  },
+];
+
+/** Wszystkie etapy po kolei (tor I, II, III). */
+export const STAGES: StageDef[] = TRACKS.flatMap((t) => t.stages);
+
+export function trackOfStage(stage: StageDef): TrackDef {
+  return TRACKS.find((t) => t.stages.includes(stage)) ?? TRACKS[0];
+}
 
 export function resolveSongDef(lesson: LessonDef): SongDef {
   if (typeof lesson.song !== 'string') return lesson.song;
