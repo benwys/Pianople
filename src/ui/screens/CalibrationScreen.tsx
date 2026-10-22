@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { audio, type MicState } from '../../audio/AudioEngine';
+import { audio, type ClickHeard, type MicState } from '../../audio/AudioEngine';
 import {
+  centsFrom,
   checkChord,
   estimateA4,
   estimateLatency,
+  latencyFromClicks,
   median,
   percentile,
   recommendSensitivity,
@@ -49,8 +51,8 @@ const STEPS = [
   {
     label: 'Rytm',
     short: 'Opóźnienie klik–dźwięk',
-    title: 'Graj z kliknięciami',
-    instruction: 'Usłyszysz 4 kliknięcia przygotowawcze, potem 8 kliknięć w tempie 80 BPM. Graj dowolny klawisz równo z kliknięciami.',
+    title: 'Zmierz opóźnienie',
+    instruction: 'Mikrofon zmierzy, kiedy słyszy 8 kliknięć z głośnika — wtedy nie graj. Na słuchawkach zagrasz razem z nimi.',
   },
   {
     label: 'Wynik',
@@ -69,6 +71,10 @@ const BPM = 80;
 const BEAT = 60 / BPM;
 const COUNT_IN = 4;
 const PLAY_CLICKS = 8;
+/** Pomiar kliknięć mikrofonem: 8 kliknięć co 0,6 s, a po ostatnim chwila na wynik z workera. */
+const PROBE_CLICKS = 8;
+const PROBE_GAP = 0.6;
+const PROBE_TAIL = 0.8;
 // Kliknięcia planujemy z wyprzedzeniem, ale tylko na najbliższy takt. Dzięki temu
 // wyjście z ekranu nie zostawia całej sekwencji zaplanowanej w syntezatorze.
 const LOOKAHEAD = 0.03;
@@ -104,7 +110,7 @@ interface Session {
 }
 
 interface RhythmInfo {
-  phase: 'count' | 'play';
+  phase: 'probe' | 'count' | 'play';
   step: number;
 }
 
@@ -120,6 +126,8 @@ interface NoiseRun {
 
 interface NotesRun {
   kind: 'notes';
+  /** Strój, względem którego detektor podaje wysokość (A4 z chwili pomiaru). */
+  a4: number;
   index: number;
   start: number;
   success: boolean;
@@ -146,10 +154,14 @@ interface ChordRun {
 
 interface RhythmRun {
   kind: 'rhythm';
+  /** `probe` — mikrofon słucha samych kliknięć; `play` — uczeń gra razem z nimi (gdy kliknięć nie słychać). */
+  phase: 'probe' | 'play';
   start: number;
   totalTimes: number[];
   playTimes: number[];
   events: number[];
+  /** Pomiary kliknięć z fazy `probe` (opóźnienie w s albo null — nieusłyszane). */
+  heard: (number | null)[];
   next: number;
   timers: ReturnType<typeof setTimeout>[];
   finish: ReturnType<typeof setTimeout> | null;
@@ -358,6 +370,7 @@ export function CalibrationScreen() {
 
   const runRef = useRef<Run | null>(null);
   const frameRef = useRef<(f: FrameMessage) => void>(() => {});
+  const clickRef = useRef<(c: ClickHeard) => void>(() => {});
   const cancelRef = useRef<() => void>(() => {});
 
   function cancelRun(updateUi = true): void {
@@ -516,6 +529,7 @@ export function CalibrationScreen() {
     }));
     const run: NotesRun = {
       kind: 'notes',
+      a4: settingsStore.get().a4,
       index: 0,
       start: 0,
       success: false,
@@ -582,7 +596,7 @@ export function CalibrationScreen() {
     while (run.next < run.totalTimes.length && run.totalTimes[run.next] - now <= LOOKAHEAD) {
       const i = run.next++;
       const when = run.totalTimes[i];
-      const accent = i === 0 || i === COUNT_IN || i === COUNT_IN + 4;
+      const accent = i === 0 || (run.phase === 'play' && (i === COUNT_IN || i === COUNT_IN + 4));
       audio.synth?.click(Math.max(when, now), accent, Math.max(0.55, settingsStore.get().metronomeVolume));
     }
     if (run.next >= run.totalTimes.length) return;
@@ -593,6 +607,10 @@ export function CalibrationScreen() {
   function updateRhythmInfo(run: RhythmRun): void {
     if (runRef.current !== run || run.done) return;
     const now = audio.now();
+    if (run.phase === 'probe') {
+      setRhythmInfo({ phase: 'probe', step: Math.max(0, Math.min(PROBE_CLICKS, Math.floor((now - run.start) / PROBE_GAP) + 1)) });
+      return;
+    }
     if (now < run.start) {
       setRhythmInfo({ phase: 'count', step: 0 });
       return;
@@ -605,8 +623,47 @@ export function CalibrationScreen() {
     setRhythmInfo({ phase: 'play', step: Math.min(PLAY_CLICKS, Math.floor((now - firstPlay) / BEAT) + 1) });
   }
 
+  /** Planuje serię kliknięć bieżącej fazy i jej koniec (`tail` s po ostatnim kliknięciu). */
+  function runClicks(run: RhythmRun, start: number, count: number, gap: number, tail: number): void {
+    run.start = start;
+    run.totalTimes = Array.from({ length: count }, (_, i) => start + i * gap);
+    run.next = 0;
+    if (run.finish) clearTimeout(run.finish);
+    scheduleNext(run);
+    const last = run.totalTimes[run.totalTimes.length - 1];
+    run.finish = setTimeout(() => finishRhythm(run), Math.max(0, (last - audio.now() + tail) * 1000));
+  }
+
   function finishRhythm(run: RhythmRun): void {
     if (runRef.current !== run || run.done) return;
+    if (run.phase === 'probe') {
+      const probe = latencyFromClicks(run.heard);
+      if (!probe) {
+        // mikrofon nie słyszy głośnika (słuchawki, cichy głośnik) — pomiar z gry razem z kliknięciami
+        toast('Mikrofon nie słyszy kliknięć — zagraj razem z nimi.');
+        run.phase = 'play';
+        run.events = [];
+        setRhythmInfo({ phase: 'count', step: 0 });
+        runClicks(run, audio.now() + 1.2, COUNT_IN + PLAY_CLICKS, BEAT, 1.3);
+        run.playTimes = run.totalTimes.slice(COUNT_IN);
+        return;
+      }
+      endRhythm(run, probe);
+      toast(`Opóźnienie: ${probe.latencyMs} ms (${probe.pairs} kliknięć usłyszanych przez mikrofon).`);
+      return;
+    }
+    const result = estimateLatency({
+      clickTimes: run.playTimes,
+      eventTimes: run.events,
+      outputLatency: outputLatencySeconds(),
+      currentLatencyMs: run.currentLatencyMs,
+    });
+    endRhythm(run, result);
+    if (!result) toast('Za mało par klik–dźwięk. Powtórz krok, grając równo z kliknięciami.');
+    else toast(`Opóźnienie: ${result.latencyMs} ms (${result.pairs} par).`);
+  }
+
+  function endRhythm(run: RhythmRun, result: LatencyEstimate | null): void {
     run.done = true;
     if (run.finish) clearTimeout(run.finish);
     if (run.tick) clearInterval(run.tick);
@@ -614,15 +671,7 @@ export function CalibrationScreen() {
     runRef.current = null;
     setRhythmRunning(false);
     setRhythmInfo(null);
-    const result = estimateLatency({
-      clickTimes: run.playTimes,
-      eventTimes: run.events,
-      outputLatency: outputLatencySeconds(),
-      currentLatencyMs: run.currentLatencyMs,
-    });
     setSession((s) => ({ ...s, latency: result, latencyDone: true }));
-    if (!result) toast('Za mało par klik–dźwięk. Powtórz krok, grając równo z kliknięciami.');
-    else toast(`Opóźnienie: ${result.latencyMs} ms (${result.pairs} par).`);
   }
 
   function startRhythm(): void {
@@ -632,31 +681,36 @@ export function CalibrationScreen() {
     }
     setApplied(false);
     cancelRun(true);
-    const s = settingsStore.get();
-    const start = audio.now() + 0.5;
-    const totalTimes = Array.from({ length: COUNT_IN + PLAY_CLICKS }, (_, i) => start + i * BEAT);
     const run: RhythmRun = {
       kind: 'rhythm',
-      start,
-      totalTimes,
-      playTimes: totalTimes.slice(COUNT_IN),
+      phase: 'probe',
+      start: 0,
+      totalTimes: [],
+      playTimes: [],
       events: [],
+      heard: [],
       next: 0,
       timers: [],
       finish: null,
       tick: null,
-      currentLatencyMs: s.latencyMs,
+      currentLatencyMs: settingsStore.get().latencyMs,
       done: false,
     };
     runRef.current = run;
     setSession((state) => ({ ...state, latency: null, latencyDone: false }));
     setRhythmRunning(true);
-    setRhythmInfo({ phase: 'count', step: 0 });
-    scheduleNext(run);
-    const last = totalTimes[totalTimes.length - 1];
-    run.finish = setTimeout(() => finishRhythm(run), Math.max(0, (last - audio.now() + 1.3) * 1000));
+    setRhythmInfo({ phase: 'probe', step: 0 });
+    runClicks(run, audio.now() + 0.4, PROBE_CLICKS, PROBE_GAP, PROBE_TAIL);
     run.tick = setInterval(() => updateRhythmInfo(run), 100);
   }
+
+  clickRef.current = (c) => {
+    const run = runRef.current;
+    if (!run || run.done || run.kind !== 'rhythm' || run.phase !== 'probe') return;
+    const first = run.totalTimes[0];
+    const last = run.totalTimes[run.totalTimes.length - 1];
+    if (c.when >= first - 0.01 && c.when <= last + 0.01) run.heard.push(c.delay);
+  };
 
   frameRef.current = (f) => {
     const run = runRef.current;
@@ -676,7 +730,11 @@ export function CalibrationScreen() {
     if (run.kind === 'notes') {
       if (f.time < run.start - 0.1) return;
       const target = NOTE_TARGETS[run.index];
-      if (f.pitch && f.active.length === 1 && Math.abs(f.pitch.cents) < 60) run.cents.push(f.pitch.cents);
+      // strój: odchyłka od dźwięku, który ma zabrzmieć — także gdy pianino jest rozstrojone w stronę sąsiedniego klawisza
+      if (f.pitch && Math.abs(f.pitch.midi - target) <= 1 && f.active.every((m) => Math.abs(m - target) <= 1)) {
+        const cents = centsFrom(f.pitch.freq, target, run.a4);
+        if (Math.abs(cents) < 70) run.cents.push(cents);
+      }
       if (f.active.includes(target)) {
         run.peakDb = Math.max(run.peakDb ?? -Infinity, f.levelDb);
         if (!run.success) {
@@ -709,6 +767,7 @@ export function CalibrationScreen() {
       return;
     }
 
+    if (run.phase !== 'play') return;
     const first = run.playTimes[0];
     const last = run.playTimes[run.playTimes.length - 1];
     for (const e of f.events) {
@@ -718,8 +777,10 @@ export function CalibrationScreen() {
 
   useEffect(() => {
     const off = audio.onFrame((f) => frameRef.current(f));
+    const offClicks = audio.onClickHeard((c) => clickRef.current(c));
     return () => {
       off();
+      offClicks();
       cancelRef.current();
       audio.setExpected([]);
     };
@@ -807,7 +868,9 @@ export function CalibrationScreen() {
       : `mediana ${median(session.cents).toFixed(0)} centów z ${session.cents.length} próbek`;
 
   const latencyReason = session.latency
-    ? `${session.latency.pairs} par · rozrzut ${session.latency.spreadMs.toFixed(0)} ms`
+    ? session.latency.source === 'clicks'
+      ? `mikrofon usłyszał ${session.latency.pairs} kliknięć · rozrzut ${session.latency.spreadMs.toFixed(0)} ms`
+      : `${session.latency.pairs} par · rozrzut ${session.latency.spreadMs.toFixed(0)} ms`
     : session.latencyDone
       ? 'za mało par (minimum 5) — zostaje bieżąca wartość'
       : 'pominięto pomiar — zostaje bieżąca wartość';
@@ -1026,20 +1089,32 @@ export function CalibrationScreen() {
       </>
     );
   } else if (step === 4) {
-    const rhythmHeadline = rhythmInfo?.phase === 'play' ? `Graj: ${rhythmInfo.step}/8` : rhythmInfo?.step ? `Przygotowanie: ${5 - rhythmInfo.step}` : 'Za chwilę…';
+    const probing = rhythmInfo?.phase === 'probe';
+    const rhythmHeadline = probing
+      ? `Słucham kliknięć: ${rhythmInfo.step}/${PROBE_CLICKS}`
+      : rhythmInfo?.phase === 'play'
+        ? `Graj: ${rhythmInfo.step}/8`
+        : rhythmInfo?.step
+          ? `Przygotowanie: ${5 - rhythmInfo.step}`
+          : 'Za chwilę…';
+    const byClicks = session.latency?.source === 'clicks';
     content = rhythmRunning ? (
       <>
         <p className="cal-status-line enter" style={{ ['--i' as string]: 0 }} aria-live="polite">
           {rhythmHeadline}
         </p>
         <div className="cal-beats" aria-hidden="true">
-          {Array.from({ length: COUNT_IN + PLAY_CLICKS }, (_, i) => {
-            const prep = i < COUNT_IN;
-            const on = prep ? i < countLit : i - COUNT_IN < playLit;
-            return <i key={i} className={`cal-beat ${prep ? 'prep' : 'play'} ${on ? 'on' : ''}`} />;
-          })}
+          {probing
+            ? Array.from({ length: PROBE_CLICKS }, (_, i) => <i key={i} className={`cal-beat play ${i < rhythmInfo.step ? 'on' : ''}`} />)
+            : Array.from({ length: COUNT_IN + PLAY_CLICKS }, (_, i) => {
+                const prep = i < COUNT_IN;
+                const on = prep ? i < countLit : i - COUNT_IN < playLit;
+                return <i key={i} className={`cal-beat ${prep ? 'prep' : 'play'} ${on ? 'on' : ''}`} />;
+              })}
         </div>
-        <p className="cal-muted cal-center clamp-2">Graj dowolny klawisz równo z kliknięciami. Nie przestawaj po pierwszym.</p>
+        <p className="cal-muted cal-center clamp-2">
+          {probing ? 'Nie graj — mikrofon mierzy, kiedy słyszy głośnik telefonu.' : 'Graj dowolny klawisz równo z kliknięciami. Nie przestawaj po pierwszym.'}
+        </p>
       </>
     ) : session.latencyDone ? (
       session.latency ? (
@@ -1056,7 +1131,7 @@ export function CalibrationScreen() {
           </div>
           <div className="cal-stats enter" style={{ ['--i' as string]: 1 }}>
             <div className="stat">
-              <span>Pary</span>
+              <span>{byClicks ? 'Kliknięcia' : 'Pary'}</span>
               <b>{session.latency.pairs}</b>
             </div>
             <div className="stat">
@@ -1068,7 +1143,11 @@ export function CalibrationScreen() {
               <b>{settings.latencyMs} ms</b>
             </div>
           </div>
-          <p className="cal-muted cal-center clamp-2">Nowa wartość pojawi się w podsumowaniu. Możesz powtórzyć krok, żeby uśrednić wynik.</p>
+          <p className="cal-muted cal-center clamp-2">
+            {byClicks
+              ? 'Zmierzone mikrofonem na kliknięciach — nie zależy od tego, jak równo grasz.'
+              : 'Nowa wartość pojawi się w podsumowaniu. Możesz powtórzyć krok, żeby uśrednić wynik.'}
+          </p>
         </>
       ) : (
         <p className="cal-bad cal-center clamp-3">Za mało par klik–dźwięk (minimum 5). Powtórz krok i graj równo z kliknięciami.</p>
@@ -1076,14 +1155,14 @@ export function CalibrationScreen() {
     ) : (
       <>
         <p className="cal-status-line enter" style={{ ['--i' as string]: 0 }}>
-          4 + 8 kliknięć
+          {PROBE_CLICKS} kliknięć
         </p>
         <div className="cal-beats" aria-hidden="true">
-          {Array.from({ length: COUNT_IN + PLAY_CLICKS }, (_, i) => (
-            <i key={i} className={`cal-beat ${i < COUNT_IN ? 'prep' : 'play'}`} />
+          {Array.from({ length: PROBE_CLICKS }, (_, i) => (
+            <i key={i} className="cal-beat play" />
           ))}
         </div>
-        <p className="cal-muted cal-center clamp-2">Najpierw 4 kliknięcia przygotowawcze, potem 8 kliknięć w tempie 80 BPM. Graj dowolny klawisz równo z każdym kliknięciem.</p>
+        <p className="cal-muted cal-center clamp-2">Pomiar trwa ok. 6 s i nie zależy od tego, jak równo grasz.</p>
       </>
     );
   } else {
@@ -1219,7 +1298,7 @@ export function CalibrationScreen() {
               {step === 1 && startButton(noiseRunning, session.noise !== null, 'Zacznij pomiar', startNoise)}
               {step === 2 && startButton(notesRunning, session.notesDone, 'Zacznij nasłuch', startNotes)}
               {step === 3 && startButton(chordListening, session.chordDone, 'Nasłuchuj akordu', startChord)}
-              {step === 4 && startButton(rhythmRunning, session.latencyDone, 'Zagraj z kliknięciami', startRhythm, 'Trwa…')}
+              {step === 4 && startButton(rhythmRunning, session.latencyDone, 'Zmierz opóźnienie', startRhythm, 'Trwa…')}
               {step === 5 && (
                 <button className="btn primary" onClick={apply}>
                   <Icon name="check" /> Zastosuj

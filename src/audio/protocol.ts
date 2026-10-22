@@ -9,7 +9,9 @@ export type ToWorker =
   | { type: 'reset' }
   /** Nagranie diagnostyczne: świeży detektor (odtworzenie offline daje wtedy te same zdarzenia) i zbieranie próbek. */
   | { type: 'diag-start'; maxSeconds: number }
-  | { type: 'diag-stop' };
+  | { type: 'diag-stop' }
+  /** Kliknięcie metronomu zaplanowane na `when` (zegar AudioContext) — detektor pomija je i mierzy jego przyjście. */
+  | { type: 'click'; when: number; freq: number };
 
 export interface FrameMessage {
   type: 'frame';
@@ -26,4 +28,6 @@ export type FromWorker =
   | { type: 'ready' }
   | { type: 'error'; message: string }
   /** Koniec nagrania diagnostycznego (na żądanie albo po limicie); `marks` i `context` dopisuje wątek główny. */
-  | { type: 'diag'; capture: Omit<DiagCapture['meta'], 'marks' | 'context'>; samples: Int16Array };
+  | { type: 'diag'; capture: Omit<DiagCapture['meta'], 'marks' | 'context'>; samples: Int16Array }
+  /** Pomiar kliknięcia: opóźnienie głośnik → mikrofon (s) albo null, gdy mikrofon go nie usłyszał. */
+  | { type: 'click'; when: number; delay: number | null };

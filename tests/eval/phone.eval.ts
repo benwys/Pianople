@@ -79,6 +79,11 @@ function report(path: string) {
   const clicks = meta.marks.filter((m) => m.kind === 'synth' && m.data?.kind === 'click').map((m) => Number(m.data!.when));
   const synthNotes = meta.marks.filter((m) => m.kind === 'synth' && m.data?.kind !== 'click');
   log(`    syntezator: ${clicks.length} kliknięć metronomu, ${synthNotes.length} dźwięków`);
+  // mikrofon słyszy głośnik: opóźnienie kliknięć to kompensacja, jakiej potrzebuje to urządzenie (Ustawienia → Opóźnienie)
+  const heard = loop.clicks.filter((c) => c.delay !== null).map((c) => c.delay!);
+  if (loop.clicks.length) {
+    log(`    kliknięcia w mikrofonie: ${heard.length}/${loop.clicks.length}, opóźnienie mediana ${ms(pct(0.5, heard))} ms (p10 ${ms(pct(0.1, heard))}, p90 ${ms(pct(0.9, heard))}), ustawione ${ms(meta.init.latency)} ms`);
+  }
   for (const [i, x] of loop.engines.entries()) {
     const d = x.run.mark.data!;
     const liveNotes = notes.filter((m) => m.t >= x.run.mark.t && m.t <= x.run.end);

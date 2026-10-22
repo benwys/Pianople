@@ -68,9 +68,22 @@ UI  src/ui/PlayerView.tsx (canvas: src/ui/render/*) + src/ui/screens/* + src/sto
 | `ToWorker.config` | AudioEngine (`configure`) | zmiana `a4`/`sensitivity`/`latency` bez restartu |
 | `ToWorker.reset` | AudioEngine | wyczyszczenie stanu śledzenia |
 | `ToWorker.diag-start` / `diag-stop` | AudioEngine | nagranie diagnostyczne (`maxSeconds`); start tworzy świeży detektor |
+| `ToWorker.click` | AudioEngine (słuchacz `PianoSynth.click`) | `when` (zegar AudioContext), `freq` — kliknięcie metronomu, zanim zabrzmi |
 | `FromWorker.frame` | worker | `time` (zegar AudioContext, po kompensacji `latency`), `active[]`, `levelDb`, `events[]`, `pitch` |
 | `FromWorker.ready` / `error` | worker | po `init` / przy błędzie |
 | `FromWorker.diag` | worker | `capture` (meta) + `samples: Int16Array` — resztę meta dopisuje wątek główny |
+| `FromWorker.click` | worker | `when`, `delay` — po ilu sekundach mikrofon usłyszał kliknięcie (`null` — nie usłyszał) |
+
+### Kliknięcia metronomu i opóźnienie
+
+Mikrofon telefonu słyszy jego głośnik. `AudioEngine` przekazuje każde zaplanowane kliknięcie do workera
+(`ToWorker.click`), a `PitchDetector.addClick()` pilnuje, żeby kliknięcie nie było uderzeniem ani dźwiękiem: transjenty
+w oknie jego przyjścia są oznaczone, a alikwoty (fala prostokątna 1175/1760 Hz — nieparzyste wielokrotności) pomijane
+w widmie. Przy okazji detektor mierzy przyjście (ostry transjent ze skokiem w prążku kliknięcia; mediana ostatnich
+9 pomiarów) i zwraca je jako `FromWorker.click`. `AudioEngine.measuredLatency` (`latencyFromClicks`
+w `src/audio/calibration.ts`) liczy z ostatnich 12 kliknięć opóźnienie głośnik → mikrofon — dokładnie tę kompensację,
+której potrzebuje `latency`. `App.tsx` przestawia ustawienie, gdy pomiar jest pewny (≥ 8 zgodnych kliknięć) i różni się
+o ≥ 20 ms; kreator kalibracji mierzy to samo w kroku „Rytm”.
 
 ### Podpowiedzi `setExpected` (score-informed)
 
@@ -293,3 +306,21 @@ Rejestracja: `src/main.tsx` (tylko w produkcji). Skutki dla kodu — patrz ADR-0
   (`pianople.usersongs.v1`) — potrzebna wersja składni.
 - **Rozważane alternatywy:** interwały z początkiem i końcem (jak nuty) — trudniejsza składnia, problemy z
   nakładaniem się pedałów; zdarzenia MIDI CC w zapisie (nieczytelne dla ucznia).
+
+### ADR-07: Detektor wie o dźwiękach aplikacji (kliknięcia metronomu)
+
+- **Status:** przyjęta i zaimplementowana (`PitchDetector.addClick`, `ToWorker.click`, `tests/metronome.test.ts`).
+- **Kontekst:** nagrania z iPhone'a 14 (22.10.2026): kliknięcie z głośnika dociera do mikrofonu 80 ms po zaplanowaniu,
+  w swoim paśmie ok. 36 dB ponad tło. Jego transjent stawał się „czasem uderzenia” niskich dźwięków (widocznych dopiero
+  w długim oknie) — 37% zdarzeń basu w ćwiczeniach w tempie miało czas kliknięcia ±8 ms, a wzrost alikwotów liczony od
+  kliknięcia odrzucał bas — a 1175 Hz (3. alikwot G4) włączało G4 nad wybrzmiewającym akordem C.
+- **Decyzja:** aplikacja mówi detektorowi, kiedy i czym kliknie; detektor oznacza transjenty kliknięć, pomija ich
+  alikwoty w widmie, odejmuje szerokopasmowy wzrost widma przy ocenie dźwięku wyzwolonego kliknięciem i mierzy
+  opóźnienie głośnik → mikrofon. Niezależnie od kliknięć każdy dźwięk wybiera spośród ostatnich transjentów
+  najpóźniejszy, przed którym jego alikwoty jeszcze nie wzrosły (`pickOnset`).
+- **Konsekwencje:** kompensacja opóźnienia nie zależy już od tego, jak równo gra uczeń (dawny pomiar „graj z
+  kliknięciami” zostaje tylko na słuchawki); prawdziwy D6/A6 dokładnie w chwili kliknięcia traci na 50–200 ms jeden
+  alikwot; nowe dźwięki aplikacji (np. inne kliknięcie) trzeba opisać w `ToWorker.click` (częstotliwość).
+- **Rozważane alternatywy:** kliknięcie poza pasmem analizy (6–8 kHz — przenikliwe, a trzask głośnika i tak jest
+  szerokopasmowy); odejmowanie znanego przebiegu kliknięcia od sygnału (wymaga modelu głośnika i pokoju); rozpoznawanie
+  kliknięć bez wiedzy o planie (pomyliłoby D6 i A6 z kliknięciem).

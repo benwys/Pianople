@@ -136,6 +136,47 @@ Wolna gra (bez nut) na tych samych nagraniach: przed zmianami P 67,3% / R 29,9% 
 P 64,1% / R 32,4% / F1 43,0% (przy SNR 20 dB: F1 13,3% → 29,6%). To trudne zadanie (wirtuozowska literatura, pedał);
 do transkrypcji nagrań służy sieć, a nie detektor na żywo.
 
+### Po wersji 0.2: metronom w mikrofonie, czas uderzenia każdego dźwięku
+
+Nagrania z telefonu z 22.10.2026 (niżej) pokazały błędy, których MAESTRO nie miało jak pokazać: mikrofon słyszy
+kliknięcia metronomu, a niski dźwięk, widoczny dopiero w długim oknie, dostawał czas i ocenę wzrostu od transjentu,
+który przyszedł po jego uderzeniu. Zmiany (`src/audio/PitchDetector.ts`):
+
+1. **Każdy dźwięk wybiera swój transjent** (`pickOnset`): spośród transjentów z ostatnich 0,6 s najpóźniejszy, przed
+   którym jego alikwoty nie przebyły jeszcze połowy wzrostu. Dźwięk, który według nut jest teraz uderzany, a który
+   detektor rozpoznał później (dolna nuta oktawy), może sięgnąć do 0,45 s wstecz — ale nie przed chwilą, w której stał
+   się „do uderzenia” (inaczej alikwot niższej nuty przejąłby jej uderzenie).
+2. **Kliknięcia metronomu** (`addClick`, ADR-07 w `docs/architektura.md`): transjenty w oknie ich przyjścia są oznaczone,
+   alikwoty (1175 i 1760 Hz, nieparzyste wielokrotności) pominięte w widmie, a opóźnienie głośnik → mikrofon zmierzone
+   (mediana ostatnich 9 kliknięć).
+3. **Wzrost ponad całe widmo**: nowy dźwięk spoza nut, nuta trzymana według nut i dźwięk wyzwolony kliknięciem muszą
+   rosnąć bardziej niż 25. percentyl prążków 150–4000 Hz — kliknięcie, stuk czy szelest podnoszą wszystko naraz.
+4. Dźwięk spoza nut musi mieć co najmniej 2 z 3 pierwszych alikwotów (szelest i głos w wysokim rejestrze dawały
+   pojedyncze piki); wybrzmiała nuta trzymana albo spoza nut wraca tylko z ¼ swojej siły; czuły zegar pasmowy działa
+   tylko dla nut, które mają być teraz uderzone (wahania szumu pod wybrzmiałą nutą też go wyzwalały).
+5. Dolna nuta oktawy z nut z własnymi alikwotami (3. i 5. — sama składowa oktawę niżej pianina cyfrowego ich nie ma)
+   potrzebuje 5% zamiast 20% siły górnej: przez mikrofon telefonu bywa o 15 dB słabsza.
+
+Ćwiczenie w tempie, te same 10 fragmentów (trafione / błędne / zaliczone nuty-widma, 0.2 → teraz):
+
+| Warunki | trafione | błędne | widma |
+| --- | --- | --- | --- |
+| czyste nagranie | 81,0% → 82,3% | 0,2% → 0,2% | 0,9% → 0,9% |
+| telefon | 81,2% → 82,4% | 0,3% → 0,3% | 0,9% → 0,9% |
+| pogłos | 78,3% → 79,9% | 0,3% → 0,3% | 1,8% → 2,3% |
+| rozstrojone +30 c | 81,2% → 82,2% | 0,2% → 0,2% | 1,8% → 1,8% |
+| szum, SNR 30 dB | 79,3% → 80,7% | 0,3% → 0,3% | 0,9% → 0,7% |
+| szum, SNR 20 dB | 76,0% → 77,5% | 0,3% → 0,2% | 0,7% → 0,7% |
+| szum, SNR 12 dB | 69,8% → 71,7% | 0,1% → 0,1% | 0,7% → 0,7% |
+| telefon + pogłos + szum 20 dB | 72,0% → 73,3% | 0,3% → 0,3% | 1,1% → 0,9% |
+
+Wolna gra (bez nut): czyste P 64,0% → 71,6%, R 32,8% → 41,2%, F1 43,4% → 52,3%; SNR 20 dB F1 31,9% → 32,5%.
+Detektor liczy się o ok. 3% dłużej (34× szybciej niż czas rzeczywisty na laptopie).
+
+`tests/metronome.test.ts` odtwarza sytuację z telefonu na syntetycznym FP-10: oktawy zagrane 150 ms przed kliknięciem,
+kliknięcia 80 ms po zaplanowaniu — wszystkie nuty trafione z prawdziwym czasem (±30 ms), żadnego G4 pod akordem
+na końcu, opóźnienie zmierzone co do 6 ms także przy złym ustawieniu.
+
 ## Nagranie z telefonu
 
 Prawdziwy telefon przy prawdziwym pianinie zachowuje się inaczej niż symulacja, więc aplikacja nagrywa materiał do
@@ -171,3 +212,12 @@ bardzo cichy (nuty −57…−69 dBFS, tło −81 dBFS z dudnieniem basu), w wid
 w średnim oknie były gotowe o ramkę wcześniej i włączały się jako osobne klawisze: 44–50 „błędów” na 26 nut, wszystkie
 nuty trafione. Po zmianach z wersji 0.2: 0, 1 i 1 błąd w trzech przejściach (ten jeden to głośne uderzenie F3).
 
+Nagrania z 22.10.2026 (17 plików, ok. 22 min: etap 4 i „Mary miała baranka”, głównie w tempie z metronomem): mikrofon
+usłyszał 95% kliknięć (1446 z 1523), 80 ms po zaplanowaniu (p10–p90 75–84 ms; dopasowanie przebiegu kliknięcia daje
+79–81 ms), a ustawiona kompensacja wynosiła 130 ms — każde zdarzenie wypadało 50 ms za wcześnie. Raport pokazuje to
+w linii „kliknięcia w mikrofonie”. W starszej wersji 37% zdarzeń poniżej C4 miało czas kliknięcia (±8 ms), teraz 12%
+(zostają uderzenia zlane z kliknięciem w jeden transjent, błąd do kilkudziesięciu ms). Silnik w pętli, oba warianty
+z kompensacją 80 ms: w tempie 618 → 634 trafionych z 937 nut, oktawy unisono (ex-s4-2) 119 → 122 ze 140 i 4 → 1 błędnych
+(zniknęły G4 od kliknięć); błędnych łącznie 123 → 128 — sprawdzone w widmie przykłady nowych to prawdziwe pomyłki
+(C3 zamiast D3, E3 zamiast G3), których stara wersja nie słyszała. Uczeń często grał przed metronomem (do 300 ms
+i więcej), więc część „pominiętych” to nuty spoza okna oceny, nie błędy detektora.
