@@ -142,22 +142,22 @@ export const CLASSICAL_SONGS: SongDef[] = [
     timeSig: [3, 4],
     keySig: 1,
     keyName: 'G-dur',
-    source: { ref: 'Mutopia Project: 01MorningPrayer.ly (wg Schirmer, 1904)', url: 'https://www.mutopiaproject.org/ftp/TchaikovskyPI/O39/01MorningPrayer/01MorningPrayer.ly', license: 'domena publiczna' },
+    source: { ref: 'Mutopia Project: 01MorningPrayer.ly (wg Schirmer, 1904)', url: 'https://www.mutopiaproject.org/ftp/TchaikovskyPI/O39/01MorningPrayer/01MorningPrayer.ly', license: 'domena publiczna', changes: 'pedał i dynamika ze źródła' },
     R: [
-      `[G4 B4]q [G4 B4]q. [F#4 A4]e | [G4 C5]q [G4 B4]h | [F#4 A4]q [E4 G4]q [E4 A4]q | [D#4 B4]h. | B4q E4q. A4e | A4q D4q. F#4e | G4q G4q E5e. A4s | A4h. |
-      [G4 B4]q [G4 B4]q. [F#4 A4]e | [G4 C5]q [G4 B4]q. [G4 B4]e | [G4 C5]q [G4 B4 D5]q [G4 C5 E5]q | F#5h F#5q | D#5q E5q. C#5e | D5q B4q C5q | B4e. A4s A4q F#4q | G4q rq G5q |
-      F#5e. C5s C5q B4e A4e | B4q rq G4q | F#4e. C4s C4q B3e A3e | [G3 B3]q [G3 E4]q [G3 D4]q | [C#4 E4]h [C4 F#4]q | G4h rq | rq G4q [G4 B4]q | [G4 B4 D5]h. |`,
-      `rh. | rh. | rh. | rh. | D4q C#4h | C4q B3q C4q | D4q E4q G4q | G4q F#4e E4e F#4q |
-      rh. | rh. | rh. | [F#4 C#5]h. | B4q B4q A4q | A4q G4q G4q | E4h D4e C4e | B3q rq B4q |
-      C5e. rq rs F#4q | G4q rq B3q | C4e. rq rs F#3q | rh. | rh. | B3h B3q | [B3 D4]h rq | rh. |`,
+      `!p [G4 B4]q [G4 B4]q. [F#4 A4]e | [G4 C5]q [G4 B4]h | !< [F#4 A4]q [E4 G4]q [E4 A4]q | !! [D#4 B4]h. | !mp !> B4q E4q. !! A4e | !< A4q D4q. F#4e | G4q G4q E5e. !! A4s | A4h. |
+      !p [G4 B4]q [G4 B4]q. [F#4 A4]e | !< [G4 C5]q [G4 B4]q. [G4 B4]e | [G4 C5]q [G4 B4 D5]q !! [G4 C5 E5]q | !f F#5h F#5q | D#5q !> E5q. C#5e | D5q B4q C5q | B4e. A4s A4q F#4q | !! G4q rq G5q |
+      F#5e. C5s C5q B4e A4e | B4q rq !mf G4q | F#4e. C4s C4q B3e A3e | [G3 B3]q [G3 E4]q [G3 D4]q | [C#4 E4]h [C4 F#4]q | G4h rq | rq G4q [G4 B4]q | !pp [G4 B4 D5]h. |`,
+      `rh. | rh. | rh. | rh. | D4q C#4h | C4q B3q C4q | D4q E4q G4q | G4q !> F#4e E4e !! F#4q |
+      rh. | rh. | rh. | [F#4 C#5]h. | B4q B4q A4q | A4q G4q G4q | E4h D4e C4e | B3q rq !f B4q |
+      C5e. rq rs F#4q | G4q rq !mf B3q | C4e. rq rs F#3q | rh. | rh. | B3h B3q | [B3 D4]h rq | rh. |`,
     ],
     L: [
       `[G3 D4]q [G3 D4]q. [D3 D4]e | [E3 C4]q [G3 D4]h | [D3 D4]q [E3 B3]q [C3 E3]q | [B2 F#3]h. | E3q E3h | D3q D3h | [B2 G3]q [C3 G3]q [C#3 A3]q | A3h D4q |
       [G3 D4]q [G3 D4]q. [D3 D4]e | [E3 C4]q [G3 D4]q F4q | E4q D4q C4e B3e | A#3h. | F#4q E4h | [F#3 D4]q [G3 D4]q [E3 C4]q | G3h D3q~ | D3q rq D3q |
-      Eb3h. | D3q rq D3q | Eb3h. | D3q C3q B2q | Bb2h A2q | rq D3h | D3h. | D3h. |`,
+      !> Eb3h. | !! D3q rq D3q | Eb3h. | D3q C3q B2q | Bb2h A2q | rq D3h | D3h. | D3h. |`,
       `rh. | rh. | rh. | rh. | G#2q A2q G2q | F#2q G2q A2q | rh. | D3h. |
       rh. | rh. | rh. | rh. | A3q G#3q G3q | rh. | C3h rq | G2e G2e G2e G2e G2e G2e |
-      G2e G2e G2e G2e G2e G2e | G2e G2e G2e G2e G2e G2e | G2e G2e G2e G2e G2e G2e | G2e G2e G2e G2e G2e G2e | G2e G2e G2e G2e G2e G2e | G2h. | G2h. | G2h. |`,
+      G2e G2e G2e G2e G2e G2e | G2e G2e G2e G2e G2e G2e | G2e G2e G2e G2e G2e G2e | G2e G2e G2e G2e G2e G2e | G2e G2e G2e G2e G2e G2e | P G2h. | G2h. | * G2h. |`,
     ],
     description: 'Poranna modlitwa z Albumu dla młodzieży op. 39; dwa niezależne głosy w każdej ręce, bez powtórzeń. Źródło: Mutopia Project (01MorningPrayer.ly).',
     skills: ['niezależne głosy', 'akordy', 'legato', 'G-dur'],
@@ -210,15 +210,15 @@ export const CLASSICAL_SONGS: SongDef[] = [
     timeSig: [2, 2],
     keySig: 1,
     keyName: 'e-moll',
-    source: { ref: 'Mutopia Project: Chop-28-4.ly (wg Peters, 1879)', url: 'https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-4/Chop-28-4.ly', license: 'domena publiczna', changes: 'przednutki pominięte' },
-    R: `B3e. B4s | B4h. C5q | B4h. C5q | B4h. C5q | B4h. Bb4q | A4h. B4q | A4h. B4q | A4h. B4e. A4s |
-      A4h. G#4q~ | G#4q A4e B4e D5e C5e E4e A4e | F#4h. A4q | F#4h. A4q | G4e F#4e C4e B3e D#4e F#4e D5e3 C5e3 B4e3 | B4h. C5q | B4h. C5q | B4h. C5q |
-      B4e. A#4s A#4q G##5q F#5e. E5s | E5e D#5e C6e D#5e D#5e E5e G5e B4e | D5e C5e E5e3 E4e3 A4e3 F#4q. A4e | F#4h. A4q | F#4h..~ F#4s E4s | E4h. F#4q | E4h. F#4q | E4h rh |
-      E4h D#4h | E4w |`,
+    source: { ref: 'Mutopia Project: Chop-28-4.ly (wg Peters, 1879)', url: 'https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-4/Chop-28-4.ly', license: 'domena publiczna', changes: 'przednutki pominięte, pedał i dynamika ze źródła' },
+    R: `!p B3e. B4s | B4h. C5q | B4h. C5q | B4h. C5q | B4h. Bb4q | A4h. B4q | A4h. B4q | A4h. B4e. A4s |
+      A4h. G#4q~ | G#4q !< A4e B4e !! !> D5e C5e E4e !! A4e | F#4h. A4q | F#4h. A4q | G4e F#4e !< C4e B3e D#4e !! F#4e !> D5e3 C5e3 !! B4e3 | !p B4h. C5q | B4h. C5q | B4h. C5q |
+      B4e. A#4s A#4q !> G##5q F#5e. !! E5s | !f !< E5e D#5e C6e !! D#5e !> D#5e E5e G5e B4e | D5e C5e E5e3 E4e3 !! A4e3 F#4q. A4e | !p F#4h. A4q | F#4h..~ !< F#4s !! E4s | !> E4h. F#4q | !! E4h. F#4q | E4h rh |
+      !pp E4h D#4h | E4w |`,
     L: [
-      `rq | [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e | [F#3 A3 E4]e [F#3 A3 E4]e [F#3 A3 E4]e [F#3 A3 E4]e [F#3 A3 D#4]e [F#3 A3 D#4]e [F#3 A3 D#4]e [F#3 A3 D#4]e | [F3 A3 D#4]e [F3 A3 D#4]e [F3 A3 D#4]e [F3 A3 D#4]e [F3 A3 D4]e [F3 A3 D4]e [F3 G#3 D4]e [F3 G#3 D4]e | [E3 G#3 D4]e [E3 G#3 D4]e [E3 G#3 D4]e [E3 G#3 D4]e [E3 G3 D4]e [E3 G3 D4]e [E3 G3 C#4]e [E3 G3 C#4]e | [E3 G3 C4]e [E3 G3 C4]e [E3 G3 C4]e [E3 G3 C4]e [E3 F#3 C4]e [E3 F#3 C4]e [E3 F#3 C4]e [E3 F#3 C4]e | [E3 F#3 C4]e [E3 F#3 C4]e [E3 F#3 C4]e [E3 F#3 C4]e [D#3 F#3 C4]e [D#3 F#3 C4]e [D#3 F#3 C4]e [D#3 F#3 C4]e | [D3 F#3 C4]e [D3 F#3 C4]e [D3 F#3 C4]e [D3 F#3 C4]e [D3 F#3 C4]e [D3 F#3 C4]e [D3 F#3 C4]e [D3 F#3 C4]e |
-      [D3 F3 C4]e [D3 F3 C4]e [D3 F3 C4]e [D3 F3 C4]e [D3 F3 B3]e [D3 F3 B3]e [D3 F3 B3]e [D3 F3 B3]e | [C3 E3 B3]e [C3 E3 B3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e | [B2 E3 A3]e [B2 E3 A3]e [B2 D#3 A3]e [B2 D#3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e | [B2 D#3 A3]e [B2 D#3 A3]e [B2 D#3 A3]e [B2 D#3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e | [B2 D#3 A3]q rq rh | [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e | [F#3 A3 E4]e [F#3 A3 E4]e [F#3 A3 E4]e [F#3 A3 E4]e [F3 A3 D#4]e [F3 A3 D#4]e [F3 A3 D#4]e [F3 A3 D#4]e | [F3 G#3 D#4]e [F3 G#3 D#4]e [F3 G#3 D4]e [F3 G#3 D4]e [E3 G#3 D4]e [E3 G#3 D4]e [E3 G#3 D4]e [E3 G#3 D4]e |
-      [E3 G3 D4]e [E3 G3 D4]e [E3 G3 C#4]e [E3 G3 C#4]e [C#3 E3 A#3]e [C#3 E3 A#3]e [C3 E3 A3]e [C3 E3 A3]e | [B1 B2]e [A3 C4 F#4 A4]e [A3 C4 F#4 A4]e [A3 C4 F#4 A4]e [G3 B3 D#4 F#4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e | [A3 C4 E4]e [A3 C4 E4]e A2e [E3 F#3 C4]e [B2 E3 B3]e [B2 E3 B3]e [C3 E3 A3]e [C3 E3 A3]e | [B2 E3 B3]e [B2 E3 B3]e [B2 E3 B3]e [B2 E3 B3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e | [B2 E3 B3]e [B2 E3 B3]e [B2 E3 B3]e [B2 E3 B3]e [B2 D#3 B3]e [B2 D#3 B3]e [B2 D#3 A3]e [B2 D#3 A3]e | [C3 G3]e [C3 G3]e [C3 G3]e [C3 G3]e [C3 Bb3]e [C3 Bb3]e [C3 E3 A3]e [C3 E3 A3]e | [B2 E3 A3]e [B2 E3 A3]e [B2 E3 G#3]e [B2 E3 G#3]e [B2 E3 G3]e [B2 E3 G3]e [B2 E3 G3]e [B2 E3 G3]e | [Bb2 C3 G3]h rh |
+      `rq | P [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e * [G3 B3 E4]e [G3 B3 E4]e | P [F#3 A3 E4]e [F#3 A3 E4]e [F#3 A3 E4]e * [F#3 A3 E4]e P [F#3 A3 D#4]e [F#3 A3 D#4]e [F#3 A3 D#4]e * [F#3 A3 D#4]e | P [F3 A3 D#4]e [F3 A3 D#4]e [F3 A3 D#4]e * [F3 A3 D#4]e P [F3 A3 D4]e [F3 A3 D4]e [F3 G#3 D4]e * [F3 G#3 D4]e | P [E3 G#3 D4]e [E3 G#3 D4]e [E3 G#3 D4]e * [E3 G#3 D4]e P [E3 G3 D4]e [E3 G3 D4]e [E3 G3 C#4]e * [E3 G3 C#4]e | P [E3 G3 C4]e [E3 G3 C4]e [E3 G3 C4]e * [E3 G3 C4]e P [E3 F#3 C4]e [E3 F#3 C4]e [E3 F#3 C4]e * [E3 F#3 C4]e | P [E3 F#3 C4]e [E3 F#3 C4]e [E3 F#3 C4]e * [E3 F#3 C4]e P [D#3 F#3 C4]e [D#3 F#3 C4]e [D#3 F#3 C4]e * [D#3 F#3 C4]e | P [D3 F#3 C4]e [D3 F#3 C4]e [D3 F#3 C4]e [D3 F#3 C4]e [D3 F#3 C4]e [D3 F#3 C4]e * [D3 F#3 C4]e [D3 F#3 C4]e |
+      P [D3 F3 C4]e [D3 F3 C4]e [D3 F3 C4]e * [D3 F3 C4]e [D3 F3 B3]e [D3 F3 B3]e [D3 F3 B3]e [D3 F3 B3]e | [C3 E3 B3]e [C3 E3 B3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e | [B2 E3 A3]e [B2 E3 A3]e [B2 D#3 A3]e [B2 D#3 A3]e P [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e * [C3 E3 A3]e | P [B2 D#3 A3]e [B2 D#3 A3]e [B2 D#3 A3]e * [B2 D#3 A3]e P [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e * [C3 E3 A3]e | [B2 D#3 A3]q rq rh | P [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e * [G3 B3 E4]e [G3 B3 E4]e | P [F#3 A3 E4]e [F#3 A3 E4]e [F#3 A3 E4]e * [F#3 A3 E4]e P [F3 A3 D#4]e [F3 A3 D#4]e [F3 A3 D#4]e * [F3 A3 D#4]e | [F3 G#3 D#4]e [F3 G#3 D#4]e [F3 G#3 D4]e [F3 G#3 D4]e P [E3 G#3 D4]e [E3 G#3 D4]e [E3 G#3 D4]e * [E3 G#3 D4]e |
+      [E3 G3 D4]e [E3 G3 D4]e [E3 G3 C#4]e [E3 G3 C#4]e [C#3 E3 A#3]e [C#3 E3 A#3]e [C3 E3 A3]e [C3 E3 A3]e | P [B1 B2]e [A3 C4 F#4 A4]e [A3 C4 F#4 A4]e * [A3 C4 F#4 A4]e [G3 B3 D#4 F#4]e [G3 B3 E4]e [G3 B3 E4]e [G3 B3 E4]e | [A3 C4 E4]e [A3 C4 E4]e P A2e * [E3 F#3 C4]e [B2 E3 B3]e [B2 E3 B3]e [C3 E3 A3]e [C3 E3 A3]e | P [B2 E3 B3]e [B2 E3 B3]e [B2 E3 B3]e * [B2 E3 B3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e [C3 E3 A3]e | P [B2 E3 B3]e [B2 E3 B3]e [B2 E3 B3]e * [B2 E3 B3]e P [B2 D#3 B3]e [B2 D#3 B3]e [B2 D#3 A3]e * [B2 D#3 A3]e | P [C3 G3]e [C3 G3]e [C3 G3]e [C3 G3]e [C3 Bb3]e [C3 Bb3]e * [C3 E3 A3]e [C3 E3 A3]e | [B2 E3 A3]e [B2 E3 A3]e [B2 E3 G#3]e [B2 E3 G#3]e P [B2 E3 G3]e [B2 E3 G3]e [B2 E3 G3]e * [B2 E3 G3]e | [Bb2 C3 G3]h rh |
       [B1 B2]h [B1 F#2 B2]h | [E1 E2]w |`,
       `rq | rw | rw | rw | rw | rw | rw | rw |
       rw | rw | rw | rw | rw | rw | rw | rw |
@@ -240,7 +240,7 @@ export const CLASSICAL_SONGS: SongDef[] = [
     timeSig: [3, 4],
     keySig: 3,
     keyName: 'A-dur',
-    source: { ref: 'Mutopia Project: Chop-28-7 (wg Edition Peters)', url: 'https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-7/Chop-28-7-lys.zip', license: 'domena publiczna', changes: 'przednutka pominięta, pedał nie jest oceniany' },
+    source: { ref: 'Mutopia Project: Chop-28-7 (wg Edition Peters)', url: 'https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-7/Chop-28-7-lys.zip', license: 'domena publiczna', changes: 'przednutka pominięta, pedał i dynamika ze źródła' },
     R: [
       `E4q | C#5e. D5s [D4 G#4 B4]q [D4 G#4 B4]q | [D4 G#4 B4]h [D5 F#5]q | [B#4 D#5]e. [C#5 E5]s [C#5 A5]q [C#5 A5]q |
       [C#5 A5]h [E4 C#5]q | rq [F#4 D5]q [F#4 D5]q | [F#4 D5]h [D4 G#4]q | [D4 G#4]e. [C#4 A4]s [C#4 C#5]q [C#4 C#5]q |
@@ -253,11 +253,11 @@ export const CLASSICAL_SONGS: SongDef[] = [
       [E5 A#5 C#6]h rq | rh. | rh. | rq A4h~ |
       A4h rq |`,
     ],
-    L: `rq | E2q [E3 E4]q [E3 E4]q | [E3 E4]h rq | A2q [A3 E4]q [A3 E4]q |
-      [A3 E4]h rq | E2q [E3 B3]q [E3 B3]q | [E3 B3]h rq | A1q [E3 A3 E4]q [E3 A3 E4]q |
-      [E3 A3 E4]h rq | E2q [E3 E4]q [E3 E4]q | [E3 E4]h rq | A2q [A3 E4 A4]q [A3 E4 A4]q |
-      [F#3 C#4 E4 F#4]h rq | B1q [F#3 D4]q [F#3 B3 D4]q | [E3 B3 D4]h rq | A1q [E3 A3 E4]q [A3 E4]q |
-      [A3 E4]h rq |`,
+    L: `!p rq | P E2q [E3 E4]q [E3 E4]q | [E3 E4]h * rq | P A2q [A3 E4]q [A3 E4]q |
+      [A3 E4]h * rq | P E2q [E3 B3]q [E3 B3]q | [E3 B3]h * rq | P A1q [E3 A3 E4]q [E3 A3 E4]q |
+      [E3 A3 E4]h * rq | P E2q [E3 E4]q [E3 E4]q | [E3 E4]h * rq | P !< A2q [A3 E4 A4]q * [A3 E4 A4]q |
+      !! P [F#3 C#4 E4 F#4]h * rq | P B1q [F#3 D4]q [F#3 B3 D4]q | [E3 B3 D4]h * rq | P A1q [E3 A3 E4]q [A3 E4]q |
+      [A3 E4]h * rq |`,
     description: 'Najkrótsze z Preludiów Chopina: 16 taktów w rytmie mazurka, z przedtaktem. Prawa ręka gra akordy z melodią w górnym głosie, lewa — bas i akordy na drugą i trzecią miarę.',
     skills: ['akordy w prawej ręce', 'przedtakt', 'A-dur'],
   },
@@ -273,21 +273,21 @@ export const CLASSICAL_SONGS: SongDef[] = [
     timeSig: [4, 4],
     keySig: -3,
     keyName: 'c-moll',
-    source: { ref: 'Mutopia Project: Chop-28-20.ly (wg Edition Peters)', url: 'https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-20/Chop-28-20.ly', license: 'domena publiczna' },
+    source: { ref: 'Mutopia Project: Chop-28-20.ly (wg Edition Peters)', url: 'https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-20/Chop-28-20.ly', license: 'domena publiczna', changes: 'pedał i dynamika ze źródła' },
     R: [
-      `[G3 C4 Eb4 G4]q [Ab3 C4 Eb4 Ab4]q [Eb4 G4]e. [D4 F4]s [Eb3 G3 C4 Eb4]q | [Eb3 Ab3 C4 Eb4]q [F3 Ab3 Db4 F4]q [C4 Eb4]e. [Bb3 Db4]s [C3 Eb3 Ab3 C4]q | [D3 F3 B3 D4]q [E3 G3 Bb3 C4 E4]q G4e. F4s [G3 C4 Eb4]q | [F#3 C4 D4]q [G3 B3 D4 G4]q B4e. A4s [B3 D4 G4]q |
-      [Eb4 G4 Eb5]q [Eb4 Ab4 Eb5]q [D4 D5]q [D4 G4 D5]q | [C4 G4 C5]q [C4 D4 F#4 D5]q [D4 G4 B4]e. [C4 A4]s [B3 D4 G4]q | [C4 G4 C5]q [Ab3 C4 Ab4]q [G3 D4]q [G3 C4 Eb4]q | [Eb3 Ab3 C4 Eb4]q [F3 Ab3 Db4 F4]q Eb4e. D4s [Eb3 G3 C4]q |
-      [Eb4 G4 Eb5]q [Eb4 Ab4 Eb5]q [D4 D5]q [D4 G4 D5]q | [C4 G4 C5]q [C4 D4 F#4 D5]q [D4 G4 B4]e. [C4 A4]s [B3 D4 G4]q | [C4 G4 C5]q [Ab3 C4 Ab4]q [G3 D4]q [G3 C4 Eb4]q | [Eb3 Ab3 C4 Eb4]q [F3 Ab3 Db4 F4]q Eb4e. D4s [Eb3 G3 C4]q |
+      `!ff [G3 C4 Eb4 G4]q [Ab3 C4 Eb4 Ab4]q [Eb4 G4]e. [D4 F4]s [Eb3 G3 C4 Eb4]q | [Eb3 Ab3 C4 Eb4]q [F3 Ab3 Db4 F4]q [C4 Eb4]e. [Bb3 Db4]s [C3 Eb3 Ab3 C4]q | !< [D3 F3 B3 D4]q [E3 G3 Bb3 C4 E4]q G4e. F4s [G3 C4 Eb4]q | [F#3 C4 D4]q [G3 B3 D4 G4]q !! B4e. A4s [B3 D4 G4]q |
+      !p [Eb4 G4 Eb5]q [Eb4 Ab4 Eb5]q [D4 D5]q [D4 G4 D5]q | [C4 G4 C5]q [C4 D4 F#4 D5]q [D4 G4 B4]e. [C4 A4]s [B3 D4 G4]q | [C4 G4 C5]q [Ab3 C4 Ab4]q [G3 D4]q [G3 C4 Eb4]q | [Eb3 Ab3 C4 Eb4]q [F3 Ab3 Db4 F4]q Eb4e. D4s [Eb3 G3 C4]q |
+      !pp [Eb4 G4 Eb5]q [Eb4 Ab4 Eb5]q [D4 D5]q [D4 G4 D5]q | [C4 G4 C5]q [C4 D4 F#4 D5]q [D4 G4 B4]e. [C4 A4]s [B3 D4 G4]q | [C4 G4 C5]q [Ab3 C4 Ab4]q !< [G3 D4]q [G3 C4 Eb4]q | [Eb3 Ab3 C4 Eb4]q [F3 Ab3 Db4 F4]q Eb4e. D4s !! [Eb3 G3 C4]q |
       [C4 Eb4 G4 C5]w |`,
       `rh [G3 B3]q rq | rh [Db3 Eb3 G3]q rq | rh [Ab3 C4]q rq | rh [C4 D4 F#4]q rq |
       rh Ab4e. F#4s rq | rw | rh G4e. F4s rq | rh [F3 G3 B3]q rq |
       rh Ab4e. F#4s rq | rw | rh G4e. F4s rq | rh [F3 G3 B3]q rq |
       rw |`,
     ],
-    L: `[C2 C3]q [F1 F2]q [G1 G2]q [C2 G2 C3]q | [Ab1 Ab2]q [Db1 Db2]q [Eb1 Eb2]q [Ab1 Ab2]q | [G1 G2]q [C1 C2]q [F1 F2]q [C2 C3]q | [D2 A2 D3]q [G1 G2]q [D1 D2]q [G1 G2]q |
+    L: `P [C2 C3]q ^ [F1 F2]q ^ [G1 G2]q ^ [C2 G2 C3]q | ^ [Ab1 Ab2]q * [Db1 Db2]q [Eb1 Eb2]q [Ab1 Ab2]q | [G1 G2]q [C1 C2]q [F1 F2]q [C2 C3]q | [D2 A2 D3]q [G1 G2]q [D1 D2]q [G1 G2]q |
       [C2 C3]q [C3 C4]q [B2 B3]q [Bb2 Bb3]q | [A2 A3]q [Ab2 Ab3]q [G2 G3]q [F2 F3]q | [Eb2 Eb3]q [F2 F3]q [B1 B2]q [C2 C3]q | [Ab1 Ab2]q [Db1 Db2]q [G1 G2]q [C1 C2]q |
-      [C2 C3]q [C3 C4]q [B2 B3]q [Bb2 Bb3]q | [A2 A3]q [Ab2 Ab3]q [G2 G3]q [F2 F3]q | [Eb2 Eb3]q [F2 F3]q [B1 B2]q [C2 C3]q | [Ab1 Ab2]q [Db1 Db2]q [G1 G2]q [C1 C2]q |
-      [C3 G3]w |`,
+      [C2 C3]q [C3 C4]q [B2 B3]q [Bb2 Bb3]q | [A2 A3]q [Ab2 Ab3]q [G2 G3]q [F2 F3]q | [Eb2 Eb3]q [F2 F3]q [B1 B2]q [C2 C3]q | [Ab1 Ab2]q [Db1 Db2]q [G1 G2]q P [C1 C2]q |
+      * [C3 G3]w |`,
     description: 'Trzynaście taktów uroczystych akordów, od fortissimo do pianissimo. Prawa ręka gra cztery dźwięki naraz, lewa — oktawy w basie.',
     skills: ['akordy czterodźwiękowe', 'oktawy w lewej ręce', 'c-moll'],
   },

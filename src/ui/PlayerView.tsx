@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { audio } from '../audio/AudioEngine';
 import { ExerciseEngine, type EngineResult, type PlayMode } from '../engine/ExerciseEngine';
 import { input } from '../input/InputHub';
 import { barRange } from '../music/bars';
+import { playbackNotes, type PlaybackNote } from '../music/playback';
 import { normalizeBarRange, sliceSong } from '../music/slice';
 import { displayRange, filterHands } from '../music/song';
 import type { HandSelection, Song } from '../music/types';
@@ -39,6 +40,14 @@ export interface PlayerProps {
   onResult?: (r: EngineResult, cfg: PlayConfig) => void;
   onExit: () => void;
   next?: { label: string; go: () => void };
+  /** Blokuje wybór fragmentu i pętlę — plan kroków podaje już wycięty fragment. */
+  lockRange?: boolean;
+  /** Ile gwiazdek odblokowuje „Dalej” (domyślnie 1). */
+  nextMinStars?: number;
+  /** Dodatkowa treść w oknie startowym, pod wskazówkami. */
+  introExtra?: ReactNode;
+  /** Id wpisu w historii dla ćwiczenia w pętli (plan dnia). */
+  practiceId?: string;
 }
 
 type Phase = 'intro' | 'play' | 'paused' | 'done' | 'listen';
@@ -93,8 +102,9 @@ function clampBar(value: number | undefined, first: number, last: number, fallba
 }
 
 /** Każde wejście zaczyna od całego utworu bez pętli (inaczej „Start” po cichu nie dawałby gwiazdek); pamiętamy tylko przyspieszanie. */
-function initialPractice(song: Song, mode: PlayMode): Practice {
+function initialPractice(song: Song, mode: PlayMode, lockRange?: boolean): Practice {
   const { first, last } = barRange(song);
+  if (lockRange) return { from: first, to: last, loop: false, accel: false };
   const saved = practiceStore.get().songs[song.id];
   return { from: first, to: last, loop: false, accel: (saved?.accel ?? false) && mode === 'tempo' };
 }
@@ -114,7 +124,7 @@ export function PlayerView(props: PlayerProps) {
   const [phase, setPhase] = useState<Phase>('intro');
   const [result, setResult] = useState<EngineResult | null>(null);
   const [hud, setHud] = useState<Hud>({ hits: 0, total: 0, wrong: 0, streak: 0, accuracy: 1, progress: 0, count: null });
-  const [practice, setPractice] = useState<Practice>(() => initialPractice(song, props.initial.mode));
+  const [practice, setPractice] = useState<Practice>(() => initialPractice(song, props.initial.mode, props.lockRange));
   const [loopInfo, setLoopInfo] = useState<LoopInfo | null>(null);
   const [passMsg, setPassMsg] = useState<string | null>(null);
 
@@ -150,6 +160,10 @@ export function PlayerView(props: PlayerProps) {
   const layoutRef = useRef<{ layout: KeyLayout; kbTop: number; kbH: number } | null>(null);
   const listenRef = useRef({ start: 0, idx: 0, offset: 0 });
   const listenSongRef = useRef<Song | null>(null);
+  /** Nuty odsłuchu z pedałem i dynamiką (indeks zgodny z `listenRef.idx`). */
+  const listenNotesRef = useRef<PlaybackNote[]>([]);
+  /** To samo dla „Pokazu” w trybie „w tempie”. */
+  const demoNotesRef = useRef<PlaybackNote[]>([]);
   const clickRef = useRef({ next: 0, active: false });
   const hudTick = useRef(0);
   const autoRef = useRef({ on: false, idx: 0, step: -1, stepTime: 0 });
@@ -211,7 +225,8 @@ export function PlayerView(props: PlayerProps) {
       const s = settingsStore.get();
       const ac = { a4: s.a4, sensitivity: s.sensitivity, latencyMs: s.latencyMs };
       if (auto && !(audio.micState === 'on' && audio.loopback)) await audio.startLoopback(ac);
-      else if (!auto && s.micWanted && audio.micState === 'off') void audio.startMic(ac);
+      // po pokazie detektor wciąż słucha syntezatora — ćwiczenie wraca do mikrofonu
+      else if (!auto && s.micWanted && (audio.loopback || ['off', 'error', 'paused'].includes(audio.micState))) void audio.startMic(ac);
 
       const p = practiceRef.current;
       const bars = normalizeBarRange(song, run?.from ?? p.from, run?.to ?? p.to);
@@ -225,8 +240,9 @@ export function PlayerView(props: PlayerProps) {
         return;
       }
       const startTempo = run?.tempo ?? c.tempo;
-      const loop = auto ? false : (run?.loop ?? p.loop);
-      const accel = auto ? false : (run?.accel ?? p.accel) && c.mode === 'tempo';
+      const locked = !!propsRef.current.lockRange;
+      const loop = auto || locked ? false : (run?.loop ?? p.loop);
+      const accel = auto || locked ? false : (run?.accel ?? p.accel) && c.mode === 'tempo';
       const fragment = runSong !== song;
 
       if (run?.keep) {
@@ -261,6 +277,24 @@ export function PlayerView(props: PlayerProps) {
       const e = new ExerciseEngine(runSong, { hands: c.hands, mode: c.mode, tempo: startTempo, countIn: true });
       e.start(audio.now());
       engineRef.current = e;
+      demoNotesRef.current = playbackNotes(runSong, e.notes);
+      audio.mark('run', {
+        song: runSong.id,
+        from: bars.from,
+        to: bars.to,
+        hands: c.hands,
+        mode: c.mode,
+        tempo: startTempo,
+        auto,
+        start: e.beatToTime(0),
+        bpm: runSong.bpm,
+        barLength: runSong.barLength,
+        pickup: runSong.pickup,
+        pulse: runSong.pulse,
+        totalBeats: runSong.totalBeats,
+        notes: runSong.notes.map((n) => [n.id, n.midi, n.start, n.dur, n.hand, n.voice]),
+        metronome: s.metronome,
+      });
       if (import.meta.env.DEV) (window as unknown as { __engine?: ExerciseEngine }).__engine = e;
       flashes.current.clear();
       if (c.mode === 'tempo') {
@@ -292,7 +326,9 @@ export function PlayerView(props: PlayerProps) {
     }
     autoRef.current = { on: false, idx: 0, step: -1, stepTime: 0 };
     listenSongRef.current = runSong;
-    listenRef.current = { start: audio.now() + 0.4, idx: 0, offset: runSong === song ? 0 : notes[0].start };
+    listenNotesRef.current = playbackNotes(runSong, notes);
+    const offset = runSong === song && !propsRef.current.lockRange ? 0 : (notes[0]?.start ?? 0);
+    listenRef.current = { start: audio.now() + 0.4, idx: 0, offset };
     setLoopInfo(null);
     setPassMsg(null);
     phaseRef.current = 'listen';
@@ -317,13 +353,14 @@ export function PlayerView(props: PlayerProps) {
     if (L.waiting || L.starting) return;
     const auto = autoRef.current.on;
     const r = e.result();
+    audio.mark('end', { hits: r.hits, total: r.total, wrong: r.wrong, missed: r.missed, accuracy: r.accuracy, stars: r.stars });
 
     if (L.active) {
       L.practiceRun = true;
       L.completed += 1;
       L.best = Math.max(L.best, r.accuracy);
       L.last = { result: r, engine: e };
-      if (!auto) recordPractice(r.seconds);
+      if (!auto) recordPractice(r.seconds, propsRef.current.practiceId);
       setPassMsg(`Przejście ${L.completed}: ${Math.round(r.accuracy * 100)} %`);
       setHud({ hits: r.hits, total: r.total, wrong: r.wrong, streak: r.streak, accuracy: r.accuracy, progress: 1, count: null });
       if (L.accel && r.accuracy >= 0.9) {
@@ -341,7 +378,7 @@ export function PlayerView(props: PlayerProps) {
     setLoopInfo(L.practiceRun && L.completed > 0 ? { passes: L.completed, best: L.best, tempo: L.tempo } : null);
     setPhase('done');
     if (L.practiceRun) {
-      if (!auto) recordPractice(r.seconds);
+      if (!auto) recordPractice(r.seconds, propsRef.current.practiceId);
     } else if (!auto) {
       propsRef.current.onResult?.(r, cfgRef.current);
     }
@@ -369,6 +406,7 @@ export function PlayerView(props: PlayerProps) {
 
   const practiceBars = useCallback(
     (fromBar: number, toBar: number) => {
+      if (propsRef.current.lockRange) return;
       const next = applyPractice({ from: fromBar, to: toBar, loop: true });
       void startPlay(false, { from: next.from, to: next.to, loop: true, accel: practiceRef.current.accel });
     },
@@ -379,10 +417,12 @@ export function PlayerView(props: PlayerProps) {
     const e = engineRef.current;
     if (!e) return;
     if (phaseRef.current === 'play') {
+      audio.mark('pause');
       e.pause(audio.now());
       phaseRef.current = 'paused';
       setPhase('paused');
     } else if (phaseRef.current === 'paused') {
+      audio.mark('resume');
       e.resume(audio.now());
       phaseRef.current = 'play';
       setPhase('play');
@@ -400,6 +440,7 @@ export function PlayerView(props: PlayerProps) {
       const e = engineRef.current;
       if (ph === 'play' && e) {
         const fb = e.noteOn(ev.midi, ev.time);
+        audio.mark('note', { midi: ev.midi, time: ev.time, source: ev.source, kind: fb.kind, id: fb.noteId, grade: fb.grade, step: e.stepIndex });
         if (fb.kind === 'hit') flashes.current.set(ev.midi, { color: COLORS.ok, t: now });
         else if (fb.kind === 'wrong') flashes.current.set(ev.midi, { color: COLORS.bad, t: now });
         if (e.done) finish();
@@ -519,10 +560,11 @@ export function PlayerView(props: PlayerProps) {
         beat = (now - L.start) * (bpm / 60) + L.offset;
         const ahead = beat + (bpm / 60) * 0.25;
         const notes = filterHands(listenSong.notes, c.hands);
-        while (L.idx < notes.length && notes[L.idx].start <= ahead) {
-          const n = notes[L.idx++];
+        const play = listenNotesRef.current;
+        while (L.idx < play.length && play[L.idx].start <= ahead) {
+          const n = play[L.idx++];
           const t = L.start + ((n.start - L.offset) * 60) / bpm;
-          audio.synth?.play(n.midi, t, (n.dur * 60) / bpm * 0.95, 0.7);
+          audio.synth?.play(n.midi, t, (n.dur * 60) / bpm * 0.95, n.vel);
           input.markEcho(n.midi, t - now + (n.dur * 60) / bpm + 0.6);
         }
         for (const n of notes) {
@@ -550,10 +592,11 @@ export function PlayerView(props: PlayerProps) {
             if (A.on && audio.synth) {
               // pokaz: syntezator gra nuty, a detektor (pętla zwrotna) je rozpoznaje
               if (c.mode === 'tempo') {
-                while (A.idx < e.notes.length && e.beatToTime(e.notes[A.idx].start) < now + 0.25) {
-                  const n = e.notes[A.idx++];
+                const play = demoNotesRef.current;
+                while (A.idx < play.length && e.beatToTime(play[A.idx].start) < now + 0.25) {
+                  const n = play[A.idx++];
                   const t = e.beatToTime(n.start);
-                  if (t >= now - 0.05) audio.synth.play(n.midi, Math.max(t, now), Math.min(1.5, n.dur * e.secondsPerBeat * 0.92), 0.72);
+                  if (t >= now - 0.05) audio.synth.play(n.midi, Math.max(t, now), n.dur * e.secondsPerBeat * 0.92, n.vel);
                 }
               } else if (e.stepIndex < e.steps.length && (e.stepIndex !== A.step || now - A.stepTime > 2.4)) {
                 const fresh = e.stepIndex !== A.step;
@@ -561,10 +604,11 @@ export function PlayerView(props: PlayerProps) {
                 A.stepTime = now;
                 const st = e.steps[e.stepIndex];
                 const pending = new Set(e.targets(now).map((n) => n.midi));
-                for (const n of st.notes) {
-                  if (!fresh && !pending.has(n.midi)) continue;
-                  audio.synth.play(n.midi, now + (fresh ? 0.45 : 0.05), Math.min(1.1, n.dur * e.secondsPerBeat), 0.72);
-                }
+                const play = playbackNotes(e.song, st.notes);
+                st.notes.forEach((n, i) => {
+                  if (!fresh && !pending.has(n.midi)) return;
+                  audio.synth!.play(n.midi, now + (fresh ? 0.45 : 0.05), Math.min(2.5, play[i].dur * e.secondsPerBeat), play[i].vel);
+                });
               }
             }
             if (e.done) finish();
@@ -605,6 +649,7 @@ export function PlayerView(props: PlayerProps) {
         labels: c.labels,
         fingers: s.showFingers,
         preferFlats: drawSong.keySig < 0,
+        pedal: drawSong.pedal,
       };
       if (c.view === 'staff') {
         ctx.save();
@@ -630,6 +675,9 @@ export function PlayerView(props: PlayerProps) {
           minGap,
           naming: s.naming,
           labels: c.labels,
+          pedal: drawSong.pedal,
+          dynamics: drawSong.dynamics,
+          hairpins: drawSong.hairpins,
         });
         ctx.restore();
         drawPiano(ctx, { ...common, onlyKeyboard: true });
@@ -659,7 +707,7 @@ export function PlayerView(props: PlayerProps) {
             const left = (firstStart - e.timeToBeat(now)) / e.song.pulse;
             count = left > 0 ? Math.ceil(left) : null;
           }
-          const firstBeat = e.song === song ? 0 : (e.song.notes[0]?.start ?? 0);
+          const firstBeat = propsRef.current.lockRange ? (e.song.notes[0]?.start ?? 0) : e.song === song ? 0 : (e.song.notes[0]?.start ?? 0);
           const span = Math.max(1e-9, e.song.totalBeats - firstBeat);
           const progress =
             c.mode === 'wait' ? e.stepIndex / Math.max(1, e.steps.length) : Math.max(0, Math.min(1, (e.displayBeat - firstBeat) / span));
@@ -683,6 +731,19 @@ export function PlayerView(props: PlayerProps) {
     [],
   );
 
+  // mikrofon wznowiony z nowym kontekstem audio (zegar od zera) — ćwiczenie i odsłuch liczą dalej w nowym zegarze
+  useEffect(
+    () =>
+      audio.onClock((delta) => {
+        engineRef.current?.shiftClock(delta);
+        listenRef.current.start += delta;
+        loopRef.current.nextAt += delta;
+        autoRef.current.stepTime += delta;
+        flashes.current.clear();
+      }),
+    [],
+  );
+
   const set = (patch: Partial<PlayConfig>) => {
     setCfg((c) => ({ ...c, ...patch }));
     if (patch.mode === 'wait' && practiceRef.current.accel) applyPractice({ accel: false });
@@ -691,7 +752,7 @@ export function PlayerView(props: PlayerProps) {
 
   const session = loopRef.current;
   const practiceDone = loopInfo !== null || (session.practiceRun && phase === 'done');
-  const canNext = !practiceDone && !!props.next && !!result && result.stars >= 1;
+  const canNext = !practiceDone && !!props.next && !!result && result.stars >= (props.nextMinStars ?? 1);
   const resultEngine = resultEngineRef.current;
   const auto = autoRef.current.on;
   const outcome: Outcome = auto
@@ -839,8 +900,8 @@ export function PlayerView(props: PlayerProps) {
 
         {phase === 'paused' && (
           <Sheet title="Pauza" className="pl-sheet pl-pause" onClose={togglePause} dismissible={false} closeLabel="Wznów">
-            <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled />
-            {(practice.from !== session.from || practice.to !== session.to) && <p className="pl-note">Nowy fragment zadziała po „Od początku”.</p>}
+            <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled locked={props.lockRange} />
+            {!props.lockRange && (practice.from !== session.from || practice.to !== session.to) && <p className="pl-note">Nowy fragment zadziała po „Od początku”.</p>}
             <div className="pl-actions">
               <button className="btn primary big" onClick={togglePause}>
                 <Icon name="play" /> Wznów
@@ -873,10 +934,11 @@ export function PlayerView(props: PlayerProps) {
                   ))}
                 </ul>
               )}
+              {props.introExtra}
             </div>
             <div className="pl-intro-side">
               <Group label="Ustawienia" className="pl-setup">
-                <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled={!editable} />
+                <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled={!editable} locked={props.lockRange} />
               </Group>
               {!hasPedagogyHands && (
                 <p className="pl-note bad">{isFragment ? 'Ten fragment nie ma nut dla wybranej ręki.' : 'Ten utwór nie ma partii dla wybranej ręki.'}</p>
@@ -950,7 +1012,7 @@ export function PlayerView(props: PlayerProps) {
                   </div>
                 </div>
               )}
-              {resultEngine && <ResultsDetails engine={resultEngine} result={result} onPracticeBars={practiceBars} />}
+              {resultEngine && <ResultsDetails engine={resultEngine} result={result} onPracticeBars={props.lockRange ? undefined : practiceBars} />}
               <div className="pl-actions">
                 {canNext && (
                   <button className="btn primary big" onClick={props.next!.go}>
@@ -1011,6 +1073,7 @@ function Options({
   hasR,
   hasL,
   disabled,
+  locked,
 }: {
   cfg: PlayConfig;
   set: (p: Partial<PlayConfig>) => void;
@@ -1020,6 +1083,8 @@ function Options({
   hasR: boolean;
   hasL: boolean;
   disabled?: boolean;
+  /** Krok planu — ręce, tryb i tempo ustala krok, bez wyboru taktów i pętli. */
+  locked?: boolean;
 }) {
   const whole = practice.from === bars.first && practice.to === bars.last;
   const [open, setOpen] = useState(!whole || practice.loop);
@@ -1032,7 +1097,7 @@ function Options({
           size="sm"
           label="Tryb"
           value={cfg.mode}
-          disabled={disabled}
+          disabled={disabled || locked}
           onChange={(v) => set({ mode: v })}
           options={[
             { v: 'wait', label: 'Czekaj na mnie', title: 'Nuty czekają, aż zagrasz' },
@@ -1043,7 +1108,7 @@ function Options({
       {hasR && hasL && (
         <div className="pl-opt">
           <span className="label">Ręce</span>
-          <Seg size="sm" label="Ręce" value={cfg.hands} disabled={disabled} onChange={(v) => set({ hands: v })} options={HANDS.map((h) => ({ v: h.v, label: h.label }))} />
+          <Seg size="sm" label="Ręce" value={cfg.hands} disabled={disabled || locked} onChange={(v) => set({ hands: v })} options={HANDS.map((h) => ({ v: h.v, label: h.label }))} />
         </div>
       )}
       <div className="pl-opt">
@@ -1054,13 +1119,15 @@ function Options({
           min={40}
           max={120}
           step={5}
-          disabled={disabled}
+          disabled={disabled || locked}
           format={(v) => `${v}%`}
           onChange={(v) => set({ tempo: v / 100 })}
           ariaLabel="Tempo w procentach"
         />
       </div>
-      {!open ? (
+      {locked ? (
+        <p className="pl-note">Ręce, tryb i tempo ustala krok planu.</p>
+      ) : !open ? (
         <button className="pl-frag-link" onClick={() => setOpen(true)}>
           <Icon name="loop" />
           <span>

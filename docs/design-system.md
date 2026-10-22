@@ -98,6 +98,11 @@ Tiny5 ma jedną grubość — nie używaj `font-weight` dla `--f-pixel`. Długie
 | `.set-row` + `.lbl`, `.kv` | wiersz ustawienia, pary klucz–wartość |
 | `MicChip({ compact })` | mikrofon z diodą i wskaźnikiem poziomu |
 | `toast(text, ms?, mood?)` | komunikat na dole; `mood` dodaje Pino |
+| `WhatsNew` (`src/ui/WhatsNew.tsx`, `whatsNew.css`, prefiks `wn-`) | „Co nowego”: `Sheet fixed` raz po zmianie wersji — Pino w przerywanej ramce, siatka 2×3 kart (ikona, tytuł, jedna linijka; karta z trasą prowadzi do funkcji), „Gramy!” |
+| Krok po kroku (`src/ui/screens/PlanScreen.tsx`, `plan.css`, prefiks `kp-`) | mapa fraz (szerokość ∝ takty; opanowana `--leaf`, bieżąca `--pine`, powtórka raster `--checker`, reszta `--paper-dk`) i karty kroków w `Pager` |
+| Plan na dziś (`Home.tsx`, `home.css`) | rząd pod płytą „Kontynuuj”: Rozgrzewka, Powtórka, Gra — minuty albo „zrobione ✓” |
+| Nagranie diagnostyczne (`DiagHost.tsx`, `DiagnosticsSheet.tsx`, `diagnostics.css`) | pigułka REC i dioda `.led rec` w `MicChip` w trakcie nagrania; okno ładowane przez `import()` |
+| `data-fit="clip"` | celowe ucięcie zawartości (np. `.game-tags`, `Pager`) — `npm run smoke` nie liczy go jako błędu układu |
 
 Ikony: nazwy z `ICON_PATHS` (`back next up down play pause restart mic micOff listen settings sliders library
 book path flag keys keyboard star starFill lock unlock check close notes info minus plus hand trophy rotate
@@ -120,6 +125,11 @@ Ananas występuje na Starcie tylko raz — logo i ikona aplikacji to pikselowe u
 Kolory i kroje z `src/ui/theme.ts`: `PAL`, `PLAY` (ręce/stany), `pixelFont(px)`, `textFont(px)`, `alpha(hex, a)`.
 Tło canvasów zostaw przezroczyste (papier z CSS prześwituje) albo `PAL.paperHi`; linie `PAL.ink`,
 półtony przez `alpha(PAL.ink, a)`. Teksty na canvasie: `pixelFont`.
+
+Pedał i dynamika (`src/music/marks.ts`, zapis `P * ^ !p !< !!`): na pięciolinii klamra pedału pod najniższą
+pięciolinią (kreska z haczykami na początku i końcu, daszek przy zmianie pedału), znaki dynamiki pochyłym
+`pixelFont` i widełki między pięcioliniami (przy jednej ręce — pod pięciolinią); w spadających nutach pas pedału
+przy lewej krawędzi (przerwa przy zmianie) i lampka „P” nad klawiaturą, zielona, gdy pedał jest wciśnięty.
 
 ## Ton i treść
 

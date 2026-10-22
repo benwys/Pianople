@@ -1,28 +1,27 @@
 import { useEffect, useId, useState } from 'react';
+import { buildDailyPicks, dailyStatus } from '../../data/dailyPlan';
 import { findLesson, STAGES, TRACKS, trackOfStage } from '../../data/curriculum';
-import { getSongDef, SONGS } from '../../data/songs';
 import { go } from '../../router';
-import { dailySeries, isLessonUnlocked, localDate, nextLessonId, progressStore, stageProgress, streak, type Progress } from '../../store/progress';
+import { dailyStore, ensureDailyPlan } from '../../store/daily';
+import {
+  dailySeries,
+  isLessonUnlocked,
+  localDate,
+  nextLessonId,
+  progressStore,
+  recordDailyPlan,
+  stageProgress,
+  streak,
+  type Progress,
+} from '../../store/progress';
 import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
-import { Icon, Stars, type IconName } from '../Icons';
+import { Icon, type IconName } from '../Icons';
 import { Mascot, TopBar, type Mood } from '../kit';
 import { enterFullscreen } from '../hooks';
 import './home.css';
 
 const WEEK_SEGMENTS = 6;
-
-function lastSong(p: Progress): { id: string; title: string; stars: number } | null {
-  let best: { id: string; last: number; stars: number } | null = null;
-  for (const [key, r] of Object.entries(p.songs)) {
-    const cut = key.lastIndexOf('|');
-    const id = cut >= 0 ? key.slice(0, cut) : key;
-    if (!best || r.last > best.last) best = { id, last: r.last, stars: r.stars };
-  }
-  if (!best) return null;
-  const def = getSongDef(best.id);
-  return def ? { id: best.id, title: def.title, stars: best.stars } : null;
-}
 
 function greeting(hour: number, todayMin: number, goal: number, days: number, started: boolean): { text: string; mood: Mood } {
   if (!started) return { text: 'Cześć! Jestem Pino. Zaczniemy od pierwszej lekcji?', mood: 'wave' };
@@ -124,34 +123,46 @@ function GoalMeter({ minutes, goal }: { minutes: number; goal: number }) {
   );
 }
 
-function QCard({
+/** Karta jednej pozycji planu: ikona, nazwa i stan (czas albo „zrobione”). */
+function PlanCard({
   icon,
-  tone,
   label,
   title,
-  desc,
-  stars,
+  minutes,
+  done,
+  index,
   onClick,
 }: {
   icon: IconName;
-  tone?: 'sea' | 'leaf';
   label: string;
   title: string;
-  desc: string;
-  stars?: number;
+  minutes: number;
+  done: boolean;
+  index: number;
   onClick: () => void;
 }) {
+  const state = done ? 'zrobione ✓' : `ok. ${minutes} min`;
   return (
-    <button className="qcard" onClick={onClick}>
-      <span className="qcard-top">
-        <span className={`qcard-ico ${tone ?? ''}`}>
+    <button
+      className={`plan-card enter ${done ? 'done' : ''}`}
+      style={{ ['--i' as string]: index }}
+      onClick={onClick}
+      title={title}
+      aria-label={`${label}: ${title} — ${state}`}
+    >
+      <span className="plan-card-top">
+        <span className="plan-ico">
           <Icon name={icon} />
         </span>
-        <span className="label">{label}</span>
+        <span className="label plan-label">{label}</span>
+        {done && (
+          <span className="plan-tick" aria-hidden="true">
+            <Icon name="check" />
+          </span>
+        )}
       </span>
-      <b className="qcard-title clamp-2">{title}</b>
-      <span className="qcard-desc clamp-2">{desc}</span>
-      {stars !== undefined && <Stars n={stars} />}
+      <b className="plan-title clamp-2">{title}</b>
+      <span className={`plan-state ${done ? 'ok' : ''}`}>{state}</span>
     </button>
   );
 }
@@ -183,15 +194,33 @@ function Week({ p }: { p: Progress }) {
 export function Home() {
   const p = useStore(progressStore);
   const s = useStore(settingsStore);
+  const daily = useStore(dailyStore);
   const [waved, setWaved] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setWaved(true), 2600);
     return () => clearTimeout(t);
   }, []);
 
-  const nextId = nextLessonId(p);
-  const next = findLesson(nextId);
-  const stageIndex = next ? STAGES.indexOf(next.stage) : 0;
+  const now = new Date();
+  const today = localDate(now);
+  const plan = daily[today] ?? buildDailyPicks(p, now);
+  const status = dailyStatus(p, plan, now);
+  const plannedToday = p.dailyPlans?.includes(plan.date) ?? false;
+
+  // Pierwsze wejście w dniu zapisuje plan; kolejne wejścia go nie zmieniają.
+  useEffect(() => {
+    ensureDailyPlan(p, new Date());
+  }, [p]);
+
+  // Cały plan zaliczony — data do postępów (i odznaki) oraz jeden komunikat Pino na dzień.
+  useEffect(() => {
+    if (!status.complete || plannedToday) return;
+    recordDailyPlan(plan.date);
+  }, [status.complete, plannedToday, plan.date]);
+
+  const nextId = plan.lesson.id;
+  const next = findLesson(nextId) ?? findLesson(nextLessonId(p));
+  const stageIndex = next ? Math.max(0, STAGES.indexOf(next.stage)) : 0;
   const stage = STAGES[stageIndex];
   const track = trackOfStage(stage);
   const sp = stageProgress(p, stageIndex);
@@ -201,7 +230,6 @@ export function Home() {
   const todayMin = ((p.daySeconds ?? {})[localDate()] ?? 0) / 60;
   const goal = Math.max(1, s.dailyGoalMin);
   const days = streak(p);
-  const recent = lastSong(p);
   const hi = greeting(new Date().getHours(), todayMin, goal, days, started);
   const mood: Mood = hi.mood === 'wave' && waved ? 'idle' : hi.mood;
   const fsSupported = typeof document !== 'undefined' && !!document.documentElement.requestFullscreen;
@@ -251,7 +279,7 @@ export function Home() {
         </section>
 
         <div className="home-main">
-          <button className="continue" onClick={() => go(`/lekcja/${nextId}`)}>
+          <button className={`continue ${status.lesson ? 'done' : ''}`} onClick={() => go(`/lekcja/${nextId}`)}>
             <span className="continue-mark" aria-hidden="true">
               {String(stage.n).padStart(2, '0')}
             </span>
@@ -261,7 +289,8 @@ export function Home() {
                 {track === TRACKS[0] ? '' : `Tor ${track.roman} · `}Etap {stage.n}/{track.stages.at(-1)!.n}
               </span>
             </span>
-            <span className="continue-title">{next?.lesson.title ?? 'Pierwsze kroki'}</span>
+            {status.lesson && <span className="continue-stamp">zrobione</span>}
+            <span className="continue-title">{plan.lesson.title}</span>
             <span className="continue-sub">
               {stage.title} · {stage.subtitle}
             </span>
@@ -287,22 +316,43 @@ export function Home() {
             </span>
           </button>
 
-          <div className="quick">
-            {recent ? (
-              <QCard
-                icon="notes"
-                label="Ostatnio grane"
-                title={recent.title}
-                desc="Wróć do utworu i popraw wynik."
-                stars={recent.stars}
-                onClick={() => go(`/utwor/${recent.id}`)}
+          <section className="plan" aria-label={`Plan na dziś: ${status.done} z 4`}>
+            <div className="plan-head">
+              <span className="label">Plan na dziś</span>
+              <span className={`plan-count ${status.complete ? 'ok' : ''}`} aria-label={`${status.done} z 4 zrobione`}>
+                <b>{status.done}</b>/4
+              </span>
+            </div>
+            <div className="plan-row">
+              <PlanCard
+                icon="hand"
+                label="Rozgrzewka"
+                title={plan.warmup.title}
+                minutes={plan.warmup.minutes}
+                done={status.warmup}
+                index={0}
+                onClick={() => go(plan.warmup.path)}
               />
-            ) : (
-              <QCard icon="library" label="Biblioteka" title={`${SONGS.length} utworów`} desc="Od dziecięcych piosenek po Bacha i Beethovena." onClick={() => go('/biblioteka')} />
-            )}
-            <QCard icon="staff" tone="sea" label="Trening" title="Czytanie nut" desc="Na pięciolinii pojawia się nuta — zagraj ją." onClick={() => go('/trening/nuty')} />
-            <QCard icon="listen" tone="leaf" label="Trening" title="Słuch muzyczny" desc="Usłysz dźwięk, interwał albo melodię i powtórz." onClick={() => go('/trening/sluch')} />
-          </div>
+              <PlanCard
+                icon="loop"
+                label="Powtórka"
+                title={plan.review.title}
+                minutes={plan.review.minutes}
+                done={status.review}
+                index={1}
+                onClick={() => go(plan.review.path)}
+              />
+              <PlanCard
+                icon="gamepad"
+                label="Gra"
+                title={`${plan.game.title} · poz. ${plan.game.level}`}
+                minutes={plan.game.minutes}
+                done={status.game}
+                index={2}
+                onClick={() => go(plan.game.path)}
+              />
+            </div>
+          </section>
         </div>
       </div>
     </div>

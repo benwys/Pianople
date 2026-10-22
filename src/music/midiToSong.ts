@@ -24,6 +24,8 @@ export interface MidiToSongOptions {
 export interface MidiConversionResult {
   def: SongDef;
   warnings: string[];
+  /** Ostrzeżenia o ucięciu nut (limit na rękę) — pokazywane zawsze, poza listą pozostałych ostrzeżeń. */
+  truncations: string[];
   grid: ResolvedGrid;
   /** Długość jednej kroku siatki w ćwierćnutach. */
   gridStep: number;
@@ -325,6 +327,7 @@ function estimateLevel(nps: number, bothHands: boolean, maxChord: number, span: 
  */
 export function midiToSongDef(parsed: ParsedMidi, options: MidiToSongOptions = {}): MidiConversionResult {
   const warnings: string[] = [];
+  const truncations: string[] = [];
   const requested = options.grid ?? 'auto';
   const selected = (options.trackIndices ?? parsed.tracks.map((_, i) => i)).filter((i) => i >= 0 && i < parsed.tracks.length);
   const trackIndices = [...new Set(selected)].sort((a, b) => a - b);
@@ -369,7 +372,7 @@ export function midiToSongDef(parsed: ParsedMidi, options: MidiToSongOptions = {
     if (handNotes.length > MAX_NOTES_PER_HAND) {
       const keep = new Set(handNotes.slice(0, MAX_NOTES_PER_HAND));
       const dropped = handNotes.length - MAX_NOTES_PER_HAND;
-      warnings.push(`${hand === 'R' ? 'Prawa' : 'Lewa'} ręka: limit ${MAX_NOTES_PER_HAND} nut — pominięto ${dropped}.`);
+      truncations.push(`${hand === 'R' ? 'Prawa' : 'Lewa'} ręka: limit ${MAX_NOTES_PER_HAND} nut — pominięto ${dropped}.`);
       notes = notes.filter((n) => n.hand !== hand || keep.has(n));
     }
   }
@@ -421,5 +424,5 @@ export function midiToSongDef(parsed: ParsedMidi, options: MidiToSongOptions = {
   if (voicesByHand.L.length === 1) def.L = voicesByHand.L[0];
   else if (voicesByHand.L.length > 1) def.L = voicesByHand.L;
 
-  return { def, warnings, grid, gridStep: step };
+  return { def, warnings, truncations, grid, gridStep: step };
 }

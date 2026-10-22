@@ -38,6 +38,8 @@ export interface Progress {
   daySeconds: Record<string, number>;
   /** Odblokowane odznaki: id → czas odblokowania (epoch ms). */
   achievements: Record<string, number>;
+  /** Daty YYYY-MM-DD, w których cały plan dnia został zrobiony. */
+  dailyPlans?: string[];
 }
 
 export const HISTORY_LIMIT = 1000;
@@ -119,10 +121,35 @@ export function recordLesson(id: string, r: EngineResult): void {
   });
 }
 
-/** Czas ćwiczeń poza zaliczaną lekcją lub utworem (gry, ćwiczenie fragmentu w pętli). */
-export function recordPractice(seconds: number): void {
+/**
+ * Czas ćwiczeń poza zaliczaną lekcją lub utworem (gry, ćwiczenie fragmentu w pętli).
+ * `id` mówi, co ćwiczono (np. `gra:nuty`, `krok:<utwór>`, id ćwiczenia technicznego) — z niego korzysta plan dnia.
+ */
+export function recordPractice(seconds: number, id?: string): void {
   if (!(seconds > 0)) return;
-  progressStore.set((p) => afterRecord(p, touchDay(p, seconds), { t: Date.now(), kind: 'practice', seconds }));
+  progressStore.set((p) => afterRecord(p, touchDay(p, seconds), { t: Date.now(), kind: 'practice', seconds, ...(id ? { id } : {}) }));
+}
+
+/**
+ * Zapisuje ukończony plan dnia i od razu ocenia odznaki planów.
+ * Zwraca `false`, gdy data była już zapisana (jeden komunikat na dzień).
+ */
+export function recordDailyPlan(date: string = today()): boolean {
+  let added = false;
+  progressStore.set((p) => {
+    if (p.dailyPlans?.includes(date)) return {};
+    added = true;
+    const dailyPlans = [...(p.dailyPlans ?? []), date].slice(-DAYS_LIMIT);
+    const unlocked = pendingAchievements({ ...p, dailyPlans });
+    const achievements = { ...(p.achievements ?? {}) };
+    for (const a of unlocked) achievements[a.id] = Date.now();
+    if (unlocked.length === 1) toast(`Nowa odznaka: ${unlocked[0].title}`, 4200, 'happy');
+    else if (unlocked.length > 1) toast(`Nowe odznaki: ${unlocked.length}`, 4200, 'happy');
+    return { dailyPlans, achievements };
+  });
+  // Plan dnia jest ważniejszy od komunikatu o odznace — pokazujemy go po nim.
+  if (added) toast('Plan dnia zrobiony!', 6000, 'happy');
+  return added;
 }
 
 export function songKey(id: string, hands: string): string {
@@ -150,7 +177,8 @@ export function recordSong(id: string, hands: string, r: EngineResult): void {
 
 /** Czyści wszystkie postępy, łącznie z historią, dniami i odznakami. */
 export function resetProgress(): void {
-  progressStore.set({ lessons: {}, songs: {}, practiceSeconds: 0, days: [], history: [], daySeconds: {}, achievements: {} });
+  // replace, nie set: pola opcjonalne (np. dailyPlans) też znikają, inaczej odznaki planu wróciłyby od razu
+  progressStore.replace({ lessons: {}, songs: {}, practiceSeconds: 0, days: [], history: [], daySeconds: {}, achievements: {} });
 }
 
 export function songStars(p: Progress, id: string): number {
@@ -389,6 +417,16 @@ function parseAchievements(v: unknown): Record<string, number> {
   return out;
 }
 
+function parseDailyPlans(v: unknown): string[] {
+  if (!Array.isArray(v)) throw new InvalidBackup('Pole „dailyPlans” musi być listą.');
+  if (v.length > DAYS_LIMIT) throw new InvalidBackup(`Pole „dailyPlans” może mieć najwyżej ${DAYS_LIMIT} dat.`);
+  return v.map((d, i) => {
+    const s = asString(d, `Nieprawidłowa data w polu „dailyPlans” (${i + 1}).`);
+    if (!isDateKey(s)) throw new InvalidBackup(`Nieprawidłowa data „${s}” w polu „dailyPlans”.`);
+    return s;
+  });
+}
+
 /** Ścisła walidacja pliku kopii zapasowej. Zwraca gotowy do zapisania obiekt postępów. */
 export function parseProgressBackup(json: string): ParseProgressResult {
   let raw: unknown;
@@ -413,6 +451,7 @@ export function parseProgressBackup(json: string): ParseProgressResult {
         history: parseHistory(p.history),
         daySeconds: parseDaySeconds(p.daySeconds),
         achievements: parseAchievements(p.achievements),
+        ...(p.dailyPlans !== undefined ? { dailyPlans: parseDailyPlans(p.dailyPlans) } : {}),
       },
     };
   } catch (e) {

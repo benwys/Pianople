@@ -1,4 +1,6 @@
-import { parseTrack } from './notation';
+import { barOfBeat } from './bars';
+import type { DynamicMark, Hairpin, PedalMark } from './marks';
+import { parseTrack, type RawPedalMark } from './notation';
 import { isBlack } from './theory';
 import type { Hand, HandSelection, NoteEvent, Song, SongDef, SongStats, Step } from './types';
 
@@ -20,6 +22,9 @@ export function parseSong(def: SongDef): { song: Song; errors: string[] } {
   const notes: NoteEvent[] = [];
   const hands: Hand[] = [];
   const lengths: number[] = [];
+  const pedalRaw: Array<RawPedalMark & { where: string }> = [];
+  const dynamicsRaw: DynamicMark[] = [];
+  const hairpinsRaw: Hairpin[] = [];
   let pickup: number | null = null;
 
   for (const hand of ['R', 'L'] as Hand[]) {
@@ -38,6 +43,9 @@ export function parseSong(def: SongDef): { song: Song; errors: string[] } {
       for (const n of parsed.notes) {
         notes.push({ id: 0, midi: n.midi, start: n.start, dur: n.dur, hand, voice, finger: n.finger, spelling: n.spelling });
       }
+      for (const p of parsed.pedal) pedalRaw.push({ ...p, where: `${hand}${voice + 1}` });
+      for (const d of parsed.dynamics) dynamicsRaw.push({ ...d, hand });
+      for (const h of parsed.hairpins) hairpinsRaw.push({ ...h, hand });
     });
   }
 
@@ -45,6 +53,14 @@ export function parseSong(def: SongDef): { song: Song; errors: string[] } {
   if (lengths.some((l) => Math.abs(l - totalBeats) > EPS)) {
     errors.push(`${def.id}: głosy mają różne długości (${lengths.join(', ')})`);
   }
+  const songPickup = pickup ?? 0;
+  const pedal = validatePedal(def, pedalRaw, songPickup, barLength, totalBeats, errors);
+  const dynamics = uniqueMarks(dynamicsRaw, (d) => `${d.beat}:${d.level}:${d.hand}`).sort(
+    (a, b) => a.beat - b.beat || a.hand.localeCompare(b.hand),
+  );
+  const hairpins = uniqueMarks(hairpinsRaw, (h) => `${h.start}:${h.end}:${h.kind}:${h.hand}`).sort(
+    (a, b) => a.start - b.start || a.end - b.end || a.hand.localeCompare(b.hand),
+  );
 
   notes.sort((a, b) => a.start - b.start || a.midi - b.midi);
   notes.forEach((n, i) => (n.id = i));
@@ -64,8 +80,46 @@ export function parseSong(def: SongDef): { song: Song; errors: string[] } {
     range,
     stats: { noteCount: 0, seconds: 0, notesPerSecond: 0, maxChord: 0, blackKeys: 0, span: 0, complexity: 0 },
   };
+  if (pedal.length) song.pedal = pedal;
+  if (dynamics.length) song.dynamics = dynamics;
+  if (hairpins.length) song.hairpins = hairpins;
   song.stats = computeStats(song);
   return { song, errors };
+}
+
+function uniqueMarks<T>(items: T[], key: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const k = key(item);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+/** Scala pedał z obu rąk i sprawdza kolejność: `*`/`^` wymagają wciśniętego pedału. */
+function validatePedal(
+  def: SongDef,
+  raw: Array<RawPedalMark & { where: string }>,
+  pickup: number,
+  barLength: number,
+  totalBeats: number,
+  errors: string[],
+): PedalMark[] {
+  const marks = uniqueMarks(raw, (m) => `${m.beat}:${m.kind}`).sort((a, b) => a.beat - b.beat);
+  let pressed = false;
+  for (const mark of marks) {
+    if (mark.kind === 'down') {
+      pressed = true;
+      continue;
+    }
+    if (!pressed) {
+      const bar = barOfBeat({ pickup, barLength, totalBeats }, mark.beat);
+      errors.push(`${def.id} [${mark.where}] takt ${bar}: „${mark.kind === 'up' ? '*' : '^'}” bez wciśniętego pedału`);
+    }
+    if (mark.kind === 'up') pressed = false;
+  }
+  return marks.map(({ beat, kind }) => ({ beat, kind }));
 }
 
 const cache = new Map<string, Song>();

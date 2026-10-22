@@ -35,7 +35,7 @@ export interface StageDef {
 /** Tor nauki: osobny ciąg etapów z własną kolejnością odblokowywania (numeracja etapów jest wspólna dla wszystkich torów). */
 export interface TrackDef {
   id: string;
-  /** Numer toru na przełączniku: I, II, III. */
+  /** Numer toru na przełączniku: I–IV. */
   roman: string;
   title: string;
   /** Dla kogo jest tor — jedno zdanie na ekranie ścieżki. */

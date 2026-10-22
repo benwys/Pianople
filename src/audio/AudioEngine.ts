@@ -1,8 +1,12 @@
 import workletUrl from './mic-processor.js?url';
+import type { DiagCapture, DiagMark } from './diag';
 import { PianoSynth } from './Synth';
 import type { FrameMessage, FromWorker, ToWorker } from './protocol';
 
-export type MicState = 'off' | 'starting' | 'on' | 'denied' | 'error' | 'unsupported' | 'insecure';
+/** `paused` — mikrofon był włączony, ale system przerwał dźwięk (inna aplikacja, blokada ekranu); wraca po dotknięciu. */
+export type MicState = 'off' | 'starting' | 'on' | 'paused' | 'denied' | 'error' | 'unsupported' | 'insecure';
+
+export type DiagState = 'off' | 'recording' | 'ready';
 
 export interface AnalysisConfig {
   a4: number;
@@ -16,6 +20,16 @@ type StateListener = () => void;
 const Ctx: typeof AudioContext | undefined =
   typeof window !== 'undefined' ? window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext : undefined;
 
+/** Wpisy dziennika stanu zapamiętywane zawsze (ostatnie 200), nie tylko podczas nagrania diagnostycznego. */
+const HEALTH = new Set(['mic', 'ctx', 'track', 'vis', 'page', 'device', 'stall', 'recover', 'error']);
+/** Bez ramek z workera tak długo (przy widocznej stronie i działającym kontekście) = strumień stanął. */
+const STALL_MS = 2500;
+const RESUME_TIMEOUT_MS = 1500;
+const MAX_MARKS = 30000;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const round = (t: number) => Math.round(t * 10000) / 10000;
+
 /** Kontekst audio, syntezator, wejście mikrofonu i worker detektora. */
 class AudioEngine {
   ctx: AudioContext | null = null;
@@ -25,6 +39,12 @@ class AudioEngine {
   loopback = false;
   errorText = '';
   lastFrame: FrameMessage | null = null;
+  diagState: DiagState = 'off';
+  /** Początek nagrania diagnostycznego (zegar AudioContext). */
+  diagStartedAt = 0;
+  diagMaxSeconds = 120;
+  /** Dziennik stanu mikrofonu i kontekstu (ostatnie wpisy). */
+  readonly health: DiagMark[] = [];
   private worker: Worker | null = null;
   private stream: MediaStream | null = null;
   private source: AudioNode | null = null;
@@ -32,8 +52,25 @@ class AudioEngine {
   private sink: GainNode | null = null;
   private listeners = new Set<Listener>();
   private stateListeners = new Set<StateListener>();
+  private clockListeners = new Set<(delta: number) => void>();
+  /** Czas porzuconego kontekstu — nowy zaczyna od zera, słuchacze dostają różnicę. */
+  private droppedAt: number | null = null;
   private lastExpected = '';
   private config: AnalysisConfig = { a4: 440, sensitivity: 0.5, latencyMs: 40 };
+  private lastFrameWall = 0;
+  /** Od tej chwili liczymy brak ramek (podłączenie, powrót na stronę, wznowienie kontekstu). */
+  private stallBase = 0;
+  private watchdog = 0;
+  private recovering: Promise<void> | null = null;
+  private recoveries: number[] = [];
+  private gestureArmed = false;
+  private globalsBound = false;
+  private diagMarks: DiagMark[] | null = null;
+  private diagContext: Record<string, unknown> = {};
+  private diagWaiters: ((c: DiagCapture | null) => void)[] = [];
+  private pendingCapture: DiagCapture | null = null;
+  /** Odpowiedź workera na „Przerwij” — do wyrzucenia. */
+  private discardNext = false;
 
   get supported(): boolean {
     return !!Ctx;
@@ -41,12 +78,64 @@ class AudioEngine {
 
   async ensure(): Promise<AudioContext> {
     if (!Ctx) throw new Error('Brak Web Audio API');
-    if (!this.ctx) {
-      this.ctx = new Ctx({ latencyHint: 'interactive' });
-      this.synth = new PianoSynth(this.ctx);
+    if (this.ctx?.state === 'closed') this.dropContext();
+    if (!this.ctx) this.createContext();
+    const ctx = this.ctx!;
+    if (ctx.state !== 'running') await this.resume(ctx);
+    return ctx;
+  }
+
+  private createContext(): void {
+    const ctx = new Ctx!({ latencyHint: 'interactive' });
+    this.ctx = ctx;
+    this.synth = new PianoSynth(ctx);
+    this.synth.listener = (e) => {
+      if (this.diagMarks) this.mark('synth', e);
+    };
+    ctx.onstatechange = () => this.onCtxState(ctx);
+    this.mark('ctx', { state: ctx.state, created: true, sampleRate: ctx.sampleRate });
+    this.bindGlobals();
+    if (this.droppedAt !== null) {
+      // zegar nowego kontekstu zaczyna od zera: ćwiczenia i nagranie przesuwają swoje czasy o skok
+      const delta = ctx.currentTime - this.droppedAt;
+      this.droppedAt = null;
+      this.diagStartedAt += delta;
+      this.mark('ctx', { clockShift: round(delta) });
+      for (const l of this.clockListeners) l(delta);
     }
-    if (this.ctx.state !== 'running') await this.ctx.resume().catch(() => undefined);
-    return this.ctx;
+  }
+
+  /** Skok zegara po utworzeniu nowego kontekstu audio (przesunięcie w sekundach). */
+  onClock(l: (delta: number) => void): () => void {
+    this.clockListeners.add(l);
+    return () => this.clockListeners.delete(l);
+  }
+
+  private dropContext(): void {
+    const ctx = this.ctx;
+    if (ctx) this.droppedAt = ctx.currentTime;
+    this.ctx = null;
+    this.synth = null;
+    if (ctx) {
+      ctx.onstatechange = null;
+      if (ctx.state !== 'closed') void ctx.close().catch(() => undefined);
+    }
+  }
+
+  /** `resume()` w Safari potrafi czekać bez końca, gdy dźwięk przejęła inna aplikacja — nie czekamy dłużej niż chwilę. */
+  private async resume(ctx: AudioContext): Promise<boolean> {
+    if (ctx.state === 'running') return true;
+    const ok = await Promise.race([
+      ctx.resume().then(
+        () => true,
+        () => false,
+      ),
+      sleep(RESUME_TIMEOUT_MS).then(() => false),
+    ]);
+    // stan zmienia się w trakcie czekania — TypeScript zawęziłby go po pierwszym sprawdzeniu
+    const state = ctx.state as AudioContextState;
+    if (!ok || state !== 'running') this.mark('ctx', { state, resumeFailed: true });
+    return state === 'running';
   }
 
   now(): number {
@@ -63,10 +152,26 @@ class AudioEngine {
     return () => this.stateListeners.delete(l);
   }
 
+  private notify(): void {
+    for (const l of this.stateListeners) l();
+  }
+
   private setState(s: MicState, err = ''): void {
+    if (s !== this.micState || err !== this.errorText) this.mark('mic', { state: s, ...(err ? { error: err } : {}) });
     this.micState = s;
     this.errorText = err;
-    for (const l of this.stateListeners) l();
+    this.notify();
+  }
+
+  /** Wpis do dziennika: stan mikrofonu zawsze (ostatnie 200), reszta tylko podczas nagrania diagnostycznego. */
+  mark(kind: string, data?: Record<string, unknown>): void {
+    if (!HEALTH.has(kind) && !this.diagMarks) return;
+    const m: DiagMark = { t: round(this.now()), wall: Date.now(), kind, ...(data ? { data } : {}) };
+    if (HEALTH.has(kind)) {
+      this.health.push(m);
+      if (this.health.length > 200) this.health.shift();
+    }
+    if (this.diagMarks && this.diagMarks.length < MAX_MARKS) this.diagMarks.push(m);
   }
 
   configure(c: Partial<AnalysisConfig>): void {
@@ -87,7 +192,8 @@ class AudioEngine {
 
   async startMic(config?: Partial<AnalysisConfig>): Promise<void> {
     if (config) this.config = { ...this.config, ...config };
-    if (this.micState === 'on' && !this.loopback) return;
+    if (this.micState === 'paused') return this.recover('start');
+    if ((this.micState === 'on' || this.micState === 'starting') && !this.loopback) return;
     if (!window.isSecureContext) return this.setState('insecure', 'Mikrofon wymaga HTTPS albo localhost.');
     if (!navigator.mediaDevices?.getUserMedia || !Ctx) return this.setState('unsupported', 'Ta przeglądarka nie udostępnia mikrofonu.');
     this.setState('starting');
@@ -99,13 +205,18 @@ class AudioEngine {
       this.detach();
       this.stream = stream;
       this.loopback = false;
+      this.watchTrack(stream);
       this.source = ctx.createMediaStreamSource(stream);
       await this.attach(this.source);
-      this.setState('on');
+      this.setState(ctx.state === 'running' ? 'on' : 'paused');
+      if (ctx.state !== 'running') this.armGesture();
+      this.startWatchdog();
     } catch (e) {
       const name = (e as DOMException)?.name;
+      this.mark('error', { where: 'startMic', name, message: String((e as Error)?.message ?? e) });
       if (name === 'NotAllowedError' || name === 'SecurityError') this.setState('denied', 'Brak zgody na użycie mikrofonu.');
       else if (name === 'NotFoundError') this.setState('error', 'Nie znaleziono mikrofonu.');
+      else if (name === 'NotReadableError' || name === 'AbortError') this.setState('error', 'Mikrofon jest zajęty przez inną aplikację. Zamknij ją i dotknij przycisku mikrofonu.');
       else this.setState('error', String((e as Error)?.message ?? e));
     }
   }
@@ -113,19 +224,174 @@ class AudioEngine {
   /** Demo bez pianina: detektor analizuje dźwięk z syntezatora. */
   async startLoopback(config?: Partial<AnalysisConfig>): Promise<void> {
     if (config) this.config = { ...this.config, ...config };
-    const ctx = await this.ensure();
+    await this.ensure();
     this.detach();
     this.loopback = true;
     this.source = this.synth!.output;
     await this.attach(this.source);
+    this.stopWatchdog();
     this.setState('on');
-    void ctx;
   }
 
   stopMic(): void {
     this.detach();
     this.loopback = false;
+    this.stopWatchdog();
     this.setState('off');
+  }
+
+  /**
+   * Przywraca mikrofon po przerwaniu: wznawia kontekst, a gdy to nie działa (Safari po przejęciu dźwięku przez inną
+   * aplikację), tworzy nowy kontekst i strumień — to samo, co robiło przeładowanie strony.
+   */
+  recover(reason: string): Promise<void> {
+    this.recovering ??= (async () => {
+      const wasLoopback = this.loopback;
+      this.mark('recover', { reason, ctx: this.ctx?.state ?? 'none', track: this.track()?.readyState ?? 'none', muted: this.track()?.muted ?? null });
+      const now = performance.now();
+      this.recoveries = this.recoveries.filter((t) => now - t < 60000);
+      this.recoveries.push(now);
+      const ctx = this.ctx;
+      const ctxOk = !!ctx && (ctx.state === 'running' || (await this.resume(ctx)));
+      const track = this.track();
+      const streamOk = wasLoopback || (!!track && track.readyState === 'live' && !track.muted);
+      const flowing = performance.now() - this.lastFrameWall < STALL_MS;
+      if (ctxOk && streamOk && flowing) {
+        this.setState('on');
+        return;
+      }
+      // pełny restart: nowy kontekst, gdy stary nie wstaje, i zawsze nowy strumień
+      this.detach();
+      if (!ctxOk || this.recoveries.length > 2) this.dropContext();
+      this.micState = 'off';
+      if (wasLoopback) await this.startLoopback();
+      else await this.startMic();
+      this.mark('recover', { reason, done: this.micState, ctx: this.ctx?.state ?? 'none' });
+    })().finally(() => {
+      this.recovering = null;
+    });
+    return this.recovering;
+  }
+
+  private track(): MediaStreamTrack | null {
+    return this.stream?.getAudioTracks()[0] ?? null;
+  }
+
+  private watchTrack(stream: MediaStream): void {
+    const track = stream.getAudioTracks()[0];
+    if (!track) return;
+    const s = track.getSettings?.() ?? {};
+    this.mark('track', { event: 'start', label: track.label, sampleRate: s.sampleRate, channelCount: s.channelCount, muted: track.muted });
+    track.onmute = () => {
+      if (this.stream !== stream) return;
+      this.mark('track', { event: 'mute' });
+      if (this.micState === 'on') this.setState('paused');
+    };
+    track.onunmute = () => {
+      if (this.stream !== stream) return;
+      this.mark('track', { event: 'unmute' });
+      if (this.micState === 'paused' && this.ctx?.state === 'running') this.setState('on');
+    };
+    track.onended = () => {
+      if (this.stream !== stream) return;
+      this.mark('track', { event: 'ended' });
+      if (this.micState !== 'on' && this.micState !== 'paused') return;
+      // w tle nowy strumień i tak nie ruszy — wraca przy powrocie na stronę (check)
+      if (document.visibilityState === 'visible') void this.recover('track-ended');
+      else this.setState('paused');
+    };
+  }
+
+  private onCtxState(ctx: AudioContext): void {
+    if (ctx !== this.ctx) return;
+    this.mark('ctx', { state: ctx.state });
+    if (this.loopback || (this.micState !== 'on' && this.micState !== 'paused')) return;
+    if (ctx.state === 'running') {
+      this.stallBase = performance.now();
+      const t = this.track();
+      if (this.micState === 'paused' && t && t.readyState === 'live' && !t.muted) this.setState('on');
+    } else if (ctx.state !== 'closed') {
+      this.setState('paused');
+      this.armGesture();
+    }
+  }
+
+  private waitForGesture(): void {
+    if (this.micState !== 'paused') this.setState('paused');
+    this.armGesture();
+  }
+
+  /** Wznowienie wymaga gestu w Safari — pierwsze dotknięcie gdziekolwiek przywraca mikrofon. */
+  private armGesture(): void {
+    if (this.gestureArmed) return;
+    this.gestureArmed = true;
+    const handler = () => {
+      window.removeEventListener('pointerdown', handler, true);
+      window.removeEventListener('keydown', handler, true);
+      this.gestureArmed = false;
+      if (this.micState === 'paused') void this.recover('gesture');
+    };
+    window.addEventListener('pointerdown', handler, true);
+    window.addEventListener('keydown', handler, true);
+  }
+
+  private bindGlobals(): void {
+    if (this.globalsBound || typeof document === 'undefined') return;
+    this.globalsBound = true;
+    document.addEventListener('visibilitychange', () => {
+      this.mark('vis', { state: document.visibilityState });
+      if (document.visibilityState === 'visible') {
+        this.stallBase = performance.now();
+        this.check('visible');
+      }
+    });
+    window.addEventListener('pagehide', (e) => this.mark('page', { event: 'hide', persisted: e.persisted }));
+    window.addEventListener('pageshow', (e) => {
+      this.mark('page', { event: 'show', persisted: e.persisted });
+      if (e.persisted) this.check('pageshow');
+    });
+    navigator.mediaDevices?.addEventListener?.('devicechange', () => this.mark('device', { event: 'change' }));
+  }
+
+  private startWatchdog(): void {
+    if (this.watchdog) return;
+    this.watchdog = window.setInterval(() => this.check('watchdog'), 1000);
+  }
+
+  private stopWatchdog(): void {
+    window.clearInterval(this.watchdog);
+    this.watchdog = 0;
+  }
+
+  /** Czy mikrofon naprawdę działa: kontekst, ścieżka i napływ ramek z workera. */
+  private check(why: string): void {
+    if (this.loopback || this.recovering || (this.micState !== 'on' && this.micState !== 'paused')) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    const ctx = this.ctx;
+    const track = this.track();
+    const wall = performance.now();
+    // za dużo prób w ostatniej minucie — czekamy na dotknięcie zamiast kręcić się w kółko
+    const tooMany = this.recoveries.filter((t) => wall - t < 60000).length >= 4;
+    if (!ctx || ctx.state === 'closed' || !track || track.readyState === 'ended') {
+      if (tooMany) this.waitForGesture();
+      else void this.recover(`${why}:gone`);
+      return;
+    }
+    if (ctx.state !== 'running') {
+      if (this.micState === 'on') this.setState('paused');
+      this.armGesture();
+      // po powrocie na stronę Safari często pozwala wznowić bez gestu
+      if (why !== 'watchdog') void this.resume(ctx).then((ok) => ok && this.check('resumed'));
+      return;
+    }
+    if (track.muted) return;
+    if (wall - Math.max(this.lastFrameWall, this.stallBase) > STALL_MS) {
+      this.mark('stall', { why, sinceFrameMs: Math.round(wall - this.lastFrameWall) });
+      if (tooMany) this.waitForGesture();
+      else void this.recover(`${why}:stall`);
+      return;
+    }
+    if (this.micState === 'paused') this.setState('on');
   }
 
   private ensureWorker(): Worker {
@@ -135,11 +401,16 @@ class AudioEngine {
       const m = e.data;
       if (m.type === 'frame') {
         this.lastFrame = m;
+        this.lastFrameWall = performance.now();
         for (const l of this.listeners) l(m);
+      } else if (m.type === 'diag') {
+        this.onDiag(m.capture, m.samples);
       } else if (m.type === 'error') {
+        this.mark('error', { where: 'worker', message: m.message });
         console.error('Detektor:', m.message);
       }
     };
+    w.onerror = (e) => this.mark('error', { where: 'worker', message: e.message });
     this.worker = w;
     return w;
   }
@@ -164,6 +435,10 @@ class AudioEngine {
       const ch = new MessageChannel();
       capture.port.postMessage({ port: ch.port1 }, [ch.port1]);
       worker.postMessage({ ...init, port: ch.port2 }, [ch.port2]);
+      capture.onprocessorerror = () => {
+        this.mark('error', { where: 'worklet' });
+        void this.recover('worklet-error');
+      };
       this.capture = capture;
     } else {
       worker.postMessage(init);
@@ -176,9 +451,12 @@ class AudioEngine {
     }
     node.connect(this.capture);
     this.capture.connect(this.sink);
+    this.stallBase = performance.now();
   }
 
   private detach(): void {
+    // stary węzeł przestaje przetwarzać (inaczej żyłby do zamknięcia kontekstu)
+    if (typeof AudioWorkletNode !== 'undefined' && this.capture instanceof AudioWorkletNode) this.capture.port.postMessage({ stop: true });
     try {
       if (this.source && this.capture) this.source.disconnect(this.capture);
     } catch {
@@ -186,13 +464,114 @@ class AudioEngine {
     }
     this.capture?.disconnect();
     this.sink?.disconnect();
-    this.stream?.getTracks().forEach((t) => t.stop());
+    if (this.stream) {
+      for (const t of this.stream.getTracks()) {
+        t.onended = t.onmute = t.onunmute = null;
+        t.stop();
+      }
+    }
     this.stream = null;
     this.source = null;
     this.capture = null;
     this.sink = null;
     this.lastFrame = null;
   }
+
+  /* ───────── nagranie diagnostyczne ───────── */
+
+  /** Zaczyna nagranie (wymaga prawdziwego mikrofonu). `context` — dodatkowe dane do pliku (np. ustawienia). */
+  startDiagnostics(maxSeconds = 120, context: Record<string, unknown> = {}): boolean {
+    if (this.micState !== 'on' || this.loopback || !this.worker) return false;
+    this.pendingCapture = null;
+    this.discardNext = false;
+    const ctx = this.ctx!;
+    const c = ctx as AudioContext & { outputLatency?: number };
+    const t = this.track();
+    this.diagMarks = [];
+    this.diagStartedAt = this.now();
+    this.diagMaxSeconds = maxSeconds;
+    this.diagContext = {
+      ...context,
+      startedAt: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      ctxSampleRate: ctx.sampleRate,
+      baseLatency: ctx.baseLatency,
+      outputLatency: c.outputLatency,
+      track: t ? { label: t.label, settings: t.getSettings?.() } : null,
+      analysis: { ...this.config },
+      healthBefore: this.health.slice(-60),
+    };
+    this.post({ type: 'diag-start', maxSeconds });
+    this.diagState = 'recording';
+    this.mark('diag', { event: 'start', maxSeconds });
+    this.notify();
+    return true;
+  }
+
+  /** Kończy nagranie; plik zostaje w pamięci (stan `ready`) do usunięcia albo nowego nagrania. */
+  stopDiagnostics(): Promise<DiagCapture | null> {
+    if (this.diagState === 'ready') return Promise.resolve(this.pendingCapture);
+    if (this.diagState !== 'recording') return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        // worker nie odpowiedział — stan wraca do spoczynku; spóźniona odpowiedź i tak trafi do `pendingCapture`
+        this.diagWaiters = this.diagWaiters.filter((w) => w !== done);
+        this.diagMarks = null;
+        this.diagState = this.pendingCapture ? 'ready' : 'off';
+        this.notify();
+        resolve(this.pendingCapture);
+      }, 4000);
+      const done = (c: DiagCapture | null) => {
+        clearTimeout(timer);
+        resolve(c);
+      };
+      this.diagWaiters.push(done);
+      this.mark('diag', { event: 'stop' });
+      this.post({ type: 'diag-stop' });
+    });
+  }
+
+  /** Porzuca nagranie (trwające albo gotowe). */
+  discardDiagnostics(): void {
+    if (this.diagState === 'recording') {
+      this.discardNext = true;
+      this.post({ type: 'diag-stop' });
+    }
+    this.pendingCapture = null;
+    this.diagMarks = null;
+    this.diagState = 'off';
+    this.notify();
+  }
+
+  /** Gotowe nagranie (zostaje w pamięci). */
+  peekCapture(): DiagCapture | null {
+    return this.pendingCapture;
+  }
+
+  /** Nagranie wysłane — kropka REC znika, plik zostaje do zapisania aż do nowego nagrania. */
+  markCaptureSent(): void {
+    if (this.diagState !== 'ready') return;
+    this.diagState = 'off';
+    this.notify();
+  }
+
+  private onDiag(meta: Omit<DiagCapture['meta'], 'marks' | 'context'>, samples: Int16Array): void {
+    const marks = this.diagMarks ?? [];
+    this.diagMarks = null;
+    if (this.discardNext) {
+      this.discardNext = false;
+      return;
+    }
+    const capture: DiagCapture | null = samples.length
+      ? { meta: { ...meta, marks, context: { ...this.diagContext, healthDuring: this.health.filter((h) => h.t >= this.diagStartedAt) } }, samples }
+      : null;
+    // gotowe nagranie (zatrzymane, po limicie albo po zmianie źródła dźwięku) czeka w pamięci na zapis
+    this.pendingCapture = capture;
+    this.diagState = capture ? 'ready' : 'off';
+    this.notify();
+    this.diagWaiters.shift()?.(capture);
+  }
+
 }
 
 export const audio = new AudioEngine();

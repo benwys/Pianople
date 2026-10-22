@@ -338,7 +338,7 @@
 .home-main {
   min-height: 0;
   display: grid;
-  grid-template-rows: minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1.47fr) minmax(0, 1fr);
   gap: calc(var(--gap) * 1.5);
 }
 
@@ -407,6 +407,30 @@
 
 .continue .label {
   color: var(--ink);
+}
+
+/* pieczątka „zrobione” na lekcji z planu — nie zasłania etapu ani tytułu */
+.continue-stamp {
+  position: absolute;
+  top: 0.7rem;
+  right: 0.9rem;
+  transform: rotate(-7deg);
+  padding: 0.08rem 0.38rem;
+  border: var(--bw) solid var(--leaf-dk);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+  box-shadow: var(--bw) var(--bw) 0 var(--leaf-dk);
+  color: var(--leaf-dk);
+  font-family: var(--f-pixel);
+  font-size: 0.78rem;
+  line-height: 1.1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.continue.done .continue-head {
+  padding-right: 4.8rem;
 }
 
 .continue-title {
@@ -647,6 +671,163 @@
   color: var(--ink-2);
 }
 
+/* ───────── plan na dziś: trzy pozycje zamiast skrótów ───────── */
+.plan {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.plan-head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0 0.1rem;
+}
+
+.plan-count {
+  font-family: var(--f-pixel);
+  font-size: 1.15rem;
+  line-height: 1;
+  color: var(--ink-2);
+}
+
+.plan-count b {
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.plan-count.ok {
+  color: var(--leaf-dk);
+}
+
+.plan-count.ok b {
+  color: var(--leaf-dk);
+}
+
+.plan-row {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(var(--gap) * 1.2);
+}
+
+.plan-card {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.22rem;
+  padding: 0.5rem 0.55rem 0.55rem;
+  overflow: hidden;
+  text-align: left;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+  box-shadow: var(--sh) var(--sh) 0 var(--ink);
+  transition:
+    transform 0.08s ease-out,
+    box-shadow 0.08s ease-out;
+}
+
+@media (hover: hover) {
+  .plan-card:hover {
+    transform: translate(-2px, -2px);
+    box-shadow: calc(var(--sh) + 2px) calc(var(--sh) + 2px) 0 var(--ink);
+  }
+}
+
+.plan-card:active {
+  transform: translate(var(--sh), var(--sh));
+  box-shadow: 0 0 0 var(--ink);
+  transition-duration: 0.03s;
+}
+
+.plan-card.done {
+  background: var(--leaf-lt);
+}
+
+.plan-card-top {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.plan-ico {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r);
+  background: var(--ink);
+  color: var(--pine);
+}
+
+.plan-card.done .plan-ico {
+  background: var(--leaf-dk);
+  color: var(--paper-hi);
+}
+
+.plan-ico svg {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+.plan-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.74rem;
+}
+
+.plan-tick {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  color: var(--leaf-dk);
+}
+
+.plan-tick svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.plan-title {
+  align-self: stretch;
+  min-width: 0;
+  font-family: var(--f-pixel);
+  font-weight: 400;
+  font-size: 0.98rem;
+  line-height: 1.02;
+}
+
+.plan-state {
+  margin-top: auto;
+  font-family: var(--f-pixel);
+  font-size: 0.76rem;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.plan-state.ok {
+  color: var(--leaf-dk);
+}
+
 @keyframes odo-roll {
   from {
     transform: translateY(0);
@@ -716,14 +897,42 @@
 }
 
 @media (max-height: 360px) {
-  .continue-sub {
+  .continue-sub,
+  .continue-intro {
     display: none;
+  }
+
+  .plan-card {
+    gap: 0.14rem;
+    padding: 0.35rem 0.45rem 0.4rem;
+  }
+
+  .plan-ico {
+    width: 1.45rem;
+    height: 1.45rem;
+  }
+
+  .plan-ico svg {
+    width: 1rem;
+    height: 1rem;
+  }
+
+  .plan-title {
+    font-size: 0.88rem;
+  }
+
+  .plan-state {
+    font-size: 0.68rem;
   }
 }
 
 @media (min-height: 680px) and (min-width: 1100px) {
   .home-screen {
     --screw-s: 0.55rem;
+  }
+
+  .home-main {
+    grid-template-rows: minmax(0, 1.8fr) minmax(0, 0.8fr);
   }
 
   .unit {
@@ -815,5 +1024,50 @@
 
   .qcard-title {
     font-size: 1.45rem;
+  }
+
+  .plan {
+    gap: 0.45rem;
+  }
+
+  .plan-count {
+    font-size: 1.4rem;
+  }
+
+  .plan-card {
+    gap: 0.35rem;
+    padding: 0.8rem 0.9rem 0.85rem;
+  }
+
+  .plan-ico {
+    width: 2.4rem;
+    height: 2.4rem;
+  }
+
+  .plan-ico svg {
+    width: 1.7rem;
+    height: 1.7rem;
+  }
+
+  .plan-label {
+    font-size: 0.82rem;
+  }
+
+  .plan-title {
+    font-size: 1.32rem;
+  }
+
+  .plan-state {
+    font-size: 0.9rem;
+  }
+
+  .continue-stamp {
+    top: 0.9rem;
+    right: 1.2rem;
+    font-size: 0.9rem;
+  }
+
+  .continue.done .continue-head {
+    padding-right: 6rem;
   }
 }

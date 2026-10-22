@@ -1,6 +1,8 @@
 import { parseSong } from '../music/song';
 import type { Level, SongDef } from '../music/types';
 import { CLASSICAL_SONGS } from './library/classical';
+import { CLASSICS2_SONGS } from './library/classics2';
+import { SCHUMANN_SONGS } from './library/schumann';
 import { FOLK_SONGS } from './library/folk';
 import { getUserSongDef } from './userSongs';
 
@@ -493,7 +495,7 @@ const CORE_SONGS: SongDef[] = [
 ];
 
 /** Wbudowana biblioteka: utwory podstawowe, ludowe i kolędy, klasyka. */
-export const SONGS: SongDef[] = [...CORE_SONGS, ...FOLK_SONGS, ...CLASSICAL_SONGS];
+export const SONGS: SongDef[] = [...CORE_SONGS, ...FOLK_SONGS, ...CLASSICAL_SONGS, ...CLASSICS2_SONGS, ...SCHUMANN_SONGS];
 
 export const SONG_MAP = new Map(SONGS.map((s) => [s.id, s]));
 

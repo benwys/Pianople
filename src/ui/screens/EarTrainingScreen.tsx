@@ -393,7 +393,7 @@ export function EarTrainingScreen() {
     const summaryResult = summarizeSession(s.answers);
     const saved = saveSessionResult(s.exercise, s.level, summaryResult.accuracy);
     const seconds = Math.round((Date.now() - s.startedWall) / 1000);
-    if (seconds >= 10) recordPractice(seconds);
+    if (seconds >= 10) recordPractice(seconds, 'gra:sluch');
     setSummary({ result: summaryResult, best: saved.record ? saved.percent : saved.previous, record: saved.record });
     setPhaseNow('summary');
   };
@@ -556,7 +556,7 @@ export function EarTrainingScreen() {
       const s = sessionRef.current;
       if (s && !recordedRef.current) {
         const seconds = Math.round((Date.now() - s.startedWall) / 1000);
-        if (seconds >= 10) recordPractice(seconds);
+        if (seconds >= 10) recordPractice(seconds, 'gra:sluch');
         recordedRef.current = true;
       }
     };

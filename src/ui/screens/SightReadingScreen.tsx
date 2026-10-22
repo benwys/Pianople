@@ -20,7 +20,7 @@ export function SightReadingScreen() {
   const drills = useStore(drillsStore);
   const progress = useStore(progressStore);
   const levels = choice.mode === 'a-vista' ? SIGHT_LEVELS : RHYTHM_LEVELS;
-  const level = Math.min(choice.level, levels.length);
+  const level = Math.max(1, Math.min(Math.round(choice.level) || 1, levels.length));
   const stage = findLesson(nextLessonId(progress))?.stage.n ?? 1;
   const recommended = [...levels].reverse().find((l) => l.fromStage <= stage)?.level ?? 1;
   const stat = drills.levels[levelKey(choice.mode, level)];

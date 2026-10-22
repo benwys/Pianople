@@ -1,7 +1,7 @@
 {
   "name": "pianople",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pianople — asystent nauki gry na pianinie, który słucha przez mikrofon",
   "type": "module",
   "scripts": {
@@ -10,7 +10,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "preview:phone": "vite preview --mode phone",
+    "deploy": "bash scripts/deploy.sh",
     "test": "vitest run",
+    "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/make-icons.mjs",
     "eval": "vitest run --config vitest.eval.config.ts"

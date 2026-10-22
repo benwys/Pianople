@@ -123,9 +123,16 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'tor-chopin',
     title: 'Preludia Chopina',
-    description: 'Ukończ tor III — trzy preludia op. 28.',
+    description: 'Ukończ tor III — cztery preludia op. 28.',
     icon: 'crown',
     predicate: (p) => trackDone(p, TRACKS[2]),
+  },
+  {
+    id: 'tor-schumann',
+    title: 'Album dla młodzieży',
+    description: 'Ukończ tor IV — pięć miniatur Schumanna op. 68.',
+    icon: 'book',
+    predicate: (p) => trackDone(p, TRACKS[3]),
   },
   {
     id: 'final-na-trzy',
@@ -224,6 +231,20 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     description: 'Zagraj utwór obiema rękami na trzy gwiazdki.',
     icon: 'hand',
     predicate: hasBothHandsThreeStars,
+  },
+  {
+    id: 'plan-dnia',
+    title: 'Plan dnia',
+    description: 'Zrób cały plan dnia: rozgrzewkę, lekcję, powtórkę i grę.',
+    icon: 'check',
+    predicate: (p) => (p.dailyPlans?.length ?? 0) >= 1,
+  },
+  {
+    id: 'tydzien-planow',
+    title: 'Tydzień planów',
+    description: 'Zrób plan dnia przez siedem różnych dni.',
+    icon: 'calendar',
+    predicate: (p) => new Set(p.dailyPlans ?? []).size >= 7,
   },
 ];
 

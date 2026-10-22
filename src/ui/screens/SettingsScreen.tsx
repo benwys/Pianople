@@ -4,13 +4,18 @@ import { estimateA4, median } from '../../audio/calibration';
 import { input } from '../../input/InputHub';
 import { noteName, type NamingSystem } from '../../music/theory';
 import { go } from '../../router';
+import { dailyStore } from '../../store/daily';
+import { plansStore } from '../../store/plans';
 import { resetProgress } from '../../store/progress';
 import { settingsStore, type Settings } from '../../store/settings';
+import { formatBytes, storageInfo, type StorageInfo } from '../../store/storage';
 import { useStore } from '../../store/store';
+import { openDiagnostics } from '../DiagHost';
 import { Icon, type IconName } from '../Icons';
 import { Group, Knob, Mascot, Seg, Sheet, Stepper, Switch, Tabs, Toggle, TopBar } from '../kit';
 import { MicChip, micLevel, toggleMic, useMicState } from '../MicChip';
 import { toast } from '../toast';
+import { WhatsNew } from '../WhatsNew';
 import './settings.css';
 
 type TabId = 'mikrofon' | 'wejscia' | 'widok' | 'postepy';
@@ -41,6 +46,8 @@ export function SettingsScreen() {
   const [demo, setDemo] = useState(audio.loopback);
   const [tab, setTab] = useState<TabId>('mikrofon');
   const [resetOpen, setResetOpen] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [storage, setStorage] = useState<StorageInfo | null>(null);
   const midiNames = useSyncExternalStore(
     (l) => input.onMidiChange(l),
     () => input.midiInputs.join('\n'),
@@ -56,6 +63,9 @@ export function SettingsScreen() {
   };
   const confirmReset = () => {
     resetProgress();
+    // wyniki kroków „Krok po kroku” i zapamiętany plan dnia wynikają z postępów — znikają razem z nimi
+    plansStore.replace({ songs: {} });
+    dailyStore.replace({});
     setResetOpen(false);
     toast('Postępy wyzerowane.');
   };
@@ -65,6 +75,18 @@ export function SettingsScreen() {
     // „Mikrofon” nie jest otwarta (np. lista urządzeń w „Wejściach”).
     input.start();
   }, []);
+
+  // Stan pamięci i rozmiar danych odświeżamy przy wejściu w „Postępy” (mógł właśnie zadziałać requestPersistence).
+  useEffect(() => {
+    if (tab !== 'postepy') return;
+    let live = true;
+    void storageInfo().then((info) => {
+      if (live) setStorage(info);
+    });
+    return () => {
+      live = false;
+    };
+  }, [tab]);
 
   // audio.loopback zmienia się razem ze stanem mikrofonu. Trzymamy go też lokalnie,
   // żeby przełączenie trybu pokazowego przy działającym mikrofonie od razu odświeżyło UI.
@@ -101,11 +123,16 @@ export function SettingsScreen() {
 
               <MicTest naming={s.naming} />
 
-              <p className="se-hint se-wide">Wskaźnik pokazuje poziom z ostatniej chwili. Dźwięk jest analizowany lokalnie i nigdzie nie jest wysyłany.</p>
+              <p className="se-hint se-wide">Wskaźnik pokazuje poziom z ostatniej chwili. Dźwięk jest analizowany lokalnie; wysyłasz go tylko sam, jako nagranie diagnostyczne.</p>
 
-              <button className="btn primary se-cal enter" style={{ ['--i' as string]: 2 }} onClick={() => go('/kalibracja')}>
-                <Icon name="sliders" /> Kreator kalibracji
-              </button>
+              <div className="row se-cal-row enter" style={{ ['--i' as string]: 2 }}>
+                <button className="btn primary se-cal" onClick={() => go('/kalibracja')}>
+                  <Icon name="sliders" /> Kreator kalibracji
+                </button>
+                <button className="btn ghost se-diag" onClick={openDiagnostics} title="Nagranie diagnostyczne">
+                  <span className="led rec" aria-hidden="true" /> Diagnostyka
+                </button>
+              </div>
             </Group>
 
             <Group label="Strojenie" className="se-group se-tuning-group">
@@ -297,7 +324,16 @@ export function SettingsScreen() {
                 </div>
                 <Switch on={s.unlockAll} onChange={(v) => set({ unlockAll: v })} label="Odblokuj wszystkie lekcje" />
               </div>
-              <div className="se-reset-wrap enter" style={{ ['--i' as string]: 1 }}>
+              <div className="set-row se-version-row enter" style={{ ['--i' as string]: 1 }}>
+                <div className="lbl">
+                  <span>Wersja {__APP_VERSION__}</span>
+                  <small className="se-desc">Sprawdź, co nowego w Pianople</small>
+                </div>
+                <button className="btn sm ghost se-whats-new" onClick={() => setWhatsNewOpen(true)}>
+                  <Icon name="sparkle" /> Co nowego
+                </button>
+              </div>
+              <div className="se-reset-wrap enter" style={{ ['--i' as string]: 2 }}>
                 <button className="btn ghost se-reset" onClick={() => setResetOpen(true)}>
                   <Icon name="trash" /> Wyzeruj postępy
                 </button>
@@ -307,12 +343,23 @@ export function SettingsScreen() {
             <Group label="Prywatność i instalacja" className="se-group se-privacy-group">
               <div className="well se-privacy">
                 <p className="se-privacy-text">
-                  Wszystko zostaje na tym urządzeniu. Dźwięk z mikrofonu jest analizowany lokalnie i nigdzie nie jest wysyłany. Aplikację możesz
+                  Wszystko zostaje na tym urządzeniu. Dźwięk z mikrofonu jest analizowany lokalnie i nie jest wysyłany, chyba że sam wyślesz nagranie diagnostyczne. Aplikację możesz
                   zainstalować z menu przeglądarki („Dodaj do ekranu głównego”) i używać offline.
                 </p>
                 <p className="se-privacy-text se-privacy-more se-wide">
                   Postępy zapisują się w pamięci przeglądarki. Wyczyszczenie danych strony usunie je tak samo jak przycisk „Wyzeruj postępy”.
                 </p>
+              </div>
+              <div className="se-storage enter" style={{ ['--i' as string]: 1 }} role="status" aria-live="polite">
+                <div className="se-storage-state">
+                  <span className={`led ${storage?.persisted === true ? 'on' : 'wait'}`} aria-hidden="true" />
+                  <span className="se-storage-text">
+                    {storage?.persisted === true
+                      ? 'Pamięć trwała'
+                      : 'Przeglądarka może usunąć dane (Safari po 7 dniach bez otwierania, chyba że aplikacja jest na ekranie głównym)'}
+                  </span>
+                </div>
+                <div className="se-storage-size">Dane Pianople: {storage ? formatBytes(storage.appBytes) : '—'}</div>
               </div>
             </Group>
           </div>
@@ -335,6 +382,8 @@ export function SettingsScreen() {
           </div>
         </Sheet>
       )}
+
+      <WhatsNew open={whatsNewOpen} onClose={() => setWhatsNewOpen(false)} />
     </div>
   );
 }
@@ -342,6 +391,7 @@ export function SettingsScreen() {
 function micStatus(mic: ReturnType<typeof useMicState>, demo: boolean): string {
   if (mic === 'on') return demo ? 'tryb pokazowy (syntezator)' : 'nasłuchuje';
   if (mic === 'starting') return 'włączam mikrofon…';
+  if (mic === 'paused') return 'wstrzymany — dotknij, żeby wznowić';
   return audio.errorText || 'wyłączony';
 }
 

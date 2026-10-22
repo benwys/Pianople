@@ -1,4 +1,6 @@
 import type { NoteMark } from '../../engine/ExerciseEngine';
+import type { DynamicMark, Hairpin, PedalMark } from '../../music/marks';
+import { pedalSpans } from '../../music/playback';
 import { keySignatureAlterations, noteName, spelledOctave, type NamingSystem } from '../../music/theory';
 import type { Hand, HandSelection, NoteEvent } from '../../music/types';
 import { alpha, PAL, pixelFont, PLAY } from '../theme';
@@ -36,6 +38,10 @@ export interface StaffFrame {
   minGap: number;
   naming: NamingSystem;
   labels: boolean;
+  /** Znaczniki wykonawcze z zapisu; bez nich rysunek jest identyczny jak dawniej. */
+  pedal?: PedalMark[];
+  dynamics?: DynamicMark[];
+  hairpins?: Hairpin[];
 }
 
 const STAFF_LINE = alpha(PAL.ink, 0.55);
@@ -575,6 +581,186 @@ function drawRestSymbol(ctx: CanvasRenderingContext2D, rest: LayoutRest, x: numb
   }
 }
 
+const DYNAMIC_INK = alpha(PAL.ink, 0.88);
+const HAIRPIN_INK = alpha(PAL.ink, 0.72);
+const PEDAL_INK = alpha(PAL.ink, 0.8);
+
+interface MarkGeometry {
+  u: number;
+  staves: Stave[];
+  both: boolean;
+  chords: ChordView[];
+  xOf: (beat: number) => number;
+  left: number;
+  w: number;
+  h: number;
+}
+
+/** Najwyższa i najniższa główka nuty (w px) w pobliżu znaku — żeby dynamika nie wchodziła na nuty. */
+function nearbyExtent(chords: ChordView[], x: number, radius: number): { hi: number; lo: number } | null {
+  let hi = Infinity;
+  let lo = -Infinity;
+  let any = false;
+  for (const ch of chords) {
+    if (!ch.visible || Math.abs(ch.x - x) > radius) continue;
+    any = true;
+    for (const y of ch.ys) {
+      if (y < hi) hi = y;
+      if (y > lo) lo = y;
+    }
+  }
+  return any ? { hi, lo } : null;
+}
+
+/** Pion znaku dynamiki: przy swojej pięciolinii, a gdy nuty zajmują to miejsce — obok nich. */
+function markLane(g: MarkGeometry, hand: Hand, x: number): number {
+  const { u, both, staves } = g;
+  const half = 0.62 * u;
+  const ext = nearbyExtent(g.chords, x, 2.8 * u);
+  if (both) {
+    const treble = staves[0].bottom;
+    const bassTop = staves[1].bottom - 4 * u;
+    if (hand === 'R') {
+      let y = treble + 1.35 * u;
+      if (ext && y + half > ext.hi && y - half < ext.lo) y = ext.lo + 1.2 * u;
+      return Math.max(treble + 1.05 * u, Math.min(y, bassTop - 0.95 * u));
+    }
+    let y = bassTop - 1.1 * u;
+    if (ext && y + half > ext.hi && y - half < ext.lo) y = ext.hi - 1.2 * u;
+    return Math.min(bassTop - 1.0 * u, Math.max(y, treble + 1.0 * u));
+  }
+  const bottom = staves[0].bottom;
+  let y = bottom + 1.35 * u;
+  if (ext && y + half > ext.hi && y - half < ext.lo) y = ext.lo + 1.2 * u;
+  return Math.max(bottom + 1.05 * u, Math.min(y, g.h - 2.7 * u));
+}
+
+/** Pion widełek: najbezpieczniejsze miejsce na całym odcinku (pod nutami R, nad nutami L). */
+function hairpinLane(g: MarkGeometry, hand: Hand, x0: number, x1: number): number {
+  let y = markLane(g, hand, x0);
+  for (let x = x0 + 3 * g.u; x < x1; x += 3 * g.u) {
+    const next = markLane(g, hand, x);
+    y = g.both && hand === 'L' ? Math.min(y, next) : Math.max(y, next);
+  }
+  const last = markLane(g, hand, x1);
+  return g.both && hand === 'L' ? Math.min(y, last) : Math.max(y, last);
+}
+
+function drawDynamics(ctx: CanvasRenderingContext2D, f: StaffFrame, g: MarkGeometry): void {
+  if (!f.dynamics?.length) return;
+  const size = Math.max(9, g.u * 1.15);
+  ctx.save();
+  ctx.font = `italic ${pixelFont(size)}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = DYNAMIC_INK;
+  for (const mark of [...f.dynamics].sort((a, b) => a.beat - b.beat)) {
+    if (f.hands !== 'both' && mark.hand !== f.hands) continue;
+    const x = g.xOf(mark.beat);
+    if (x < g.left - 2 * g.u || x > g.w + 2 * g.u) continue;
+    ctx.fillText(mark.level, x, markLane(g, mark.hand, x));
+  }
+  ctx.restore();
+}
+
+/** Widełki: dwie kreski rozchodzące się (crescendo) albo zbiegające (diminuendo). */
+function drawHairpins(ctx: CanvasRenderingContext2D, f: StaffFrame, g: MarkGeometry): void {
+  if (!f.hairpins?.length) return;
+  const u = g.u;
+  const size = Math.max(9, u * 1.15);
+  ctx.save();
+  ctx.strokeStyle = HAIRPIN_INK;
+  ctx.lineWidth = Math.max(1, u * 0.09);
+  ctx.lineCap = 'butt';
+  for (const hp of [...f.hairpins].sort((a, b) => a.start - b.start)) {
+    if (f.hands !== 'both' && hp.hand !== f.hands) continue;
+    if (hp.end <= hp.start + LAYOUT_EPS) continue;
+    const x0 = g.xOf(hp.start);
+    const x1 = g.xOf(hp.end);
+    if (x1 < g.left || x0 > g.w) continue;
+    // znak dynamiki na początku widełek stoi przed nimi, nie pod nimi
+    let sx = x0;
+    let ex = x1;
+    ctx.font = `italic ${pixelFont(size)}`;
+    const startMark = f.dynamics?.find((m) => m.hand === hp.hand && Math.abs(m.beat - hp.start) < LAYOUT_EPS);
+    if (startMark) sx = x0 + ctx.measureText(startMark.level).width / 2 + 0.45 * u;
+    const endMark = f.dynamics?.find((m) => m.hand === hp.hand && Math.abs(m.beat - hp.end) < LAYOUT_EPS);
+    if (endMark) ex = x1 - ctx.measureText(endMark.level).width / 2 - 0.35 * u;
+    if (ex - sx < 1.1 * u) {
+      sx = x0;
+      ex = x1;
+    }
+    const y = hairpinLane(g, hp.hand, Math.max(g.left, sx), Math.min(g.w, ex));
+    const gapStart = (hp.kind === 'cresc' ? 0.22 : 1.35) * u;
+    const gapEnd = (hp.kind === 'cresc' ? 1.35 : 0.22) * u;
+    ctx.beginPath();
+    ctx.moveTo(sx, y - gapStart / 2);
+    ctx.lineTo(ex, y - gapEnd / 2);
+    ctx.moveTo(sx, y + gapStart / 2);
+    ctx.lineTo(ex, y + gapEnd / 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Klamra pedału pod najniższą pięciolinią: kreska, haczyki i daszek przy zmianie. */
+function drawPedal(ctx: CanvasRenderingContext2D, f: StaffFrame, g: MarkGeometry): void {
+  if (!f.pedal?.length) return;
+  const spans = pedalSpans(f.pedal, f.totalBeats);
+  if (!spans.length) return;
+  const { u } = g;
+  let lowest = -Infinity;
+  for (const ch of g.chords) {
+    if (!ch.visible) continue;
+    for (const y of ch.ys) if (y > lowest) lowest = y;
+  }
+  const base = g.both ? g.staves[1].bottom : g.staves[0].bottom;
+  const preferred = base + (g.both ? 1.55 : 2.9) * u;
+  const y = Math.min(g.h - 0.65 * u, Number.isFinite(lowest) ? Math.max(preferred, lowest + 1.25 * u) : preferred);
+  const changes = f.pedal.filter((m) => m.kind === 'change').map((m) => m.beat);
+  const atChange = (beat: number) => changes.some((b) => Math.abs(b - beat) < 1e-6);
+  ctx.save();
+  ctx.strokeStyle = PEDAL_INK;
+  ctx.lineWidth = Math.max(1, u * 0.09);
+  ctx.lineCap = 'butt';
+  for (const span of spans) {
+    const x0 = g.xOf(span.start);
+    const x1 = g.xOf(span.end);
+    if (x1 < g.left - u || x0 > g.w + u) continue;
+    ctx.beginPath();
+    ctx.moveTo(x0, y);
+    ctx.lineTo(x1, y);
+    // przy zmianie zamiast haczyka rysujemy daszek
+    if (!atChange(span.start)) {
+      ctx.moveTo(x0, y);
+      ctx.lineTo(x0, y - 0.7 * u);
+    }
+    if (!atChange(span.end)) {
+      ctx.moveTo(x1, y);
+      ctx.lineTo(x1, y - 0.7 * u);
+    }
+    ctx.stroke();
+  }
+  for (const mark of f.pedal) {
+    if (mark.kind !== 'change') continue;
+    const x = g.xOf(mark.beat);
+    if (x < g.left - u || x > g.w + u) continue;
+    ctx.beginPath();
+    ctx.moveTo(x - 0.35 * u, y);
+    ctx.lineTo(x, y - 0.5 * u);
+    ctx.lineTo(x + 0.35 * u, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPerformanceMarks(ctx: CanvasRenderingContext2D, f: StaffFrame, g: MarkGeometry): void {
+  if (!f.pedal?.length && !f.dynamics?.length && !f.hairpins?.length) return;
+  drawDynamics(ctx, f, g);
+  drawHairpins(ctx, f, g);
+  drawPedal(ctx, f, g);
+}
+
 export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
   const { w, h } = f;
   // Tło zostaje przezroczyste — kremowy papier daje CSS pod canvasem.
@@ -820,6 +1006,10 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): void {
       ctx.fillText('3', mid, first.up ? y - 0.55 * u : y + 0.55 * u);
     }
   }
+
+  // pedał, dynamika i widełki — przewijają się razem z nutami
+  drawPerformanceMarks(ctx, f, { u, staves, both, chords: geoms, xOf, left, w, h });
+
   ctx.textBaseline = 'alphabetic';
   ctx.restore();
 

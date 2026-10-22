@@ -693,9 +693,73 @@
   line-height: 1.25;
 }
 
+.st-backup-last {
+  align-self: stretch;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.68rem;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .st-backup-card .btn {
   align-self: stretch;
   margin-top: auto;
+}
+
+/* okno wyboru części kopii */
+.st-backup-parts {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.st-backup-part {
+  width: 100%;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: var(--ctl-sm);
+  padding: 0.12rem 0.38rem;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+}
+
+.st-backup-part.on {
+  background: var(--pine-lt);
+}
+
+.st-backup-part-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  text-transform: none;
+}
+
+.st-backup-part-label {
+  font-family: var(--f-pixel);
+  font-size: 0.9rem;
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+
+.st-backup-part-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-family: var(--f-text);
+  font-size: 0.64rem;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.st-backup-actions {
+  justify-content: flex-end;
 }
 
 .st-device-note {
@@ -913,6 +977,22 @@
 
   .st-backup-desc {
     font-size: 0.66rem;
+  }
+
+  .st-backup-last {
+    font-size: 0.62rem;
+  }
+
+  .st-backup-parts {
+    gap: 0.22rem;
+  }
+
+  .st-backup-part {
+    padding: 0.06rem 0.32rem;
+  }
+
+  .st-backup-part-detail {
+    font-size: 0.6rem;
   }
 
   .st-device-note {
@@ -1180,6 +1260,27 @@
   .st-backup-desc {
     font-size: 0.92rem;
     line-height: 1.35;
+  }
+
+  .st-backup-last {
+    font-size: 0.82rem;
+  }
+
+  .st-backup-parts {
+    gap: 0.4rem;
+  }
+
+  .st-backup-part {
+    min-height: 2.4rem;
+    padding: 0.2rem 0.55rem;
+  }
+
+  .st-backup-part-label {
+    font-size: 1.05rem;
+  }
+
+  .st-backup-part-detail {
+    font-size: 0.78rem;
   }
 
   .st-device-note {

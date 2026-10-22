@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
+import { compareVersions } from './data/changelog';
 import { go, useRoute } from './router';
+import { watchDayRollover } from './store/daily';
+import { progressStore } from './store/progress';
 import { settingsStore } from './store/settings';
-import { useStore } from './store/store';
+import { requestPersistence } from './store/storage';
+import { onPersistError, useStore } from './store/store';
 import { Icon, type IconName } from './ui/Icons';
 import { Logo, Mascot } from './ui/kit';
+import { DiagHost } from './ui/DiagHost';
 import { MicChip, toggleMic } from './ui/MicChip';
-import { onToast, type ToastMsg } from './ui/toast';
+import { onToast, toast, type ToastMsg } from './ui/toast';
+import { WhatsNew } from './ui/WhatsNew';
 import { CalibrationScreen } from './ui/screens/CalibrationScreen';
 import { DrillScreen } from './ui/screens/DrillScreen';
 import { EarTrainingScreen } from './ui/screens/EarTrainingScreen';
@@ -16,6 +22,7 @@ import { LessonScreen } from './ui/screens/LessonScreen';
 import { LibraryScreen } from './ui/screens/LibraryScreen';
 import { NoteQuizScreen } from './ui/screens/NoteQuizScreen';
 import { PathScreen } from './ui/screens/PathScreen';
+import { PlanScreen } from './ui/screens/PlanScreen';
 import { SightReadingScreen } from './ui/screens/SightReadingScreen';
 import { SettingsScreen } from './ui/screens/SettingsScreen';
 import { SongScreen } from './ui/screens/SongScreen';
@@ -24,7 +31,7 @@ import { TechniqueScreen } from './ui/screens/TechniqueScreen';
 import { TrainingScreen } from './ui/screens/TrainingScreen';
 import { KitScreen } from './ui/screens/KitScreen';
 
-function Screen({ first, second }: { first?: string; second?: string }) {
+function Screen({ first, second, third }: { first?: string; second?: string; third?: string }) {
   switch (first) {
     case 'sciezka':
       return <PathScreen />;
@@ -34,6 +41,8 @@ function Screen({ first, second }: { first?: string; second?: string }) {
       return <LibraryScreen />;
     case 'utwor':
       return <SongScreen id={second ?? ''} />;
+    case 'plan':
+      return <PlanScreen id={second ?? ''} step={third} />;
     case 'wolna-gra':
       return <FreePlay />;
     case 'ustawienia':
@@ -103,7 +112,7 @@ function Rail({ section }: { section: string }) {
 function Onboarding() {
   const s = useStore(settingsStore);
   if (s.onboarded) return null;
-  const done = () => settingsStore.set({ onboarded: true });
+  const done = () => settingsStore.set({ onboarded: true, seenVersion: __APP_VERSION__ });
   return (
     <div className="overlay fixed onboard-overlay">
       <div className="dialog onboard" role="dialog" aria-modal="true" aria-labelledby="onboard-title">
@@ -181,16 +190,54 @@ function ToastHost() {
 }
 
 export function App() {
-  const [first, second] = useRoute();
+  const [first, second, third] = useRoute();
   const rail = hasRail(first, second);
   const section = first === 'lekcja' ? 'sciezka' : first === 'utwor' ? 'biblioteka' : first === 'kalibracja' ? 'ustawienia' : first === 'cwiczenie' ? 'trening' : (first ?? '');
+  const s = useStore(settingsStore);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+
+  // Zapis się nie udał (pełna pamięć, tryb prywatny) — jedna rada na sesję, żeby nie zasypać toastami.
+  useEffect(() => watchDayRollover(), []);
+
+  useEffect(() => {
+    let warned = false;
+    return onPersistError(() => {
+      if (warned) return;
+      warned = true;
+      toast('Nie mogę zapisać postępów — pamięć przeglądarki jest pełna albo zablokowana. Zrób kopię: Postępy → Kopia.', 10000);
+    });
+  }, []);
+
+  // Trwałą pamięć prosimy dopiero, gdy jest co chronić — od razu albo po pierwszej sesji w historii.
+  useEffect(() => {
+    if (progressStore.get().history.length > 0) {
+      void requestPersistence();
+      return;
+    }
+    const off = progressStore.subscribe(() => {
+      if (progressStore.get().history.length === 0) return;
+      off();
+      void requestPersistence();
+    });
+    return off;
+  }, []);
+
+  // „Co nowego” raz na wersję, tylko na ekranach z szyną (nie w środku ćwiczenia).
+  useEffect(() => {
+    if (!rail || !s.onboarded) return;
+    if (s.seenVersion && compareVersions(s.seenVersion, __APP_VERSION__) >= 0) return;
+    setWhatsNewOpen(true);
+  }, [rail, s.onboarded, s.seenVersion]);
+
   return (
     <div className={`app ${rail ? 'has-rail' : ''}`}>
       {rail && <Rail section={section} />}
       <main className="main">
-        <Screen key={`${first ?? ''}/${second ?? ''}`} first={first} second={second} />
+        <Screen key={`${first ?? ''}/${second ?? ''}${third ? `/${third}` : ''}`} first={first} second={second} third={third} />
       </main>
       <Onboarding />
+      <WhatsNew open={whatsNewOpen} onClose={() => setWhatsNewOpen(false)} />
+      <DiagHost />
       <ToastHost />
       <div className="rotate-hint" aria-hidden="true">
         <div className="rotate-phone">
