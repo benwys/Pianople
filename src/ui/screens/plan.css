@@ -1,0 +1,342 @@
+/* Plan „Krok po kroku”: pasek fraz, karty kroków i stopka akcji. */
+.kp-progress-tag {
+  flex: none;
+}
+
+.kp-map {
+  flex: none;
+  min-width: 0;
+}
+
+.kp-phrases {
+  display: flex;
+  height: 1.6rem;
+  min-width: 0;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--paper-lo);
+  box-shadow: var(--sh) var(--sh) 0 var(--ink);
+  overflow: hidden;
+}
+
+.kp-phrase {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.25rem;
+  border-right: var(--bw) solid var(--ink);
+  background-color: var(--paper-dk);
+  font-family: var(--f-pixel);
+  font-size: 0.64rem;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.kp-phrase:last-child {
+  border-right: 0;
+}
+
+.kp-phrase.done {
+  background-color: var(--leaf);
+}
+
+.kp-phrase.now {
+  background-color: var(--pine);
+}
+
+.kp-phrase.repeat {
+  background-image: var(--checker);
+}
+
+.kp-phrase-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kp-steps {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+}
+
+.kp-grid {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.kp-step {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 2.2rem minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0.2rem 0.55rem;
+  padding: 0.5rem;
+  text-align: left;
+  background: var(--paper-hi);
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  box-shadow: var(--sh) var(--sh) 0 var(--ink);
+  overflow: hidden;
+  transition:
+    transform 0.07s ease-out,
+    box-shadow 0.07s ease-out,
+    background-color 0.15s;
+}
+
+@media (hover: hover) {
+  .kp-step:hover {
+    transform: translate(-1px, -1px);
+    box-shadow: calc(var(--sh) + 1px) calc(var(--sh) + 1px) 0 var(--ink);
+  }
+}
+
+.kp-step:active {
+  transform: translate(var(--sh), var(--sh));
+  box-shadow: 0 0 0 var(--ink);
+}
+
+.kp-step.now {
+  background: var(--pine-lt);
+}
+
+.kp-step.done {
+  background: var(--leaf-lt);
+}
+
+.kp-num {
+  grid-row: 1 / 3;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.2rem;
+  height: 2.2rem;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+  font-family: var(--f-pixel);
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.kp-step-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  overflow: hidden;
+}
+
+.kp-step-title {
+  font-family: var(--f-pixel);
+  font-size: 1rem;
+  line-height: 1.05;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.kp-step-sub {
+  font-size: 0.7rem;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kp-step-foot {
+  grid-column: 2;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.kp-hands {
+  display: flex;
+  gap: 0.2rem;
+}
+
+.kp-hand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  font-family: var(--f-pixel);
+  font-size: 0.62rem;
+  line-height: 1;
+}
+
+.kp-hand.r {
+  background: var(--sea);
+  color: var(--paper-hi);
+}
+
+.kp-hand.l {
+  background: var(--pine);
+  color: var(--ink);
+}
+
+.kp-step-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-family: var(--f-pixel);
+  font-size: 0.8rem;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.kp-step-state svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  color: var(--leaf-dk);
+}
+
+.kp-step.now .kp-step-state {
+  color: var(--ink);
+}
+
+.kp-foot {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+}
+
+.kp-now {
+  margin-right: auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+}
+
+.kp-now b {
+  font-family: var(--f-pixel);
+  font-size: 1rem;
+  line-height: 1.05;
+  white-space: nowrap;
+}
+
+.kp-done {
+  margin-right: auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.kp-done-mascot {
+  width: 2.2rem;
+}
+
+.kp-done b {
+  display: block;
+  font-family: var(--f-pixel);
+  font-size: 1.1rem;
+  line-height: 1.05;
+  white-space: nowrap;
+}
+
+.kp-done span {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+/* link w oknie startowym utworu i lekcji */
+.kp-intro-link {
+  align-self: flex-start;
+  margin-top: 0.1rem;
+}
+
+@media (max-height: 430px) {
+  .kp-now,
+  .kp-done span {
+    display: none;
+  }
+
+  .kp-step-sub {
+    font-size: 0.66rem;
+  }
+}
+
+@media (min-width: 1100px) and (min-height: 680px) {
+  .kp-phrases {
+    height: 2.1rem;
+  }
+
+  .kp-phrase {
+    font-size: 0.78rem;
+  }
+
+  .kp-grid {
+    gap: 0.7rem;
+  }
+
+  .kp-step {
+    grid-template-columns: 2.8rem minmax(0, 1fr);
+    gap: 0.3rem 0.75rem;
+    padding: 0.75rem;
+  }
+
+  .kp-num {
+    width: 2.8rem;
+    height: 2.8rem;
+    font-size: 1.45rem;
+  }
+
+  .kp-step-title {
+    font-size: 1.3rem;
+  }
+
+  .kp-step-sub {
+    font-size: 0.82rem;
+  }
+
+  .kp-hand {
+    width: 1.2rem;
+    height: 1.2rem;
+    font-size: 0.72rem;
+  }
+
+  .kp-step-state {
+    font-size: 0.92rem;
+  }
+
+  .kp-now b {
+    font-size: 1.15rem;
+  }
+
+  .kp-done-mascot {
+    width: 2.8rem;
+  }
+
+  .kp-done b {
+    font-size: 1.35rem;
+  }
+
+  .kp-done span {
+    font-size: 0.82rem;
+  }
+}

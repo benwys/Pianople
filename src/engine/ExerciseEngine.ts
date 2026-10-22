@@ -57,6 +57,21 @@ export interface EngineOptions {
 }
 
 const WINDOW = { perfect: 0.08, good: 0.16, ok: 0.3 };
+/** Alikwoty 2.–8. w półtonach nad tonem podstawowym (7. ≈ 33,7). */
+const PARTIALS = [12, 19, 24, 28, 31, 34, 36];
+/** W trybie czekania: jak długo po trafieniu dźwięk może jeszcze wybrzmiewać alikwotami (s). */
+const RING = 2;
+/**
+ * Jak długo czeka zdarzenie podobne do alikwotu nuty, która ma być zaraz zagrana (s). Detektor sam czeka do 0,35 s
+ * na rozpoznanie nuty z nut, więc tu zostaje zapas na jej spóźnione zgłoszenie.
+ */
+const DEFER = 0.6;
+
+/** Czy `midi` to ten sam dźwięk, alikwot albo składowa oktawę niżej dźwięku `parent` (pomyłki detektora). */
+function related(midi: number, parent: number): boolean {
+  const d = midi - parent;
+  return d === 0 || d === -12 || PARTIALS.includes(d);
+}
 const POINTS: Record<Grade, number> = { perfect: 1, good: 0.8, ok: 0.5 };
 
 export function starsFor(accuracy: number): 0 | 1 | 2 | 3 {
@@ -87,6 +102,8 @@ export class ExerciseEngine {
   private pending = new Set<number>();
   private recentHits: { midi: number; time: number }[] = [];
   private lastWrong = new Map<number, number>();
+  /** Tryb czekania: dźwięki podobne do alikwotów nuty, która ma być zagrana — błąd dopiero, gdy ta nuta nie zabrzmi. */
+  private deferred: { midi: number; time: number; step: number; parents: number[] }[] = [];
   /** Błędne dźwięki (do podglądu po ćwiczeniu). */
   readonly wrongLog: WrongNote[] = [];
   /**
@@ -159,6 +176,28 @@ export class ExerciseEngine {
     this.lastUpdate = now;
   }
 
+  /**
+   * Zegar audio zaczął od nowa (mikrofon wznowiony z nowym kontekstem audio): przesuwa wszystkie zapamiętane czasy
+   * o `delta`, żeby ćwiczenie liczyło dalej w nowym zegarze.
+   */
+  shiftClock(delta: number): void {
+    if (!delta) return;
+    this.startTime += delta;
+    this.lastUpdate += delta;
+    this.beganAt += delta;
+    if (this.finishedAt) this.finishedAt += delta;
+    if (Number.isFinite(this.pausedAt)) this.pausedAt += delta;
+    for (let i = 0; i < this.steps.length; i++) {
+      if (Number.isFinite(this.stepDoneAt[i])) this.stepDoneAt[i] += delta;
+      if (Number.isFinite(this.stepStartedAt[i])) this.stepStartedAt[i] += delta;
+    }
+    for (const m of this.marks.values()) if (m.time !== undefined) m.time += delta;
+    for (const h of this.recentHits) h.time += delta;
+    for (const [midi, t] of this.lastWrong) this.lastWrong.set(midi, t + delta);
+    for (const d of this.deferred) d.time += delta;
+    for (const w of this.wrongLog) w.time += delta;
+  }
+
   /** Dźwięki, na które detektor ma być wyczulony w tej chwili. */
   expectedAt(now: number): number[] {
     if (this.opts.mode === 'wait') {
@@ -209,6 +248,7 @@ export class ExerciseEngine {
       const target = this.steps[this.stepIndex]?.start ?? this.song.totalBeats;
       this.displayBeat += (target - this.displayBeat) * (1 - Math.exp(-dt * 10));
       if (Math.abs(target - this.displayBeat) < 0.001) this.displayBeat = target;
+      this.flushDeferred(now);
       return;
     }
     const beat = this.timeToBeat(now);
@@ -255,20 +295,31 @@ export class ExerciseEngine {
     this.stats.bestStreak = Math.max(this.stats.bestStreak, this.stats.streak);
   }
 
-  /** Detektor bywa niepewny: oktawy i powtórzone zdarzenia tuż po trafieniu nie są karane. */
+  /** Detektor bywa niepewny: oktawy, alikwoty i powtórzone zdarzenia tuż po trafieniu nie są karane. */
   private isArtifact(midi: number, time: number): boolean {
     for (const h of this.recentHits) {
       if (Math.abs(time - h.time) > 0.35) continue;
       const d = Math.abs(midi - h.midi);
-      if (d === 0 || d === 12 || d === 19 || d === 24) return true;
+      if (d === 0 || d === 12 || d === 19 || d === 24 || related(midi, h.midi)) return true;
+    }
+    // tryb czekania: trafiona nuta wybrzmiewa (nie wiemy, jak długo jest trzymana), a jej silne alikwoty potrafią
+    // wrócić przy następnym uderzeniu (pomiary: FP-10 przez iPhone — 7. alikwot tak silny jak ton podstawowy)
+    if (this.opts.mode === 'wait') {
+      for (const n of this.notes) {
+        const m = this.marks.get(n.id)!;
+        if (m.state !== 'hit' || m.time === undefined) continue;
+        if (time - m.time > -0.35 && time - m.time < RING && related(midi, n.midi)) return true;
+      }
     }
     for (const n of this.otherHand) {
       const t = this.opts.mode === 'tempo' ? this.beatToTime(n.start) : null;
       if (n.midi !== midi) continue;
       if (t === null || Math.abs(t - time) < 0.4) return true;
     }
+    // ten sam zły klawisz raz po raz to jedna pomyłka; w trybie czekania także „ponowne uderzenie” wybrzmiewającej
+    // pomyłki przy ataku sąsiedniej, właściwej nuty (w basie półtony zlewają się w krótkim oknie widma)
     const lw = this.lastWrong.get(midi);
-    if (lw !== undefined && time - lw < 0.25) return true;
+    if (lw !== undefined && time - lw < (this.opts.mode === 'wait' ? 1 : 0.25)) return true;
     if (this.opts.mode === 'tempo' && this.scoreExplains(midi, time)) return true;
     return false;
   }
@@ -283,7 +334,7 @@ export class ExerciseEngine {
       const start = this.beatToTime(n.start);
       if (start > time + 0.5) break;
       const d = midi - n.midi;
-      if (d !== 0 && d !== 12 && d !== 19 && d !== 24 && d !== 28) continue;
+      if (!related(midi, n.midi)) continue;
       const mark = this.marks.get(n.id)!;
       // alikwoty wybrzmiewają dłużej niż zapisana nuta (pedał, rezonans strun)
       const len = n.dur * this.secondsPerBeat;
@@ -294,19 +345,33 @@ export class ExerciseEngine {
     return false;
   }
 
-  private registerWrong(midi: number, time: number): Feedback {
+  private registerWrong(midi: number, time: number, step = this.stepIndex): Feedback {
     if (this.isArtifact(midi, time)) return { kind: 'ignored', midi };
     this.lastWrong.set(midi, time);
-    const stepStart = this.steps[this.stepIndex]?.start ?? this.song.totalBeats;
+    const stepStart = this.steps[step]?.start ?? this.song.totalBeats;
     this.wrongLog.push({
       midi,
       time,
       beat: this.opts.mode === 'tempo' ? this.timeToBeat(time) : stepStart,
-      step: this.stepIndex,
+      step,
     });
     this.stats.wrong++;
     this.stats.streak = 0;
     return { kind: 'wrong', midi };
+  }
+
+  /**
+   * Odroczone zdarzenia, których nuta-„rodzic” nie zabrzmiała w czasie DEFER, stają się błędami (np. zła oktawa
+   * zamiast właściwej nuty). `force` — koniec ćwiczenia.
+   */
+  private flushDeferred(now: number, force = false): void {
+    if (!this.deferred.length) return;
+    const keep: typeof this.deferred = [];
+    for (const d of this.deferred) {
+      if (!force && now - d.time < DEFER) keep.push(d);
+      else this.registerWrong(d.midi, d.time, d.step);
+    }
+    this.deferred = keep;
   }
 
   private noteOnWait(midi: number, time: number): Feedback {
@@ -316,6 +381,8 @@ export class ExerciseEngine {
       const n = step.notes.find((x) => x.midi === midi)!;
       this.registerHit(n, 'perfect', time);
       this.pending.delete(midi);
+      // alikwoty tej nuty, które detektor zgłosił przed nią samą, nie są błędami
+      this.deferred = this.deferred.filter((d) => !(d.parents.includes(midi) && Math.abs(time - d.time) < DEFER));
       if (this.pending.size === 0) {
         const done = this.stepIndex;
         this.stepDoneAt[done] = time;
@@ -326,6 +393,12 @@ export class ExerciseEngine {
     }
     // dźwięk z akordu, który już zaliczyliśmy (np. drugie wykrycie)
     if (step.notes.some((x) => x.midi === midi)) return { kind: 'ignored', midi };
+    // alikwot nuty, która ma być zagrana — detektor potrafi go zgłosić przed nią samą (niski dźwięk w długim oknie)
+    const parents = [...this.pending].filter((p) => related(midi, p));
+    if (parents.length && !this.isArtifact(midi, time)) {
+      this.deferred.push({ midi, time, step: this.stepIndex, parents });
+      return { kind: 'ignored', midi };
+    }
     return this.registerWrong(midi, time);
   }
 
@@ -351,6 +424,7 @@ export class ExerciseEngine {
   }
 
   private finish(now: number): void {
+    this.flushDeferred(now, true);
     this.done = true;
     this.finishedAt = now;
   }

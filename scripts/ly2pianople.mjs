@@ -13,14 +13,16 @@
  *   - akordy <...>, \tuplet 3/2 i \times 2/3,
  *   - \repeat volta z \alternative (rozwijane) i \repeat unfold,
  *   - \partial, \time, \change Staff, << ... \\ ... >>.
+ *   - pedał (\sustainOn, \sustainOff, \sustainOff\sustainOn jako ^) i dynamika (\pp…\ff,
+ *     \<, \>, \!) — znaczniki trafiają przed nutę, do której są przypięte w źródle.
  *
  * Wyjście: jedna linia notacji Pianople z kompletnymi taktami (pauzy dopełniające).
  * Dla wyrażeń wielogłosowych wybierz głos przez --voice (numeracja od 0) albo użyj
- * --json, które wypisuje wszystkie głosy z czasami w ćwierćnutach. --staff filtruje
- * nuty po aktualnym staffie (przydatne przy \change Staff).
+ * --json, które wypisuje wszystkie głosy z czasami w ćwierćnutach i znacznikami.
+ * --staff filtruje nuty po aktualnym staffie (przydatne przy \change Staff).
  *
- * Uwaga: ozdobniki (\grace, \acciaccatura, \appoggiatura) są pomijane, tryle i mordenty
- * zamieniane na nutę główną, a dynamika, łuki i palcowanie ignorowane — tak jak wymaga
+ * Uwaga: ozdobniki (\grace, \slashedGrace, \acciaccatura, \appoggiatura) są pomijane, tryle i mordenty
+ * zamieniane na nutę główną, a łuki i palcowanie ignorowane — tak jak wymaga
  * format Pianople. Skrypt jest narzędziem pomocniczym, nie pełnym parserem LilyPonda.
  */
 import { readFileSync } from 'node:fs';
@@ -30,6 +32,24 @@ const NATURAL = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
 const DUTCH = { is: 1, es: -1, isis: 2, eses: -2 };
 const ENGLISH = { s: 1, f: -1, ss: 2, ff: -2 };
 const DUR_NAMES = { 4: 'w', 2: 'h', 1: 'q', 0.5: 'e', 0.25: 's' };
+const DYNAMIC_CMDS = { '\\pp': 'pp', '\\p': 'p', '\\mp': 'mp', '\\mf': 'mf', '\\f': 'f', '\\ff': 'ff' };
+const PEDAL_CMDS = { '\\sustainOn': 'on', '\\sustainOff': 'off' };
+const HAIRPIN_CMDS = { '\\<': 'cresc', '\\>': 'dim' };
+const ORNAMENTS = new Set([
+  '\\turn', '\\reverseturn', '\\mordent', '\\prall', '\\trill', '\\fermata', '\\shortfermata',
+  '\\longfermata', '\\arpeggio', '\\arpeggioBracket', '\\staccato', '\\tenuto', '\\accent',
+  '\\portato', '\\upbow', '\\downbow', '\\harmonic', '\\open', '\\stopped', '\\snapPizzicato',
+  '\\thumb', '\\dim', '\\cresc', '\\decresc', '\\p', '\\pp',
+]);
+
+/** Znacznik nutowy z komendy LilyPonda albo null. */
+function markerFor(tok) {
+  if (Object.hasOwn(DYNAMIC_CMDS, tok)) return { type: 'dynamic', level: DYNAMIC_CMDS[tok] };
+  if (Object.hasOwn(PEDAL_CMDS, tok)) return { type: 'pedal', kind: PEDAL_CMDS[tok] };
+  if (Object.hasOwn(HAIRPIN_CMDS, tok)) return { type: 'hairpin', kind: HAIRPIN_CMDS[tok] };
+  if (tok === '\\!') return { type: 'hairpinEnd' };
+  return null;
+}
 
 /** Czy token jest wysokością (a nie identyfikatorem, np. doubleSlurs)? */
 function isPitchToken(t) {
@@ -99,16 +119,20 @@ function tokenize(src) {
       i = j + 1;
       continue;
     }
-    if (c === '#' && (src[i + 1] === "'" || src[i + 1] === '(')) {
-      let depth = 0;
-      let j = i + 1;
-      while (j < src.length) {
-        if (src[j] === '(') depth++;
-        else if (src[j] === ')') {
-          depth--;
-          if (depth === 0) { j++; break; }
+    if (c === '#' && src[i + 1] === "'") {
+      // #'symbol albo #'(...), #'((...) ...) — nawiasy bilansujemy, samo '#' kończy się na białym znaku
+      let j = i + 2;
+      while (j < src.length && !/[\s(){}[\]<>]/.test(src[j])) j++;
+      if (src[j] === '(') {
+        let depth = 0;
+        while (j < src.length) {
+          if (src[j] === '(') depth++;
+          else if (src[j] === ')') {
+            depth--;
+            if (depth === 0) { j++; break; }
+          }
+          j++;
         }
-        j++;
       }
       tokens.push(src.slice(i, j));
       i = j;
@@ -168,18 +192,6 @@ function findDefinition(src, name) {
   return src.slice(start, i).trim();
 }
 
-function tieAhead(tokens, i) {
-  // Po nucie mogą stać łuki, palcowanie, dynamika itp. przed ~.
-  const gens = new Set(['\\relative', '\\fixed', '\\absolute', '\\repeat', '\\tuplet', '\\times', '\\grace', '\\acciaccatura', '\\appoggiatura', '\\change', '\\context', '\\new', '\\skip', '\\partial', '\\time', '\\key', '\\clef', '\\bar', '\\alternative']);
-  for (let j = i; j < tokens.length && j < i + 24; j++) {
-    const t = tokens[j];
-    if (t === '~') return j + 1;
-    if (t === '|' || t === '}' || t === '>>' || t === '<' || t === '<<' || t === '{' || t === '\\\\') return null;
-    if (/^[a-g]/.test(t) || /^[rRs]/.test(t) || gens.has(t)) return null;
-  }
-  return null;
-}
-
 class Parser {
   constructor(tokens, opts = {}) {
     this.tokens = tokens;
@@ -209,7 +221,12 @@ class Parser {
     return block;
   }
 
-  empty() { return { voices: [], length: 0 }; }
+  empty() { return { voices: [], length: 0, marks: [] }; }
+
+  /** Blok samego znacznika (pedał/dynamika/widełki) w bieżącej pozycji. */
+  markerBlock(mark) {
+    return { voices: [], length: 0, marks: [{ ...mark, start: 0 }] };
+  }
 
   /** Składa dwa bloki sekwencyjnie (drugi po pierwszym). */
   seq(a, b) {
@@ -221,9 +238,19 @@ class Parser {
       const events = [];
       if (av) events.push(...av.events);
       if (bv) for (const e of bv.events) events.push({ ...e, start: e.start + a.length });
-      voices.push({ events, length: a.length + b.length, staff: av?.staff ?? bv?.staff ?? this.staff });
+      // znaczniki z bloków bez nut (np. samo `\p`) należą do bieżącej pozycji głosu
+      const orphanA = a.voices.length ? [] : (a.marks ?? []);
+      const orphanB = b.voices.length ? [] : (b.marks ?? []);
+      const marks = [
+        ...(av?.marks ?? []),
+        ...(bv?.marks ?? []).map((m) => ({ ...m, start: m.start + a.length })),
+        ...orphanA.map((m) => ({ ...m })),
+        ...orphanB.map((m) => ({ ...m, start: m.start + a.length })),
+      ];
+      voices.push({ events, length: a.length + b.length, staff: av?.staff ?? bv?.staff ?? this.staff, marks });
     }
-    return { voices, length: a.length + b.length };
+    const marks = [...(a.marks ?? []), ...(b.marks ?? []).map((m) => ({ ...m, start: m.start + a.length }))];
+    return { voices, length: a.length + b.length, marks };
   }
 
   /** Wyrównuje długości głosów i zwraca blok o podanej długości. */
@@ -280,7 +307,7 @@ class Parser {
       this.pendingAlternatives = this.parseAlternativeList();
       return this.empty();
     }
-    if (first === '\\grace' || first === '\\acciaccatura' || first === '\\appoggiatura') {
+    if (first === '\\grace' || first === '\\slashedGrace' || first === '\\acciaccatura' || first === '\\appoggiatura') {
       this.next();
       this.skipGrace();
       return this.empty();
@@ -346,6 +373,11 @@ class Parser {
       this.next();
       this.skipCommandArgs(first);
       return this.empty();
+    }
+    const mark = first?.startsWith('\\') ? markerFor(first) : null;
+    if (mark) {
+      this.next();
+      return this.markerBlock(mark);
     }
     if (first?.startsWith('\\')) {
       if (this.defs.has(first.slice(1))) {
@@ -432,15 +464,17 @@ class Parser {
 
   restBlock(dur, spacer = false) {
     const events = spacer ? [] : [{ start: 0, dur, midi: null, rest: true, staff: this.staff }];
-    return { voices: [{ events, length: dur, staff: this.staff }], length: dur };
+    return { voices: [{ events, length: dur, staff: this.staff, marks: [] }], length: dur, marks: [] };
   }
 
   scaleDurations(block, factor) {
     for (const v of block.voices) {
       v.events = v.events.map((e) => ({ ...e, start: e.start * factor, dur: e.dur * factor }));
       v.length *= factor;
+      v.marks = (v.marks ?? []).map((m) => ({ ...m, start: m.start * factor }));
     }
     block.length *= factor;
+    block.marks = (block.marks ?? []).map((m) => ({ ...m, start: m.start * factor }));
     return block;
   }
 
@@ -452,16 +486,20 @@ class Parser {
     while (!this.eof() && this.peek() !== '>>') {
       if (this.peek() === '\\\\') { this.next(); continue; }
       const part = this.parseExpr();
-      if (part.voices.length || part.length > 0) {
+      if (part.voices.length || part.length > 0 || (part.marks ?? []).length) {
         branches.push(part);
         length = Math.max(length, part.length);
       }
     }
     if (this.peek() === '>>') this.next();
     const voices = [];
-    for (const b of branches) for (const v of b.voices) voices.push(v);
+    const marks = [];
+    for (const b of branches) {
+      for (const v of b.voices) voices.push(v);
+      for (const m of b.marks ?? []) marks.push(m);
+    }
     for (const v of voices) v.length = Math.max(v.length, length);
-    return { voices, length };
+    return { voices, length, marks };
   }
 
   parseRepeat() {
@@ -532,7 +570,11 @@ class Parser {
     const saved = { tokens: this.tokens, i: this.i };
     this.tokens = tokens;
     this.i = 0;
-    const block = this.parseTop();
+    let block = this.empty();
+    while (!this.eof() && this.peek() !== '}') {
+      const part = this.parseExpr();
+      block = this.seq(block, part);
+    }
     this.tokens = saved.tokens;
     this.i = saved.i;
     return block;
@@ -569,18 +611,17 @@ class Parser {
         this.next();
         return this.restBlock(dur, false);
       }
-      let tie = false;
-      const tj = tieAhead(this.tokens, this.i);
-      if (tj !== null) { this.i = tj; tie = true; }
-      if (!pitches.length) return this.restBlock(dur, true);
-      const events = [];
+      // pięciolinia nuty sprzed znaczników: \change zapisany zaraz po niej dotyczy dopiero następnych nut
       const staff = this.staff;
+      const { marks, tie } = this.scanPostEvents();
+      if (!pitches.length) return { ...this.restBlock(dur, true), marks };
+      const events = [];
       for (const p of pitches) {
         events.push({ start: 0, dur, midi: p.midi, name: p.name, octave: p.octave, staff, tie });
       }
       // stan względny po akordzie: pierwsza nuta
       this.prev = { letter: pitches[0].letter, octave: pitches[0].octave };
-      return { voices: [{ events, length: dur, staff }], length: dur };
+      return { voices: [{ events, length: dur, staff, marks }], length: dur, marks };
     }
     if (/^[rRs]/.test(tok)) {
       const attached = this.parseDurationAndDots(tok.slice(1));
@@ -589,8 +630,10 @@ class Parser {
       if (info) this.defaultDur = info.dur;
       const dur = info?.dur ?? this.defaultDur;
       const spacer = tok[0] === 's' || tok[0] === 'R';
-      const events = spacer ? [] : [{ start: 0, dur, midi: null, rest: true, staff: this.staff }];
-      return { voices: [{ events, length: dur, staff: this.staff }], length: dur };
+      const staff = this.staff;
+      const { marks } = this.scanPostEvents();
+      const events = spacer ? [] : [{ start: 0, dur, midi: null, rest: true, staff }];
+      return { voices: [{ events, length: dur, staff, marks }], length: dur, marks };
     }
     // pojedyncza nuta
     const p = this.parsePitchToken(tok, this.prev);
@@ -607,12 +650,55 @@ class Parser {
       this.next();
       return this.restBlock(dur, false);
     }
-    let tie = false;
-    const tj = tieAhead(this.tokens, this.i);
-    if (tj !== null) { this.i = tj; tie = true; }
-    this.prev = { letter: p.letter, octave: p.octave };
     const staff = this.staff;
-    return { voices: [{ events: [{ start: 0, dur, midi: p.midi, name: p.name, octave: p.octave, staff, tie }], length: dur, staff }], length: dur };
+    const { marks, tie } = this.scanPostEvents();
+    this.prev = { letter: p.letter, octave: p.octave };
+    const events = [{ start: 0, dur, midi: p.midi, name: p.name, octave: p.octave, staff, tie }];
+    return { voices: [{ events, length: dur, staff, marks }], length: dur, marks };
+  }
+
+  /** Znaczniki i łuk zapisane zaraz po nucie — w LilyPondzie należą do jej początku. */
+  scanPostEvents() {
+    const marks = [];
+    let tie = false;
+    for (let guard = 0; guard < 64; guard++) {
+      const t = this.peek();
+      if (t === undefined) break;
+      if (t === '~') { tie = true; this.next(); continue; }
+      if (t === '|' || t === '}' || t === '>>' || t === '\\\\' || t === '<' || t === '<<' || t === '{') break;
+      if (isPitchToken(t) || /^[rRs]/.test(t)) break;
+      const mark = t.startsWith('\\') ? markerFor(t) : null;
+      if (mark) {
+        marks.push({ ...mark, start: 0 });
+        this.next();
+        continue;
+      }
+      if (t === '\\markup' || t === '\\tweak' || t === '\\finger' || t === '\\tempo') {
+        this.next();
+        this.skipCommandArgs(t);
+        continue;
+      }
+      if (t.startsWith('\\')) {
+        const cmdName = t.slice(1).replace(/_+$/, '');
+        if (this.defs.has(cmdName)) {
+          const block = this.parseTokens(tokenize(this.defs.get(cmdName)));
+          for (const m of block.marks ?? []) marks.push({ ...m, start: 0 });
+          this.next();
+          continue;
+        }
+        if (ORNAMENTS.has(t) || t === '\\(' || t === '\\)') {
+          this.next();
+          continue;
+        }
+        break;
+      }
+      if (/^[-_^.!?0-9()>]+$/.test(t)) {
+        this.next();
+        continue;
+      }
+      break;
+    }
+    return { marks, tie };
   }
 
   /** Parsuje nutę; prev = {letter, octave} albo null. Zwraca {letter, octave, midi, name}. */
@@ -741,11 +827,66 @@ function pitchName(ev) {
 }
 
 /**
+ * Składa surowe znaczniki jednego głosu w gotowe znaki: paruje widełki,
+ * zamienia parę sustainOff+sustainOn na zmianę pedału i domyka widełki na końcu.
+ */
+export function resolveMarks(rawMarks, length, warn = () => {}) {
+  const EPS = 1e-6;
+  const sorted = [...(rawMarks ?? [])].sort((a, b) => a.start - b.start);
+  const out = [];
+  let open = null;
+  const close = (end, explicit) => {
+    if (!open) return;
+    if (end > open.start + EPS) out.push({ start: open.start, end, kind: open.kind, type: 'hairpin', explicit });
+    open = null;
+  };
+  for (let i = 0; i < sorted.length; i++) {
+    const m = sorted[i];
+    if (m.type === 'pedal') {
+      const next = sorted[i + 1];
+      if (m.kind === 'off' && next?.type === 'pedal' && next.kind === 'on' && Math.abs(next.start - m.start) < EPS) {
+        out.push({ start: m.start, kind: 'change', type: 'pedal' });
+        i++;
+      } else {
+        out.push({ start: m.start, kind: m.kind === 'on' ? 'down' : 'up', type: 'pedal' });
+      }
+    } else if (m.type === 'dynamic') {
+      close(m.start, false);
+      out.push({ start: m.start, level: m.level, type: 'dynamic' });
+    } else if (m.type === 'hairpin') {
+      close(m.start, false);
+      open = { start: m.start, kind: m.kind };
+    } else if (m.type === 'hairpinEnd') {
+      if (!open) warn('pomijam \\! bez rozpoczętego widełka');
+      else close(m.start, true);
+    }
+  }
+  close(length, false);
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/** Tokeny Pianople dla gotowych znaczników (widełki dają start i ewentualne `!!`). */
+function markTokens(marks) {
+  const list = [];
+  for (const m of marks) {
+    if (m.type === 'pedal') list.push({ beat: m.start, token: m.kind === 'down' ? 'P' : m.kind === 'up' ? '*' : '^' });
+    else if (m.type === 'dynamic') list.push({ beat: m.start, token: `!${m.level}` });
+    else if (m.type === 'hairpin') {
+      list.push({ beat: m.start, token: m.kind === 'cresc' ? '!<' : '!>' });
+      if (m.explicit) list.push({ beat: m.end, token: '!!' });
+    }
+  }
+  return list.sort((a, b) => a.beat - b.beat);
+}
+
+/**
  * Zamienia zdarzenia jednego głosu na string Pianople.
  * event: {start, dur, midi, name, octave, rest?, staff}
  */
-export function eventsToPianople(events, totalBeats, barLength, pickup = 0) {
+export function eventsToPianople(events, totalBeats, barLength, pickup = 0, marks = []) {
   const EPS = 1e-6;
+  const markList = markTokens(marks);
+  let markIndex = 0;
   const sorted = [...events].filter((e) => e.midi !== null || e.rest).sort((a, b) => a.start - b.start || a.midi - b.midi);
   const bars = [];
   let start = 0;
@@ -760,10 +901,14 @@ export function eventsToPianople(events, totalBeats, barLength, pickup = 0) {
   if (!bars.length) return '';
   // wykrywanie odcinków, w których nuty mają różną długość (wtedy dzielimy z wiązaniem)
   const out = [];
+  const emitMarks = (at) => {
+    while (markIndex < markList.length && markList[markIndex].beat <= at + EPS) out.push(markList[markIndex++].token);
+  };
   let active = []; // nuty przedłużone przez linię taktu
   for (const [bs, be] of bars) {
     let cur = bs;
     while (cur < be - EPS) {
+      emitMarks(cur);
       // nuty zaczynające się teraz
       const starting = sorted.filter((e) => !e.rest && Math.abs(e.start - cur) < EPS);
       const rest = sorted.find((e) => e.rest && Math.abs(e.start - cur) < EPS);
@@ -815,8 +960,10 @@ export function eventsToPianople(events, totalBeats, barLength, pickup = 0) {
       active = notes.filter((n) => n.end > segEnd + EPS).map((n) => ({ ...n, end: n.end }));
       cur = segEnd;
     }
+    emitMarks(be);
     out.push('|');
   }
+  emitMarks(totalBeats + EPS);
   return out.join(' ');
 }
 
@@ -836,7 +983,7 @@ function mergeTies(events) {
 function staffFilter(block, staff) {
   const events = [];
   for (const v of block.voices) for (const e of v.events) if (e.staff === staff) events.push(e);
-  return { events, length: block.length, staff };
+  return { events, length: block.length, staff, marks: block.marks ?? [] };
 }
 
 function main() {
@@ -885,12 +1032,24 @@ function main() {
   const wantJson = args.includes('--json');
 
   if (wantJson) {
-    const voices = block.voices.map((v, i) => ({
-      index: i,
-      staff: v.staff,
-      events: mergeTies(v.events).map((e) => ({ start: e.start, dur: e.dur, midi: e.midi, name: e.name, octave: e.octave, rest: e.rest ?? false, staff: e.staff })),
-    }));
-    console.log(JSON.stringify({ barLength: parser.barLength, pickup, totalBeats: total, voices }, null, 2));
+    const voices = block.voices.map((v, i) => {
+      const marks = resolveMarks(v.marks ?? [], total, (msg) => parser.warn(msg)).map((m) =>
+        m.type === 'hairpin'
+          ? { start: m.start, end: m.end, type: m.type, kind: m.kind }
+          : m.type === 'pedal'
+            ? { start: m.start, type: m.type, kind: m.kind }
+            : { start: m.start, type: m.type, level: m.level },
+      );
+      return {
+        index: i,
+        staff: v.staff,
+        events: mergeTies(v.events).map((e) => ({ start: e.start, dur: e.dur, midi: e.midi, name: e.name, octave: e.octave, rest: e.rest ?? false, staff: e.staff })),
+        marks,
+      };
+    });
+    const marks = voices.flatMap((v) => v.marks.map((m) => ({ ...m, voice: v.index, staff: v.staff })));
+    console.log(JSON.stringify({ barLength: parser.barLength, pickup, totalBeats: total, voices, marks }, null, 2));
+    if (parser.warnings.length) console.error('Ostrzeżenia:\n' + parser.warnings.join('\n'));
     return;
   }
 
@@ -906,7 +1065,8 @@ function main() {
     process.exit(4);
   }
   const events = mergeTies(voice.events);
-  const line = eventsToPianople(events, total, parser.barLength, pickup);
+  const marks = resolveMarks(voice.marks ?? [], total, (msg) => parser.warn(msg));
+  const line = eventsToPianople(events, total, parser.barLength, pickup, marks);
   if (parser.warnings.length) console.error('Ostrzeżenia:\n' + parser.warnings.join('\n'));
   console.log(line);
 }

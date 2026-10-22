@@ -165,7 +165,9 @@ class InputHub {
     const cmd = d[0] & 0xf0;
     const midi = d[1];
     const vel = d[2];
-    const time = audio.now() - Math.max(0, (performance.now() - msg.timeStamp) / 1000);
+    // timeStamp spoza rozsądnego zakresu (np. inna skala czasu w przeglądarkach z Web MIDI na iOS) — liczymy „teraz”
+    const lag = (performance.now() - msg.timeStamp) / 1000;
+    const time = audio.now() - (lag > 0 && lag < 0.25 ? lag : 0);
     if (cmd === 0x90 && vel > 0) {
       if (settingsStore.get().synthForMidi) void audio.ensure().then(() => audio.synth?.noteOn(midi, vel / 127));
       this.markEcho(midi);

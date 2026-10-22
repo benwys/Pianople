@@ -99,9 +99,20 @@
   line-height: 1.3;
 }
 
-.se-screen .se-cal {
-  width: 100%;
+.se-screen .se-cal-row {
   margin-top: auto;
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+}
+
+.se-screen .se-cal {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.se-screen .se-diag {
+  flex: none;
+  gap: 0.4rem;
 }
 
 /* ───────── strojenie ───────── */
@@ -412,6 +423,50 @@
   margin-top: auto;
 }
 
+.se-screen .se-version-row {
+  gap: 0.6rem;
+}
+
+.se-screen .se-whats-new {
+  flex: none;
+}
+
+.se-screen .se-storage {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  padding: 0.35rem 0.55rem;
+  border: var(--bw) dashed var(--ink);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+}
+
+.se-screen .se-storage-state {
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+.se-screen .se-storage-state .led {
+  margin-top: 0.18rem;
+}
+
+.se-screen .se-storage-text {
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 0.72rem;
+  line-height: 1.25;
+}
+
+.se-screen .se-storage-size {
+  font-family: var(--f-pixel);
+  font-size: 0.76rem;
+  line-height: 1.2;
+}
+
 .se-screen .se-reset {
   width: 100%;
 }
@@ -539,6 +594,24 @@
 
   .se-screen .se-kbd-foot {
     font-size: 0.66rem;
+  }
+
+  .se-screen .se-storage {
+    gap: 0.12rem;
+    padding: 0.28rem 0.45rem;
+  }
+
+  .se-screen .se-storage-text {
+    font-size: 0.68rem;
+    line-height: 1.2;
+  }
+
+  .se-screen .se-storage-size {
+    font-size: 0.7rem;
+  }
+
+  .se-screen .se-whats-new {
+    font-size: 0.82rem;
   }
 }
 
@@ -718,6 +791,24 @@
   .se-screen .se-privacy-text {
     font-size: 0.92rem;
     line-height: 1.45;
+  }
+
+  .se-screen .se-storage {
+    gap: 0.25rem;
+    padding: 0.5rem 0.7rem;
+  }
+
+  .se-screen .se-storage-text {
+    font-size: 0.84rem;
+    line-height: 1.35;
+  }
+
+  .se-screen .se-storage-size {
+    font-size: 0.9rem;
+  }
+
+  .se-screen .se-whats-new {
+    font-size: 1rem;
   }
 
   .se-screen .se-sheet-pino {

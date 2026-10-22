@@ -80,6 +80,9 @@
 }
 
 .et-ex {
+  /* wcięcia karty — ikona nad opisem wychodzi na krawędzie o tyle samo (ujemny margines) */
+  --ex-py: 0.65rem;
+  --ex-px: 0.7rem;
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -87,7 +90,7 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 0.4rem;
-  padding: 0.65rem 0.7rem 0.7rem;
+  padding: var(--ex-py) var(--ex-px) 0.7rem;
   text-align: left;
   background: var(--paper-hi);
   border: var(--bw) solid var(--ink);
@@ -685,6 +688,8 @@
   }
 
   .et-ex {
+    --ex-py: 0.45rem;
+    --ex-px: 0.55rem;
     gap: 0.25rem;
     padding: 0.45rem 0.55rem;
   }
@@ -747,6 +752,8 @@
   }
 
   .et-ex {
+    --ex-py: 0.45rem;
+    --ex-px: 0.55rem;
     padding: 0.45rem 0.55rem;
     gap: 0.25rem;
   }
@@ -943,6 +950,8 @@
   }
 
   .et-ex {
+    --ex-py: 1rem;
+    --ex-px: 1.1rem;
     padding: 1rem 1.1rem 1.1rem;
     gap: 0.7rem;
   }
@@ -1155,7 +1164,7 @@
   width: auto;
   height: auto;
   min-height: 2.4rem;
-  margin: -0.65rem -0.7rem 0;
+  margin: calc(-1 * var(--ex-py)) calc(-1 * var(--ex-px)) 0;
   border-radius: 0;
   border-bottom: var(--bw) solid var(--ink);
   background-color: var(--sea-lt);

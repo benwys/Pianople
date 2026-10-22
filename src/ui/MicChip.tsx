@@ -1,8 +1,16 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { audio, type MicState } from '../audio/AudioEngine';
+import { audio, type DiagState, type MicState } from '../audio/AudioEngine';
 import { settingsStore } from '../store/settings';
 import { Icon } from './Icons';
 import { toast } from './toast';
+
+export function useDiagState(): DiagState {
+  return useSyncExternalStore(
+    (l) => audio.onState(l),
+    () => audio.diagState,
+    () => audio.diagState,
+  );
+}
 
 export function useMicState(): MicState {
   return useSyncExternalStore(
@@ -12,10 +20,25 @@ export function useMicState(): MicState {
   );
 }
 
+// Wstrzymanie przez system (inna aplikacja, blokada ekranu) widać w ćwiczeniu tylko po ikonie — mówimy o nim wprost.
+let lastState: MicState = audio.micState;
+let pausedAt = 0;
+audio.onState(() => {
+  const s = audio.micState;
+  if (s === 'paused' && lastState === 'on') {
+    pausedAt = Date.now();
+    toast('Mikrofon wstrzymany przez system — dotknij ekranu, żeby go wznowić.', 6000);
+  } else if (s === 'on' && lastState === 'paused' && Date.now() - pausedAt > 2000) {
+    toast('Mikrofon znów słucha.', 2500);
+  }
+  lastState = s;
+});
+
 const LABEL: Record<MicState, string> = {
   off: 'Mikrofon',
   starting: 'Włączam…',
   on: 'Słucham',
+  paused: 'Wstrzymany',
   denied: 'Brak zgody',
   error: 'Błąd',
   unsupported: 'Brak mikr.',
@@ -45,6 +68,7 @@ export function micLevel(): number {
 /** Przycisk mikrofonu z diodą i wskaźnikiem poziomu. `compact` — sama ikona. */
 export function MicChip({ compact = false }: { compact?: boolean }) {
   const state = useMicState();
+  const diag = useDiagState();
   const meter = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -62,10 +86,18 @@ export function MicChip({ compact = false }: { compact?: boolean }) {
     return () => cancelAnimationFrame(raf);
   }, [state]);
 
-  const cls = state === 'on' ? 'on' : state === 'off' || state === 'starting' ? '' : 'bad';
-  const label = state === 'on' && audio.loopback ? 'Pokaz' : LABEL[state];
-  const led = state === 'on' ? 'on' : state === 'starting' ? 'wait' : state === 'off' ? '' : 'bad';
-  const title = state === 'on' ? 'Wyłącz mikrofon' : 'Włącz mikrofon';
+  const cls = state === 'on' ? 'on' : state === 'off' || state === 'starting' || state === 'paused' ? '' : 'bad';
+  const label = state === 'on' && audio.loopback ? 'Pokaz' : diag === 'recording' && state === 'on' ? 'Nagrywam' : LABEL[state];
+  const led =
+    diag === 'recording' ? 'rec' : state === 'on' ? 'on' : state === 'starting' || state === 'paused' ? 'wait' : state === 'off' ? '' : 'bad';
+  const title =
+    diag === 'recording'
+      ? 'Nagrywam diagnostykę'
+      : state === 'on'
+        ? 'Wyłącz mikrofon'
+        : state === 'paused'
+          ? 'Wznów mikrofon'
+          : 'Włącz mikrofon';
   return (
     <button className={`mic-chip ${cls} ${compact ? 'icon-only' : ''}`} onClick={() => void toggleMic()} title={title} aria-label={title}>
       <span className={`led ${led}`} />

@@ -3,10 +3,18 @@ import { ALL_LESSONS } from '../../data/curriculum';
 import { getSongDef } from '../../data/songs';
 import { ACHIEVEMENTS, type AchievementDef } from '../../store/achievements';
 import {
+  applyBackup,
+  consumeBackupNotice,
+  exportBackup,
+  lastBackupLabel,
+  parseBackup,
+  rememberBackupNotice,
+  type BackupPart,
+  type ParsedBackup,
+} from '../../store/backup';
+import {
   dailySeries,
-  exportProgress,
   localDate,
-  parseProgressBackup,
   progressStore,
   streak,
   weeklyMinutes,
@@ -14,10 +22,11 @@ import {
   type Progress,
   type SessionEntry,
 } from '../../store/progress';
+import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
 import { formatMinutes, plural } from '../format';
 import { Icon, Stars, type IconName } from '../Icons';
-import { chunk, Empty, Pager, PagerNav, Sheet, Tabs, TopBar, useFitGrid } from '../kit';
+import { chunk, Empty, Pager, PagerNav, Sheet, Tabs, Toggle, TopBar, useFitGrid } from '../kit';
 import { toast } from '../toast';
 import '../stats.css';
 
@@ -42,20 +51,6 @@ function formatDate(ts: number): string {
 function formatPeak(minutes: number): string {
   const rounded = minutes < 10 ? Math.round(minutes * 10) / 10 : Math.round(minutes);
   return `${rounded} min`;
-}
-
-/** Data eksportu z pliku — walidacja `parseProgressBackup` już przeszła, to tylko odczyt do okna. */
-function backupDate(text: string): number | null {
-  try {
-    const raw = JSON.parse(text) as unknown;
-    if (!raw || typeof raw !== 'object') return null;
-    const value = (raw as { exportedAt?: unknown }).exportedAt;
-    if (typeof value !== 'string') return null;
-    const ts = Date.parse(value);
-    return Number.isFinite(ts) ? ts : null;
-  } catch {
-    return null;
-  }
 }
 
 interface BoxSize {
@@ -423,21 +418,32 @@ function AchievementsPanel({ p }: { p: Progress }) {
   );
 }
 
+type ReadyBackup = Extract<ParsedBackup, { ok: true }>;
+
 function BackupPanel() {
+  const settings = useStore(settingsStore);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [pending, setPending] = useState<{ progress: Progress; exportedAt: number | null } | null>(null);
+  const [pending, setPending] = useState<ReadyBackup | null>(null);
+  const [selected, setSelected] = useState<Set<BackupPart>>(() => new Set());
+
+  useEffect(() => {
+    const notice = consumeBackupNotice();
+    if (notice) toast(notice);
+  }, []);
 
   const onExport = () => {
-    const blob = new Blob([exportProgress()], { type: 'application/json' });
+    settingsStore.set({ lastBackupAt: Date.now() });
+    const text = exportBackup();
+    const blob = new Blob([text], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `pianople-postepy-${localDate()}.json`;
+    a.download = `pianople-kopia-${localDate()}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast('Postępy wyeksportowane.');
+    toast('Kopia zapisana.');
   };
 
   const onImport = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -455,19 +461,44 @@ function BackupPanel() {
       toast('Nie udało się odczytać pliku.');
       return;
     }
-    const res = parseProgressBackup(text);
+    const res = parseBackup(text);
     if (!res.ok) {
-      toast(`Nie udało się zaimportować: ${res.error.replace(/\.$/, '')}`);
+      toast(`Nie udało się wczytać kopii: ${res.error.replace(/\.$/, '')}`);
       return;
     }
-    setPending({ progress: res.progress, exportedAt: backupDate(text) });
+    if (res.parts.length === 0) {
+      toast('Ta kopia nie zawiera danych do wczytania.');
+      return;
+    }
+    setPending(res);
+    setSelected(new Set(res.parts.filter((p) => p.defaultOn).map((p) => p.part)));
+  };
+
+  const closeSheet = () => {
+    setPending(null);
+    setSelected(new Set());
+  };
+
+  const togglePart = (part: BackupPart, on: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(part);
+      else next.delete(part);
+      return next;
+    });
   };
 
   const confirmImport = () => {
-    if (!pending) return;
-    progressStore.set(pending.progress);
-    setPending(null);
-    toast('Postępy zostały zaimportowane.');
+    if (!pending || selected.size === 0) return;
+    const chosen = pending.parts.filter((p) => selected.has(p.part));
+    try {
+      applyBackup(pending, selected);
+    } catch {
+      toast('Nie udało się zapisać kopii w pamięci przeglądarki.');
+      return;
+    }
+    rememberBackupNotice(`Kopia wczytana: ${chosen.map((p) => p.label).join(', ')}`);
+    location.reload();
   };
 
   return (
@@ -478,7 +509,8 @@ function BackupPanel() {
             <Icon name="download" />
           </span>
           <h2 className="st-backup-title">Eksport</h2>
-          <p className="st-backup-desc clamp-2">Zapisz postępy, odznaki i historię sesji do pliku JSON.</p>
+          <p className="st-backup-desc clamp-2">Zapisz wszystko do pliku: postępy, odznaki, Moje utwory, wyniki gier i ustawienia.</p>
+          <p className="st-backup-last faint">{lastBackupLabel(settings.lastBackupAt)}</p>
           <button className="btn primary" onClick={onExport}>
             Zapisz plik
           </button>
@@ -488,7 +520,7 @@ function BackupPanel() {
             <Icon name="upload" />
           </span>
           <h2 className="st-backup-title">Import</h2>
-          <p className="st-backup-desc clamp-2">Wczytaj kopię z innego urządzenia. Zastąpi obecne postępy.</p>
+          <p className="st-backup-desc clamp-2">Wczytaj kopię z innego urządzenia — wybierzesz, co zastąpić.</p>
           <button className="btn" onClick={() => fileRef.current?.click()}>
             Wczytaj plik
           </button>
@@ -507,18 +539,40 @@ function BackupPanel() {
         <p>Postępy są zapisane tylko na tym urządzeniu. Kopia zapasowa pozwoli je przenieść.</p>
       </div>
       {pending && (
-        <Sheet title="Zastąpić postępy?" onClose={() => setPending(null)} fixed>
-          <p>Import zastąpi wszystkie obecne postępy i odznaki.</p>
-          {pending.exportedAt !== null && (
-            <p className="st-sheet-date">
-              Kopia z <time dateTime={new Date(pending.exportedAt).toISOString()}>{formatDate(pending.exportedAt)}</time>
-            </p>
-          )}
-          <div className="row">
-            <button className="btn danger" onClick={confirmImport}>
-              Zastąp postępy
+        <Sheet title="Wczytać kopię?" onClose={closeSheet} fixed className="st-backup-sheet">
+          <p className="st-sheet-date">
+            {pending.exportedAt !== null ? (
+              <>
+                Kopia z <time dateTime={new Date(pending.exportedAt).toISOString()}>{formatDate(pending.exportedAt)}</time>
+              </>
+            ) : (
+              'Kopia bez daty'
+            )}
+          </p>
+          <div className="st-backup-parts">
+            {pending.parts.map((p) => (
+              <Toggle
+                key={p.part}
+                className="st-backup-part"
+                on={selected.has(p.part)}
+                onChange={(on) => togglePart(p.part, on)}
+                label={
+                  <span className="st-backup-part-text">
+                    <span className="st-backup-part-label">{p.label}</span>
+                    <span className="st-backup-part-detail faint">
+                      {p.detail}
+                      {p.part === 'calibration' && ' — inna na każdym telefonie'}
+                    </span>
+                  </span>
+                }
+              />
+            ))}
+          </div>
+          <div className="row st-backup-actions">
+            <button className="btn danger" onClick={confirmImport} disabled={selected.size === 0}>
+              Wczytaj
             </button>
-            <button className="btn ghost" onClick={() => setPending(null)}>
+            <button className="btn ghost" onClick={closeSheet}>
               Anuluj
             </button>
           </div>

@@ -186,6 +186,7 @@ function micHint(mic: MicState, loopback: boolean, errorText: string): string {
       : 'Słucham pianina. Możesz przejść dalej.';
   }
   if (mic === 'starting') return 'Przeglądarka czeka na zgodę na dostęp do mikrofonu…';
+  if (mic === 'paused') return 'Mikrofon wstrzymany przez system. Dotknij ekranu, żeby go wznowić.';
   if (mic === 'denied') return 'Brak zgody na mikrofon. Zezwól na dostęp w ustawieniach przeglądarki i spróbuj ponownie.';
   if (mic === 'insecure') return 'Mikrofon wymaga HTTPS albo localhost. Otwórz aplikację przez bezpieczny adres.';
   if (mic === 'unsupported') return 'Ta przeglądarka nie udostępnia mikrofonu.';

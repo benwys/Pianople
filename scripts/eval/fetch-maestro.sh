@@ -39,7 +39,7 @@ for dir in "$TEST" "$VAL"; do
   while IFS=$'\t' read -r name audio midi off; do
     [ -f "$dir/$name.mp3" ] && continue
     curl -sL -o "$dir/$name.midi" "$HF/${midi%.midi}.midi"
-    ffmpeg -loglevel error -y -ss "$off" -t 40 -i "$HF/$audio" -ac 1 -b:a 128k "$dir/$name.mp3"
+    ffmpeg -nostdin -loglevel error -y -ss "$off" -t 40 -i "$HF/$audio" -ac 1 -b:a 128k "$dir/$name.mp3"
     echo "$dir/$name"
   done < "$dir/picks.tsv"
 done

@@ -1,3 +1,4 @@
+import type { DiagCapture } from './diag';
 import type { DetectorEvent } from './PitchDetector';
 
 export type ToWorker =
@@ -5,7 +6,10 @@ export type ToWorker =
   | { type: 'audio'; samples: Float32Array; time: number }
   | { type: 'expected'; midis: number[]; strikes: number[] }
   | { type: 'config'; a4?: number; sensitivity?: number; latency?: number }
-  | { type: 'reset' };
+  | { type: 'reset' }
+  /** Nagranie diagnostyczne: świeży detektor (odtworzenie offline daje wtedy te same zdarzenia) i zbieranie próbek. */
+  | { type: 'diag-start'; maxSeconds: number }
+  | { type: 'diag-stop' };
 
 export interface FrameMessage {
   type: 'frame';
@@ -17,4 +21,9 @@ export interface FrameMessage {
   pitch: { midi: number; cents: number; freq: number } | null;
 }
 
-export type FromWorker = FrameMessage | { type: 'ready' } | { type: 'error'; message: string };
+export type FromWorker =
+  | FrameMessage
+  | { type: 'ready' }
+  | { type: 'error'; message: string }
+  /** Koniec nagrania diagnostycznego (na żądanie albo po limicie); `marks` i `context` dopisuje wątek główny. */
+  | { type: 'diag'; capture: Omit<DiagCapture['meta'], 'marks' | 'context'>; samples: Int16Array };

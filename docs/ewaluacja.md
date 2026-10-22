@@ -106,6 +106,68 @@ Co zmieniło wynik:
    wybrzmiewającego akordu też go wyzwalają, a dźwięk, który wciąż brzmi, nie może się zaliczyć sam.
 4. Łagodniejsze progi przyrostu energii dla dźwięków, które mają być teraz uderzone.
 
+### Wersja 0.2: dźwięki spoza nut w chwili uderzenia nuty z nut
+
+Po pierwszym nagraniu z prawdziwego telefonu (niżej) detektor nie włącza dźwięku spoza nut, dopóki nie rozpozna
+dźwięku, który według nut jest właśnie uderzany (najwyżej 0,35 s po transjencie). Alikwot albo składowa oktawę niżej
+brzmiącego dźwięku z nut musi mieć co najmniej jego siłę, chyba że przy transjencie rośnie sam alikwot, a dźwięk z nut nie
+(zła oktawa przy wybrzmiewającej nucie). Inny dźwięk spoza nut musi mieć 30% siły świeżo uderzonego dźwięku z nut. Od
+dźwięku z nut do niższej oktawy spoza nut detektor schodzi tylko przy wyraźnie mocniejszym dowodzie. Silnik w trybie
+„czekaj na mnie” nie karze alikwotów 2.–8. (także zgłoszonych przed samą nutą — decyzja po 0,45 s) ani pomyłki
+powtórzonej w ciągu sekundy. Progi: `strikeWait`, `partialRel`, `otherRel`, `octaveDown` w `Tuning`.
+
+Ćwiczenie w tempie, te same 10 fragmentów (trafione / błędne / zaliczone nuty-widma, wersja 0.1 → 0.2):
+
+| Warunki | trafione | błędne | widma |
+| --- | --- | --- | --- |
+| czyste nagranie | 80,8% → 81,0% | 1,0% → 0,2% | 1,4% → 0,9% |
+| telefon | 80,9% → 81,2% | 1,0% → 0,3% | 1,1% → 0,9% |
+| pogłos | 78,2% → 78,3% | 1,4% → 0,3% | 2,3% → 1,8% |
+| rozstrojone +30 c | 81,2% → 81,2% | 0,9% → 0,2% | 2,5% → 1,8% |
+| szum, SNR 30 dB | 79,3% → 79,3% | 0,8% → 0,3% | 1,6% → 0,9% |
+| szum, SNR 20 dB | 75,9% → 76,0% | 0,9% → 0,3% | 1,4% → 0,7% |
+| szum, SNR 12 dB | 69,6% → 69,8% | 0,4% → 0,1% | 1,4% → 0,7% |
+| telefon + pogłos + szum 20 dB | 71,8% → 72,0% | 1,1% → 0,3% | 1,6% → 1,1% |
+
+Wolna gra (bez nut): F1 42,7% → 43,4% (czyste), 29,5% → 31,9% (SNR 20 dB) — dłuższa historia widma (64 ramki)
+pozwala ocenić wzrost energii dźwięku, który dłużej czekał na decyzję.
+
 Wolna gra (bez nut) na tych samych nagraniach: przed zmianami P 67,3% / R 29,9% / F1 41,4%, po zmianach
 P 64,1% / R 32,4% / F1 43,0% (przy SNR 20 dB: F1 13,3% → 29,6%). To trudne zadanie (wirtuozowska literatura, pedał);
 do transkrypcji nagrań służy sieć, a nie detektor na żywo.
+
+## Nagranie z telefonu
+
+Prawdziwy telefon przy prawdziwym pianinie zachowuje się inaczej niż symulacja, więc aplikacja nagrywa materiał do
+diagnozy: **Ustawienia → Mikrofon → Diagnostyka → Nagrywaj**, potem zwykła lekcja albo utwór i kropka REC w rogu →
+„Zakończ” → „Wyślij” (albo „Zapisz plik”). Do 2 minut.
+
+Plik (`src/audio/diag.ts`) to WAV PCM 16 bit mono z blokiem RIFF `pnpl` (JSON): ustawienia detektora, każda zmiana
+podpowiedzi z nut z numerem próbki, zegar workera, zdarzenia detektora, poziom co 50 ms, a z wątku głównego — ćwiczenia
+(nuty, tryb, tempo), ocena każdego dźwięku, kliknięcia metronomu i dźwięki syntezatora, stan mikrofonu, kontekstu audio
+i strony (dziennik pomaga przy zanikach mikrofonu). Na czas nagrania worker tworzy świeży detektor i podaje mu próbki
+zaokrąglone do 16 bitów, więc odtworzenie offline daje dokładnie te same zdarzenia (`tests/diag.test.ts`).
+
+„Wyślij” robi `POST diag/upload` na serwer aplikacji. Na Raspberry Pi odbiera go `scripts/diag-server.py`
+(127.0.0.1:8787, instalacja i start z crona: `scripts/deploy-diag.sh`; ścieżkę `/diag` w Tailscale Serve trzeba raz dodać
+przez `sudo tailscale serve --bg --set-path /diag http://127.0.0.1:8787`). `scripts/fetch-diag.sh` pobiera nowe
+nagrania do `~/data/pianople-diag`. Lokalnie `npm run dev` i `npm run preview` przekazują `/diag` do tego samego serwera.
+
+Odtworzenie i raport:
+
+```bash
+PHONE_REC=~/data/pianople-diag npm run eval -- tests/eval/phone
+```
+
+Raport: urządzenie i ustawienia, poziom tła i szczytów, zgodność zdarzeń na żywo i offline, dla każdego ćwiczenia
+trafione i błędne na żywo i offline (silnik w pętli z detektorem, jak w aplikacji), każda błędna nuta z odstępem do
+kliknięcia metronomu i od trafionych nut (+12 = oktawa, +19, +28, +31, +34 = alikwoty 3., 5., 6., 7.), dziennik mikrofonu.
+`PHONE_DEBUG=1` — decyzje detektora wokół błędnych nut, `PHONE_SPAN=a,b` — wszystkie ramki z przedziału,
+`TUNE='{…}'` — inne progi na tym samym nagraniu.
+
+Pierwsze nagranie (21.10.2026, Roland FP-10 z głośników, iPhone 14 na pulpicie, lewa ręka, „czekaj na mnie”): sygnał
+bardzo cichy (nuty −57…−69 dBFS, tło −81 dBFS z dudnieniem basu), w widmie E3 7. alikwot tak silny jak ton podstawowy,
+5. i 6. o 5–6 dB słabsze, składowa oktawę niżej −10 dB. Niski dźwięk rozpoznaje długie okno (170 ms), więc jego alikwoty
+w średnim oknie były gotowe o ramkę wcześniej i włączały się jako osobne klawisze: 44–50 „błędów” na 26 nut, wszystkie
+nuty trafione. Po zmianach z wersji 0.2: 0, 1 i 1 błąd w trzech przejściach (ten jeden to głośne uderzenie F3).
+

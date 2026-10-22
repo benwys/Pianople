@@ -34,7 +34,7 @@ function Game({
       <span className="game-body">
         <span className="game-title">{title}</span>
         <span className="game-text">{text}</span>
-        <span className="game-tags">
+        <span className="game-tags" data-fit="clip">
           {tags.map((t) => (
             <span key={t} className="tag">
               {t}

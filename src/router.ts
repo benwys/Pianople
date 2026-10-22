@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 type Dir = 'forward' | 'back';
 
 /** Kolejność sekcji (jak w szynie nawigacji) — przejście „w dół listy” jedzie w prawo. */
-const ORDER = ['', 'sciezka', 'lekcja', 'biblioteka', 'utwor', 'trening', 'cwiczenie', 'wolna-gra', 'statystyki', 'ustawienia', 'kalibracja'];
+const ORDER = ['', 'sciezka', 'lekcja', 'biblioteka', 'utwor', 'plan', 'trening', 'cwiczenie', 'wolna-gra', 'statystyki', 'ustawienia', 'kalibracja'];
 
 type ViewTransitionDoc = Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } };
 const doc = typeof document !== 'undefined' ? (document as ViewTransitionDoc) : null;

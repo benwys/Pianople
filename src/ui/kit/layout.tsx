@@ -207,6 +207,8 @@ export function Pager({
       onPointerCancel={onUp}
       aria-roledescription="karuzela"
       aria-label={label}
+      // strony obok siebie poza polem widzenia to celowe ucinanie (test „bez przewijania”)
+      data-fit="clip"
     >
       <div className={`pager-track ${dragging ? '' : 'anim'}`} style={{ transform: `translateX(calc(${-page * 100}% + ${dx}px))` }}>
         {Array.from({ length: count }, (_, i) => (

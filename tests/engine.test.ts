@@ -108,3 +108,90 @@ describe('artefakty detektora w trybie „w tempie” (pomiary na nagraniach for
     expect(e.noteOn(72, 0.25).kind).toBe('wrong');
   });
 });
+
+/**
+ * Sekwencja zdarzeń z nagrania diagnostycznego (Roland FP-10 przez iPhone, lewa ręka, tryb czekania): detektor
+ * zgłasza alikwoty nuty basu (7., 5., 2. — D6, Gis5, E4 przy E3) o ramkę wcześniej niż samą nutę.
+ */
+describe('tryb „czekaj na mnie” — alikwoty pianina cyfrowego', () => {
+  const left = parseSong({ ...def, id: 't-l', R: undefined, L: 'E3q D3q C3q D3q |' }).song;
+  const wait = () => {
+    const e = new ExerciseEngine(left, { hands: 'L', mode: 'wait', tempo: 1, countIn: false });
+    e.start(0);
+    return e;
+  };
+
+  it('alikwoty zgłoszone przed nutą basu nie są błędami', () => {
+    const e = wait();
+    for (const m of [86, 80, 64]) expect(e.noteOn(m, 1.0).kind).toBe('ignored');
+    expect(e.noteOn(52, 1.06).kind).toBe('hit');
+    e.update(2);
+    expect(e.stats.wrong).toBe(0);
+  });
+
+  it('zła oktawa zamiast właściwej nuty jest błędem — po chwili, gdy nuta nie zabrzmiała', () => {
+    const e = wait();
+    expect(e.noteOn(64, 1.0).kind).toBe('ignored');
+    e.update(1.2);
+    expect(e.stats.wrong).toBe(0);
+    e.update(1.6);
+    expect(e.stats.wrong).toBe(1);
+    expect(e.wrongLog[0]).toMatchObject({ midi: 64, time: 1.0, step: 0 });
+    expect(e.noteOn(52, 2.0).kind).toBe('hit');
+  });
+
+  it('alikwot wybrzmiewającej nuty wraca po sekundzie — bez kary; inny dźwięk to błąd', () => {
+    const e = wait();
+    e.noteOn(52, 1.0);
+    expect(e.noteOn(86, 2.4).kind).toBe('ignored');
+    expect(e.noteOn(53, 2.5).kind).toBe('wrong');
+  });
+
+  it('składowa oktawę niżej przed nutą nie jest błędem', () => {
+    const e = wait();
+    e.noteOn(52, 1.0);
+    expect(e.noteOn(38, 1.7).kind).toBe('ignored');
+    expect(e.noteOn(50, 1.75).kind).toBe('hit');
+    e.update(3);
+    expect(e.stats.wrong).toBe(0);
+  });
+
+  it('odroczony błąd liczy się też na końcu ćwiczenia', () => {
+    const e = wait();
+    e.noteOn(52, 1.0);
+    e.noteOn(50, 2.0);
+    e.noteOn(48, 3.0);
+    expect(e.noteOn(62, 4.0).kind).toBe('ignored'); // D4 — oktawa D3, które ma zabrzmieć
+    expect(e.noteOn(50, 4.1).kind).toBe('hit');
+    expect(e.done).toBe(true);
+    expect(e.stats.wrong).toBe(0);
+  });
+});
+
+describe('review 0.2: odroczenie i skok zegara', () => {
+  const left = parseSong({ ...def, id: 't-l2', R: undefined, L: 'E3q D3q C3q D3q |' }).song;
+
+  it('nuta basu zgłoszona pół sekundy po swoim alikwocie nadal go tłumaczy', () => {
+    const e = new ExerciseEngine(left, { hands: 'L', mode: 'wait', tempo: 1, countIn: false });
+    e.start(0);
+    expect(e.noteOn(86, 1.0).kind).toBe('ignored');
+    e.update(1.5);
+    expect(e.noteOn(52, 1.5).kind).toBe('hit');
+    e.update(2.5);
+    expect(e.stats.wrong).toBe(0);
+  });
+
+  it('po skoku zegara (nowy kontekst audio) ćwiczenie w tempie liczy dalej', () => {
+    const e = new ExerciseEngine(song, { hands: 'R', mode: 'tempo', tempo: 1, countIn: false });
+    e.start(300);
+    const t0 = e.beatToTime(0);
+    expect(e.noteOn(60, t0 + 0.02).kind).toBe('hit');
+    // kontekst audio odtworzony: zegar zaczyna od ~0,1 s zamiast od t0 + 0,5
+    const delta = 0.1 - (t0 + 0.5);
+    e.shiftClock(delta);
+    expect(e.noteOn(62, e.beatToTime(1) + 0.01).grade).toBe('perfect');
+    e.update(e.beatToTime(6));
+    expect(e.done).toBe(true);
+    expect(e.stats.wrong).toBe(0);
+  });
+});

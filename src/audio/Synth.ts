@@ -16,6 +16,8 @@ export class PianoSynth {
   private held = new Map<number, Voice>();
   private noise: AudioBuffer;
   private scheduled = new Set<Voice>();
+  /** Podgląd wszystkiego, co gra syntezator (nagranie diagnostyczne: czy mikrofon słyszy aplikację). */
+  listener: ((e: Record<string, unknown>) => void) | null = null;
 
   constructor(ctx: AudioContext) {
     this.ctx = ctx;
@@ -124,11 +126,13 @@ export class PianoSynth {
 
   /** Dźwięk zaplanowany na konkretny czas (odsłuch utworu). */
   play(midi: number, when: number, dur: number, vel = 0.7): void {
+    this.listener?.({ kind: 'note', midi, when: Math.max(when, this.ctx.currentTime), dur, vel });
     const v = this.voice(midi, Math.max(when, this.ctx.currentTime), vel, Math.max(0.08, dur));
     this.scheduled.add(v);
   }
 
   noteOn(midi: number, vel = 0.75): void {
+    this.listener?.({ kind: 'on', midi, when: this.ctx.currentTime, vel });
     this.noteOff(midi);
     this.held.set(midi, this.voice(midi, this.ctx.currentTime, vel, null));
   }
@@ -141,6 +145,7 @@ export class PianoSynth {
   }
 
   click(when: number, accent: boolean, volume = 0.5): void {
+    this.listener?.({ kind: 'click', when, accent, volume });
     const ctx = this.ctx;
     const o = ctx.createOscillator();
     o.type = 'square';

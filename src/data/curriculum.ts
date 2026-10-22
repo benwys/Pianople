@@ -1,6 +1,6 @@
 import type { SongDef } from '../music/types';
 import { ADVANCED_STAGES } from './curriculumAdvanced';
-import { CHOPIN_STAGES, INTERMEDIATE_STAGES } from './curriculumTracks';
+import { CHOPIN_STAGES, INTERMEDIATE_STAGES, SCHUMANN_STAGES } from './curriculumTracks';
 import { ex, type LessonDef, type StageDef, type TrackDef } from './lessonKit';
 import { getSongDef } from './songs';
 
@@ -679,12 +679,19 @@ export const TRACKS: TrackDef[] = [
     id: 'chopin',
     roman: 'III',
     title: 'Zaawansowany: Chopin',
-    desc: 'Trzy preludia op. 28: rytm mazurka, śpiewna melodia nad akordami i pełne brzmienie.',
+    desc: 'Cztery preludia op. 28: rytm mazurka, śpiewna melodia nad akordami, pełne brzmienie i melodia w lewej ręce.',
     stages: CHOPIN_STAGES,
+  },
+  {
+    id: 'schumann',
+    roman: 'IV',
+    title: 'Album dla młodzieży',
+    desc: 'Pięć miniatur Schumanna op. 68: od śpiewnej Melodii do Małej etiudy — akompaniament, akordy i melodia w lewej ręce.',
+    stages: SCHUMANN_STAGES,
   },
 ];
 
-/** Wszystkie etapy po kolei (tor I, II, III). */
+/** Wszystkie etapy po kolei (tory I–IV). */
 export const STAGES: StageDef[] = TRACKS.flatMap((t) => t.stages);
 
 export function trackOfStage(stage: StageDef): TrackDef {

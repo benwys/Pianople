@@ -5,6 +5,7 @@ import { parseSightId } from '../../music/gen/sightReading';
 import { buildSong } from '../../music/song';
 import { go, goUp } from '../../router';
 import { recordDrill } from '../../store/drills';
+import { recordPractice } from '../../store/progress';
 import { Empty, TopBar } from '../kit';
 import { PlayerView } from '../PlayerView';
 
@@ -28,6 +29,8 @@ export function DrillScreen({ id }: { id: string }) {
   }
   const { def } = drill;
   const gen = parseSightId(id) ?? parseRhythmId(id);
+  // Plan dnia rozpoznaje ćwiczenie po jego id (technika) albo po wspólnym id gry (a vista).
+  const practiceId = drill.family === 'technika' ? id : drill.family === 'a-vista' ? 'gra:a-vista' : undefined;
   return (
     <PlayerView
       key={id}
@@ -36,7 +39,12 @@ export function DrillScreen({ id }: { id: string }) {
       subtitle={drill.badge}
       initial={drill.initial}
       intro={{ heading: def.title, badge: drill.badge, text: drill.text, tips: drill.tips }}
-      onResult={(r) => recordDrill(id, drill.family, gen?.level ?? 0, gen?.seed ?? 0, r)}
+      practiceId={practiceId}
+      onResult={(r) => {
+        // Czas zapisujemy tutaj z id; `recordDrill` dostaje 0 s, żeby nie doliczyć go dwa razy.
+        recordDrill(id, drill.family, gen?.level ?? 0, gen?.seed ?? 0, { ...r, seconds: 0 });
+        if (r.seconds >= 5) recordPractice(Math.round(r.seconds), practiceId);
+      }}
       onExit={() => goUp(drill.parent)}
       next={drill.next ? { label: drill.next.label, go: () => go(`/cwiczenie/${drill.next!.id}`, true) } : undefined}
     />

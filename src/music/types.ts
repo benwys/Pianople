@@ -1,3 +1,4 @@
+import type { DynamicMark, Hairpin, PedalMark } from './marks';
 import type { Spelling } from './theory';
 
 export type Hand = 'R' | 'L';
@@ -60,6 +61,10 @@ export interface Song extends SongDef {
   hands: Hand[];
   range: [number, number];
   stats: SongStats;
+  /** Pedał (prawy, tłumiki), jeśli zapis go podaje. */
+  pedal?: PedalMark[];
+  dynamics?: DynamicMark[];
+  hairpins?: Hairpin[];
 }
 
 export interface SongStats {

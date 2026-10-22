@@ -1,8 +1,10 @@
+import type { DynamicLevel, PedalKind } from './marks';
 import { parsePitch, type Spelling } from './theory';
 
 /**
  * Zwięzły zapis nut, np. `E4q E4q F4q G4q | G4h. A4e@2 | [C3 E3 G3]w@5,3,1 | rq C4h~ C4q`.
  * Długości: w h q e s (cała…szesnastka), kropki `.`/`..`, triola `3`. Palcowanie `@n`, łuk `~`.
+ * Znaczniki bez długości: `P` pedał, `*` podniesienie, `^` zmiana, `!pp`…`!ff`, `!<`/`!>`/`!!`.
  */
 export interface RawNote {
   midi: number;
@@ -12,12 +14,31 @@ export interface RawNote {
   spelling: Spelling;
 }
 
+export interface RawPedalMark {
+  beat: number;
+  kind: PedalKind;
+}
+
+export interface RawDynamicMark {
+  beat: number;
+  level: DynamicLevel;
+}
+
+export interface RawHairpin {
+  start: number;
+  end: number;
+  kind: 'cresc' | 'dim';
+}
+
 export interface TrackParse {
   notes: RawNote[];
   length: number;
   pickup: number;
   bars: number[];
   errors: string[];
+  pedal: RawPedalMark[];
+  dynamics: RawDynamicMark[];
+  hairpins: RawHairpin[];
 }
 
 const EPS = 1e-6;
@@ -27,6 +48,13 @@ const NOTE_RE = new RegExp(`^([A-G](?:##|#|bb|b|n)?-?\\d)${DUR}(?:@([\\d,]+))?(~
 const CHORD_RE = new RegExp(`^\\[([^\\]]+)\\]${DUR}(?:@([\\d,]+))?(~)?$`);
 const REST_RE = new RegExp(`^r${DUR}$`);
 const BASE: Record<string, number> = { w: 4, h: 2, q: 1, e: 0.5, s: 0.25 };
+const LEVELS: Record<string, DynamicLevel> = { '!pp': 'pp', '!p': 'p', '!mp': 'mp', '!mf': 'mf', '!f': 'f', '!ff': 'ff' };
+
+/** Numer taktu dla błędu znacznika — tak jak `barOfBeat`, ale bez pełnego `Song`. */
+function barNumberAt(beat: number, pickup: number, barLength: number): number {
+  if (pickup > EPS && beat < pickup - EPS) return 0;
+  return Math.floor((beat - pickup) / barLength + EPS) + 1;
+}
 
 function duration(base: string, dots: string, triplet: string): number {
   let v = BASE[base];
@@ -40,10 +68,21 @@ export function parseTrack(src: string, barLength: number): TrackParse {
   const notes: RawNote[] = [];
   const errors: string[] = [];
   const bars: number[] = [];
+  const pedal: RawPedalMark[] = [];
+  const dynamics: RawDynamicMark[] = [];
+  const hairpins: RawHairpin[] = [];
+  const markErrors: Array<{ beat: number; message: string }> = [];
   const tokens = src.match(TOKEN_RE) ?? [];
   let t = 0;
   let barStart = 0;
   let ties = new Map<number, RawNote>();
+  let openHairpin: { start: number; kind: 'cresc' | 'dim' } | null = null;
+
+  const closeHairpin = (end: number) => {
+    if (!openHairpin) return;
+    if (end > openHairpin.start + EPS) hairpins.push({ start: openHairpin.start, end, kind: openHairpin.kind });
+    openHairpin = null;
+  };
 
   const place = (pitches: string[], dur: number, fingers: number[], tie: boolean, tok: string) => {
     const next = new Map<number, RawNote>();
@@ -75,7 +114,20 @@ export function parseTrack(src: string, barLength: number): TrackParse {
       continue;
     }
     let m: RegExpExecArray | null;
-    if ((m = REST_RE.exec(tok))) {
+    if (tok === 'P' || tok === '*' || tok === '^') {
+      pedal.push({ beat: t, kind: tok === 'P' ? 'down' : tok === '*' ? 'up' : 'change' });
+    } else if (tok === '!<' || tok === '!>') {
+      closeHairpin(t);
+      openHairpin = { start: t, kind: tok === '!<' ? 'cresc' : 'dim' };
+    } else if (tok === '!!') {
+      if (!openHairpin) markErrors.push({ beat: t, message: '„!!” bez otwartych widełek' });
+      else closeHairpin(t);
+    } else if (Object.hasOwn(LEVELS, tok)) {
+      closeHairpin(t);
+      dynamics.push({ beat: t, level: LEVELS[tok] });
+    } else if (tok.startsWith('!')) {
+      markErrors.push({ beat: t, message: `nieznany znacznik dynamiki „${tok}”` });
+    } else if ((m = REST_RE.exec(tok))) {
       t += duration(m[1], m[2], m[3]);
       ties = new Map();
     } else if ((m = NOTE_RE.exec(tok))) {
@@ -93,6 +145,7 @@ export function parseTrack(src: string, barLength: number): TrackParse {
     }
   }
   if (t - barStart > EPS) bars.push(t - barStart);
+  closeHairpin(t);
 
   let pickup = 0;
   bars.forEach((len, i) => {
@@ -104,6 +157,7 @@ export function parseTrack(src: string, barLength: number): TrackParse {
       else if (!last) errors.push(`takt ${i + 1}: ${len} < ${barLength}`);
     }
   });
+  for (const e of markErrors) errors.push(`takt ${barNumberAt(e.beat, pickup, barLength)}: ${e.message}`);
 
-  return { notes, length: t, pickup, bars, errors };
+  return { notes, length: t, pickup, bars, errors, pedal, dynamics, hairpins };
 }

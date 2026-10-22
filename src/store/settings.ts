@@ -16,6 +16,10 @@ export interface Settings {
   onboarded: boolean;
   /** Dzienny cel ćwiczeń w minutach (ekran startowy). */
   dailyGoalMin: number;
+  /** Ostatnia wersja, której „Co nowego” użytkownik już widział (brak — sprzed wersji 0.2.0). */
+  seenVersion?: string;
+  /** Czas ostatniego eksportu kopii zapasowej (epoch ms). */
+  lastBackupAt?: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {

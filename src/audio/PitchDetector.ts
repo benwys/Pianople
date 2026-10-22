@@ -41,6 +41,14 @@ export interface Tuning {
   bandMin: number;
   /** Mnożnik mocy szumu pasma przed logarytmem. */
   bandNoise: number;
+  /** Jak długo po transjencie dźwięk spoza nut czeka, aż detektor rozpozna dźwięk, który według nut jest uderzany (s). */
+  strikeWait: number;
+  /** Alikwot albo podharmoniczna brzmiącego dźwięku z nut musi mieć co najmniej tyle jego siły (szczytowej). */
+  partialRel: number;
+  /** Inny dźwięk spoza nut — co najmniej tyle siły świeżo uderzonego dźwięku z nut. */
+  otherRel: number;
+  /** Zejście od dźwięku z nut do niższej oktawy spoza nut wymaga tylu razy większej oceny niższej. */
+  octaveDown: number;
 }
 
 /** Wartości dobrane na nagraniach MAESTRO z symulacją telefonu, pogłosu i szumu (docs/ewaluacja.md). */
@@ -54,6 +62,10 @@ export const DEFAULT_TUNING: Tuning = {
   bandK: 0.5,
   bandMin: 0.03,
   bandNoise: 2,
+  strikeWait: 0.35,
+  partialRel: 1,
+  otherRel: 0.3,
+  octaveDown: 1,
 };
 
 export interface DetectorEvent {
@@ -73,6 +85,8 @@ export interface DetectorFrame {
   pitch: { midi: number; cents: number; freq: number } | null;
   /** Diagnostyka: dźwięki wybrane w analizie widma tej ramki. */
   detected?: number[];
+  /** Diagnostyka: ich siła (w kolejności `detected`). */
+  detectedSal?: number[];
   /** Diagnostyka: dlaczego widoczny dźwięk nie został włączony. */
   rejected?: { midi: number; why: string }[];
   /** Diagnostyka: czas transjentu wykrytego w tej ramce. */
@@ -381,7 +395,8 @@ export class PitchDetector {
       }
       this.bandCur = new Float64Array(this.bandEdges.length - 1);
     }
-    for (let i = 0; i < 40; i++) {
+    // ~0,68 s historii: dźwięk spoza nut może czekać na rozpoznanie dźwięku z nut (strikeWait) i dalej mieć ocenę wzrostu
+    for (let i = 0; i < 64; i++) {
       // ln(1e-6): „cisza” — zera oznaczałyby ln 1, czyli poziom wyższy niż jakikolwiek rzeczywisty
       this.logRing.push(new Float32Array(this.specs[0].mag.length).fill(-13.8));
       this.logRingLong.push(new Float32Array(this.specs[1].mag.length).fill(-13.8));
@@ -688,8 +703,14 @@ export class PitchDetector {
         }
       }
       if (bestI < 0) break;
-      // Oktawy: niższy dźwięk z obecnym tonem podstawowym wyjaśnia więcej — wybieramy go najpierw.
-      while (bestI >= 12 && scores[bestI - 12] > scores[bestI] * 0.4) bestI -= 12;
+      // Oktawy: niższy dźwięk z obecnym tonem podstawowym wyjaśnia więcej — wybieramy go najpierw. Od dźwięku z nut
+      // do niższej oktawy spoza nut tylko przy wyraźnie mocniejszym dowodzie: pianino cyfrowe przez mikrofon telefonu
+      // daje składową oktawę niżej (FP-10: −10 dB pod E3), a niższy model zbiera wtedy wszystkie alikwoty górnego.
+      while (bestI >= 12) {
+        const fromExpected = this.expected.has(this.models[bestI].midi) && !this.expected.has(this.models[bestI - 12].midi);
+        if (!(scores[bestI - 12] > scores[bestI] * (fromExpected ? this.T.octaveDown : 0.4))) break;
+        bestI -= 12;
+      }
       const best = this.models[bestI];
       const bestRaw = scores[bestI];
       if (iter === 0) firstSal = bestRaw;
@@ -713,6 +734,7 @@ export class PitchDetector {
     const frame: DetectorFrame = { time, active, levelDb, events, pitch: this.finePitch(detected) };
     if (this.debug) {
       frame.detected = detected.map((d) => d.model.midi);
+      frame.detectedSal = detected.map((d) => Math.round(d.sal * 1e5) / 1e5);
       frame.rejected = this.rejected;
       if (this.onsetAny !== this.prevOnsetDbg) frame.onset = this.onsetAny;
       this.prevOnsetDbg = this.onsetAny;
@@ -786,6 +808,11 @@ export class PitchDetector {
           // którego alikwotem może być ten „dźwięk”.
           const settle = midi < this.lowSplit ? 0 : SETTLE;
           ok = tr.hits >= 2 && ((tr.onsetAtStart && time - this.lastOnsetTime >= settle) || (tr.hits >= 9 && rose));
+          const veto = ok ? this.scoreVeto(midi, sal, time) : null;
+          if (veto) {
+            ok = false;
+            reject(midi, veto);
+          }
         }
         const newStrike = this.lastOnsetTime > tr.onTime + 0.08;
         if (
@@ -867,6 +894,46 @@ export class PitchDetector {
     }
     this.maskedExpected(time, detected, events);
     this.sensitiveOnset = false;
+  }
+
+  /**
+   * Dźwięk spoza nut w chwili, gdy według nut uderzany jest inny. Niski dźwięk widać w długim oknie później niż jego
+   * alikwoty w średnim, więc najpierw czekamy, aż detektor go rozpozna. Potem dźwięk spoza nut musi mieć własną siłę:
+   * alikwot albo oktawa niżej brzmiącego dźwięku z nut — co najmniej jego siłę, inny dźwięk — część siły świeżo
+   * uderzonego (pomiary: Roland FP-10 przez mikrofon iPhone'a — 7. alikwot E3 tak silny jak ton podstawowy).
+   * Zwraca powód odrzucenia albo null.
+   */
+  private scoreVeto(midi: number, sal: number, time: number): string | null {
+    if (!this.expected.size && !this.strikes.size) return null;
+    const since = this.lastOnsetTime >= 0 ? time - this.lastOnsetTime : Infinity;
+    let fresh = 0;
+    let waiting = false;
+    for (const e of new Set([...this.expected, ...this.strikes])) {
+      if (e === midi || e < this.minMidi || e > this.maxMidi) continue;
+      const tr = this.tracks.get(e);
+      if (!tr?.on) {
+        if (this.strikes.has(e) && since < this.T.strikeWait) waiting = true;
+        continue;
+      }
+      if (this.isPartialOf(midi, e) && sal < tr.peakSal * this.T.partialRel) {
+        // świeże uderzenie samego alikwotu (zła oktawa), gdy dźwięk z nut tylko wybrzmiewa: rośnie alikwot, a on nie
+        const own = this.noteRise(midi, time) > this.T.riseNew && this.noteRise(e, time) < this.T.riseNew * 0.5;
+        if (!own) return 'alikwot dźwięku z nut';
+      }
+      if (time - tr.onTime < 1) fresh = Math.max(fresh, tr.peakSal);
+    }
+    if (waiting) return 'czeka na dźwięk z nut';
+    if (fresh > 0 && sal < fresh * this.T.otherRel) return 'słabszy od dźwięku z nut';
+    return null;
+  }
+
+  /** Czy `midi` może być alikwotem (2.–30.) dźwięku `parent` albo jego składową oktawę niżej. */
+  private isPartialOf(midi: number, parent: number): boolean {
+    if (parent - midi === 12) return true;
+    const pm = this.models[parent - this.minMidi];
+    const f = this.models[midi - this.minMidi].f0;
+    for (let k = 2; k <= pm.xcount; k++) if (f >= pm.xlo[k] && f <= pm.xhi[k]) return true;
+    return false;
   }
 
   /**

@@ -29,12 +29,62 @@ Wersja produkcyjna (statyczne pliki w `dist/`, działa offline jako PWA):
 npm run build
 ```
 
-Testy (zapis nut wszystkich utworów i lekcji, silnik ćwiczeń i analiza wyników, detektor na syntetycznym pianinie,
-gry, import MIDI i nagrań, układ pięciolinii, statystyki):
+### Hosting na Raspberry Pi (telefon przez Tailscale)
+
+Wersja produkcyjna stoi na Raspberry Pi w tailnecie: Tailscale Serve podaje `~/pianople/current` po HTTPS
+z prawdziwym certyfikatem (`https://rp4.tail809a67.ts.net`), więc mikrofon i service worker działają w Safari bez
+ostrzeżeń. Wdrożenie (build, wysyłka do `~/pianople/releases/<wersja>`, atomowe przełączenie `current`,
+trzy ostatnie wydania zostają):
+
+```bash
+npm run deploy
+```
+
+Inny host: `PIANOPLE_HOST=user@host npm run deploy`. Jednorazowo na Pi (hasło sudo; przy pierwszym razie Tailscale
+poda link do włączenia certyfikatów HTTPS w tailnecie):
+
+```bash
+ssh -t bw@rp4 'sudo tailscale serve --bg ~/pianople/current'
+```
+
+Na iPhonie: aplikacja Tailscale połączona z tym samym tailnetem → adres w Safari → Udostępnij → „Do ekranu
+początkowego”. Service worker zapisuje cały build przy pierwszym uruchomieniu, więc potem aplikacja startuje także bez
+Tailscale (gdy Pi nie odpowie w 3,5 s, startuje z pamięci); po wdrożeniu wystarczy jedno uruchomienie z połączeniem.
+Aplikacja z ekranu początkowego ma osobne dane od Safari — dane przenosi pełna kopia zapasowa na ekranie Statystyki.
+
+Nagrania diagnostyczne (Ustawienia → Mikrofon → Diagnostyka) trafiają na Pi pod `/diag`. Serwer odbioru instaluje
+i uruchamia z crona `scripts/deploy-diag.sh`, a ścieżkę trzeba raz dodać do Tailscale Serve:
+
+```bash
+ssh -t bw@rp4 'sudo tailscale serve --bg --set-path /diag http://127.0.0.1:8787'
+```
+
+Nowe nagrania pobiera `scripts/fetch-diag.sh` (do `~/data/pianople-diag`), a odtwarza je offline raport
+`PHONE_REC=~/data/pianople-diag npm run eval -- tests/eval/phone` ([docs/ewaluacja.md](docs/ewaluacja.md)).
+
+Pianino Roland FP-10 (MIDI, funkcje, ustawienia pod mikrofon): [docs/roland-fp10.md](docs/roland-fp10.md).
+
+Testy (zapis nut wszystkich utworów i lekcji, silnik ćwiczeń i analiza wyników, detektor na syntetycznym pianinie
+i na widmie pianina cyfrowego, nagrania diagnostyczne, gry, import MIDI i nagrań, układ pięciolinii, plan krok po kroku,
+plan dnia, kopia zapasowa, statystyki):
 
 ```bash
 npm test
 ```
+
+Smoke test interfejsu — wszystkie trasy w oknach 667×375, 844×390 (z wcięciami) i 1745×950: błędy konsoli, wyjątki,
+elementy poza oknem i ucięte (celowe ucięcie oznacza `data-fit="clip"`). Wymaga Chrome/Chromium (`CHROME` albo PATH)
+i zbudowanej aplikacji:
+
+```bash
+npm run build
+```
+
+```bash
+npm run smoke
+```
+
+CI (`.github/workflows/ci.yml`) robi to samo przy każdym pushu: typy, testy, build i smoke.
 
 ## Wygląd: „papier i tusz”
 
@@ -77,9 +127,15 @@ node scripts/build-icons.mjs
 Detekcja jest „score-informed”: silnik podaje detektorowi dźwięki oczekiwane w danej chwili, dla nich progi są niższe
 i działa dla nich dodatkowy, odporny na szum detektor uderzeń (pasma 1/3 oktawy), a alikwoty i oktawy innych brzmiących
 dźwięków nie są brane za nowe uderzenia. Silnik ćwiczeń nie liczy jako błąd zdarzeń, które tłumaczą same nuty (drugie
-wykrycie brzmiącej nuty, alikwot trafionego basu). Kreator kalibracji (Ustawienia →
+wykrycie brzmiącej nuty, alikwot trafionego basu), a w trybie „czekaj na mnie” dźwięk spokrewniony z oczekiwaną nutą
+(oktawa, alikwot) chwilę czeka na potwierdzenie — dzięki temu silne alikwoty basu pianina cyfrowego nie zapalają
+klawiszy i nie są błędami. Kreator kalibracji (Ustawienia →
 Mikrofon) mierzy szum tła, strój pianina, rozpoznawanie akordu i opóźnienie (granie razem z kliknięciami metronomu)
 i proponuje czułość, A4 i kompensację opóźnienia.
+
+Mikrofonu pilnuje `src/audio/AudioEngine.ts`: gdy system wstrzyma dźwięk (blokada ekranu, połączenie, inna aplikacja)
+albo strumień przestanie płynąć, aplikacja sama odtwarza mikrofon i kontekst audio, a gdy iOS wymaga gestu — prosi
+o dotknięcie ekranu. Ćwiczenie trwa dalej, bez przeładowania strony.
 
 ## Ćwiczenie i motywacja
 
@@ -96,8 +152,19 @@ i proponuje czułość, A4 i kompensację opóźnienia.
   - **A vista** — za każdym razem nowa melodia do przeczytania z nut (5 poziomów powiązanych z etapami ścieżki)
     i ćwiczenia rytmiczne (4 poziomy, od ćwierćnut do 6/8);
   - **Słowniczek** — 48 pojęć (zapis nut, rytm i metrum, gamy i akordy, gra) z etapem, w którym pojawiają się na ścieżce.
-- **Statystyki** — czas ćwiczeń z 14 dni, dokładność z ostatnich sesji, najlepsze wyniki, 20 odznak,
-  kopia zapasowa postępów (eksport/import JSON).
+- **Krok po kroku** — każdy utwór od 4 taktów ma plan nauki (`src/music/stepPlan.ts`, `#/plan/<utwór>`): frazy
+  po kolei, ręce osobno, razem i w tempie 70%, łączenie fraz, na końcu cały utwór w 90% i 100%; powtórzone frazy
+  nie mają własnych kroków, a krok zalicza się od 2 gwiazdek.
+- **Plan na dziś** — na Starcie: rozgrzewka w tonacji bieżącej lekcji, powtórka utworu „po terminie” (odstęp
+  1 / 3 / 7 dni wg gwiazdek, wydłużany po każdej powtórce) i gra; plan nie zmienia się w ciągu dnia
+  (`src/data/dailyPlan.ts`).
+- **Pedał i dynamika** — nuty pokazują klamry pedału, dynamikę i widełki; „Posłuchaj” i „Pokaz” grają z pedałem
+  i z głośnością z dynamiki.
+- **Statystyki** — czas ćwiczeń z 14 dni, dokładność z ostatnich sesji, najlepsze wyniki, 23 odznaki i pełna kopia
+  zapasowa w jednym pliku JSON (postępy, Moje utwory, wyniki gier, ustawienia, opcjonalnie kalibracja; starsze kopie
+  też się wczytują).
+- **Co nowego** — po aktualizacji raz pokazuje nowości wersji; Ustawienia → Postępy: wersja, pamięć trwała
+  i rozmiar danych.
 - **Moje utwory** — import plików MIDI (wybór ścieżek i rąk, kwantyzacja, łuki przez kreski taktowe, do dwóch głosów na rękę)
   i nagrań fortepianu (zob. niżej).
 
@@ -107,8 +174,9 @@ W Bibliotece „Importuj MIDI / MP3” przyjmuje też nagranie pianina — MP3, 
 aranżację, którą masz na dysku. Nagranie nie opuszcza urządzenia: dekoduje je przeglądarka, a nuty rozpoznaje sieć
 neuronowa Basic Pitch (Spotify, Apache 2.0) uruchamiana lokalnie przez TensorFlow.js (WebGL, zapasowo CPU). Potem
 fortepianowy klasyfikator odrzuca alikwoty, a z nut powstaje zapis: tempo z uderzeń metrum (rubato nie psuje taktów),
-metrum 3/4 albo 4/4, tonacja, podział na ręce w zasięgu dłoni. W oknie importu można wybrać fragment nagrania,
-zmienić metrum i siatkę kwantyzacji.
+metrum 3/4 albo 4/4, tonacja, podział na ręce w zasięgu dłoni. Najpierw wybierasz fragment nagrania (domyślnie
+całość do 4 min, z dłuższych pierwsze 3 min) — rozpoznawany jest tylko on; potem można go zawęzić, zmienić metrum
+i siatkę kwantyzacji.
 
 Na prawdziwym fortepianie (MAESTRO, fragmenty, których model nie widział) początki nut rozpoznaje z F1 85%
 (precyzja 88%, czułość 82%); na nagraniach cyfrowego fortepianu, jak w aranżacjach z sieci, 87–88%, także
@@ -116,10 +184,10 @@ w gęstych utworach w tempie 160–200 BPM w stylu Rush E (85%). Pomiary i spos�
 [docs/ewaluacja.md](docs/ewaluacja.md) (`npm run eval`). Aplikacja nie pobiera nagrań z serwisów takich jak YouTube —
 importujesz plik, do którego masz prawo.
 
-## Ścieżka nauki — 3 tory, 21 etapów, każdy kończy się utworem
+## Ścieżka nauki — 4 tory, 27 etapów, każdy kończy się utworem
 
 Tory odblokowują się niezależnie: lekcje idą po kolei w obrębie toru, a pierwsza lekcja każdego toru jest otwarta,
-więc grający już uczeń może zacząć od toru II. „Kontynuuj” prowadzi do toru, w którym ostatnio grano
+więc grający już uczeń może zacząć od toru II, III albo IV. „Kontynuuj” prowadzi do toru, w którym ostatnio grano
 (`src/data/curriculum.ts`, `src/data/curriculumTracks.ts`, `src/store/progress.ts`).
 
 ### Tor I — Podstawy (etapy 1–12)
@@ -139,11 +207,12 @@ więc grający już uczeń może zacząć od toru II. „Kontynuuj” prowadzi d
 | 11 | Akordy łamane, szesnastki, dwa głosy w lewej ręce | Preludium C-dur (Bach, BWV 846) |
 | 12 | Metrum 3/8, chromatyka E–Dis, przekazywanie melodii między rękami | Dla Elizy (Beethoven) |
 
-### Tor II — Średniozaawansowany (etapy 13–18) i tor III — Chopin (etapy 19–21)
+### Tor II — Średniozaawansowany (etapy 13–18), tor III — Chopin (19–22), tor IV — Album dla młodzieży (23–27)
 
 Każdy etap zaczyna się rozgrzewką z generatora techniki w tonacji utworu, potem są fragmenty utworu wycięte z zapisu
 z biblioteki (`excerpt` w `src/data/lessonKit.ts`: ręce osobno, razem, najtrudniejsze miejsce), a na końcu cały utwór.
-Lekcje grane są z pięciolinii, bez podpisów nut.
+Lekcje grane są z pięciolinii, bez podpisów nut. W torze IV część fragmentów pochodzi z innych miniatur Albumu:
+Piosenki do nucenia, Kawałka, Piosenki ludowej i Pierwszej straty.
 
 | Etap | Temat | Rozgrzewka | Utwór końcowy |
 | --- | --- | --- | --- |
@@ -156,8 +225,14 @@ Lekcje grane są z pięciolinii, bez podpisów nut.
 | 19 | Rytm mazurka, akordy z melodią w górnym głosie | kadencja A-dur | Preludium A-dur op. 28 nr 7 (Chopin) |
 | 20 | Melodia nad ósemkowymi akordami | przewroty e-moll | Preludium e-moll op. 28 nr 4 (Chopin) |
 | 21 | Akordy czterodźwiękowe, oktawy w basie | kadencja c-moll | Preludium c-moll op. 28 nr 20 (Chopin) |
+| 22 | Melodia w lewej ręce, akordy w prawej | gama h-moll | Preludium h-moll op. 28 nr 6 (Chopin) |
+| 23 | Śpiewna melodia nad ósemkami | przewroty C-dur | Melodia op. 68 nr 1 (Schumann) |
+| 24 | Rytm punktowany, krótkie dwudźwięki, unisono | kadencja G-dur | Marsz żołnierski op. 68 nr 2 (Schumann) |
+| 25 | Melodia w tercjach, a-moll | gama a-moll | Biedna sierotka op. 68 nr 6 (Schumann) |
+| 26 | Melodia w lewej ręce, przekazywanie jej prawej | pasaż F-dur | Wesoły rolnik op. 68 nr 10 (Schumann) |
+| 27 | Ręce na zmianę w 6/8, e-moll | gama G-dur na 2 oktawy | Mała etiuda op. 68 nr 14 (Schumann) |
 
-## Biblioteka — 47 utworów, 5 poziomów
+## Biblioteka — 62 utwory, 5 poziomów
 
 Poziomy: 1 Pierwsze kroki · 2 Początkujący · 3 Łatwy · 4 Średni · 5 Zaawansowany. W obrębie poziomu utwory są
 uszeregowane wg trudności 1–100 wyliczanej z nut (gęstość, akordy w jednej ręce, zmiany pozycji, znaki chromatyczne,
@@ -167,7 +242,10 @@ licencję zapisu i wprowadzone zmiany (pole `source`, widoczne na ekranie utworu
 - klasyka (`src/data/songs.ts`, `src/data/library/classical.ts`) — m.in. Menuety BWV Anh. 114, 115 i 116, Musette D-dur,
   Menuet KV 2 Mozarta, Poranna modlitwa Czajkowskiego, Sonatina op. 36 nr 1 Clementiego, „Szczerość” i „Arabeska”
   Burgmüllera (op. 100), Preludium C-dur Bacha, Preludia Chopina (e-moll, A-dur, c-moll), Dla Elizy — zapisane wg źródeł
-  LilyPond z Mutopia Project (repetycje rozpisane);
+  LilyPond z Mutopia Project (repetycje rozpisane, w preludiach i Porannej modlitwie także pedał);
+- klasyka 0.2 (`src/data/library/classics2.ts`, `src/data/library/schumann.ts`) — Preludium h-moll Chopina,
+  „Pastorałka”, „Niewinność” i „Pocieszenie” Burgmüllera, op. 821 nr 1 Czernego, op. 149 nr 3 Diabellego (duet
+  w wersji dla jednej osoby) i dziewięć miniatur z „Albumu dla młodzieży” Schumanna op. 68 — też z Mutopia Project;
 - piosenki ludowe, dziecięce i kolędy (`src/data/library/folk.ts`) — m.in. Bóg się rodzi, Wśród nocnej ciszy, Gdy się
   Chrystus rodzi, Dzisiaj w Betlejem, Jezus malusieńki i mazurek „Uciekła mi przepióreczka”, przepisane z zapisów
   w polskiej Wikipedii (CC BY-SA 4.0) z własnym basem.
@@ -183,11 +261,26 @@ node scripts/ly2pianople.mjs utwor.ly --var upper
 ## Ograniczenia MVP
 
 - Detektor jest mierzony na nagraniach prawdziwego fortepianu z zapisem MIDI (MAESTRO) z symulacją telefonu, pogłosu,
-  szumu i rozstrojenia ([docs/ewaluacja.md](docs/ewaluacja.md)); na prawdziwych telefonach i pianinach trzeba go jeszcze
-  sprawdzić — zwłaszcza mikrofony z agresywnym przetwarzaniem dźwięku.
+  szumu i rozstrojenia oraz na nagraniu z iPhone'a 14 przy pianinie cyfrowym Roland FP-10
+  ([docs/ewaluacja.md](docs/ewaluacja.md)); inne telefony i pianina akustyczne trzeba jeszcze sprawdzić — zwłaszcza
+  mikrofony z agresywnym przetwarzaniem dźwięku (pomaga nagranie diagnostyczne).
 - Bez nut oczekiwanych (wolna gra) bardzo niskie dźwięki (poniżej A2) mogą być rozpoznawane o oktawę za wysoko,
   bo mikrofony telefonów tłumią ton podstawowy; w ćwiczeniach ten problem kompensuje podpowiedź z nut.
 - Postępy, ustawienia i zaimportowane utwory są zapisywane lokalnie w przeglądarce (localStorage); przeniesienie
-  na inne urządzenie — przez eksport/import postępów na ekranie Statystyki.
+  na inne urządzenie — przez pełną kopię zapasową na ekranie Statystyki. Safari może usunąć dane strony po 7 dniach
+  bez otwierania, chyba że aplikacja jest na ekranie początkowym — stan pamięci trwałej pokazują Ustawienia → Postępy.
 - Kalibracja opóźnienia mierzy granie razem z kliknięciami metronomu z głośnika telefonu; na części telefonów kliknięcia
   mogą być słyszane przez mikrofon — wtedy lepiej grać na słuchawkach albo zostawić wartość domyślną.
+
+## Dokumentacja
+
+| Plik | Treść |
+| --- | --- |
+| [docs/architektura.md](docs/architektura.md) | warstwy i przepływ danych, sklepy, service worker, punkty rozszerzeń, decyzje (ADR) |
+| [docs/rozwoj.md](docs/rozwoj.md) | dług techniczny i pomysły według priorytetu, co zrewidować, gdy aplikacja urośnie |
+| [docs/wydanie.md](docs/wydanie.md) | checklista wydania, sprawdzenie po wdrożeniu, progi wycofania |
+| [docs/plan-0.2.md](docs/plan-0.2.md) | plan i stan wersji 0.2 |
+| [docs/ewaluacja.md](docs/ewaluacja.md) | pomiary detektora i importu nagrań, nagrania z telefonu |
+| [docs/tresci.md](docs/tresci.md) | źródła, licencje i zmiany w każdym utworze |
+| [docs/design-system.md](docs/design-system.md) | wygląd „papier i tusz”: paleta, kroje, komponenty |
+| [docs/roland-fp10.md](docs/roland-fp10.md) | pianino Roland FP-10: MIDI, funkcje, ustawienia pod mikrofon |

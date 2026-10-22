@@ -216,7 +216,7 @@ export function NoteQuizScreen() {
     feedbackRef.current = true;
     const seconds = startedAtRef.current > 0 ? (performance.now() - startedAtRef.current) / 1000 : 0;
     if (!recordedRef.current && seconds >= 10) {
-      recordPractice(Math.round(seconds));
+      recordPractice(Math.round(seconds), 'gra:nuty');
       recordedRef.current = true;
     }
     const c = cfgRef.current;
@@ -240,7 +240,7 @@ export function NoteQuizScreen() {
     audio.setExpected([]);
     void audio.ensure().catch(() => undefined);
     const s = settingsStore.get();
-    if (s.micWanted && audio.micState === 'off') {
+    if (s.micWanted && (audio.loopback || ['off', 'error', 'paused'].includes(audio.micState))) {
       void audio.startMic({ a4: s.a4, sensitivity: s.sensitivity, latencyMs: s.latencyMs });
     }
     const c = cfgRef.current;
@@ -333,7 +333,7 @@ export function NoteQuizScreen() {
       audio.setExpected([]);
       if (phaseRef.current === 'playing' && !recordedRef.current && startedAtRef.current > 0) {
         const seconds = (performance.now() - startedAtRef.current) / 1000;
-        if (seconds >= 10) recordPractice(Math.round(seconds));
+        if (seconds >= 10) recordPractice(Math.round(seconds), 'gra:nuty');
         recordedRef.current = true;
       }
     },

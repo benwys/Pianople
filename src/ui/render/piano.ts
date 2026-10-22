@@ -1,5 +1,7 @@
 import type { NoteMark } from '../../engine/ExerciseEngine';
 import { barOfBeat } from '../../music/bars';
+import type { PedalMark } from '../../music/marks';
+import { pedalPressedAt, pedalSpans } from '../../music/playback';
 import { isBlack, noteName, octaveOf, pitchClass, type NamingSystem } from '../../music/theory';
 import type { Hand, HandSelection, NoteEvent } from '../../music/types';
 import { alpha, PAL, pixelFont, PLAY } from '../theme';
@@ -120,6 +122,8 @@ export interface PianoFrame {
   freeColor?: string;
   /** Rysuj tylko klawiaturę (np. pod pięciolinią). */
   onlyKeyboard?: boolean;
+  /** Pedał z zapisu — pas przy lewej krawędzi i lampka nad klawiaturą. */
+  pedal?: PedalMark[];
 }
 
 /** Wysokość czarnego klawisza względem białego. */
@@ -310,6 +314,58 @@ function drawBlock(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   }
 }
 
+/** Szerokość pasa pedału ~0,35 rem (w bazowym rozmiarze fontu telefonu/laptopa). */
+function pedalStripWidth(w: number): number {
+  return Math.max(4, Math.round((w >= 1100 ? 19 : 14) * 0.35));
+}
+
+/** Pionowy pas przy lewej krawędzi: wypełniony, gdy pedał jest wciśnięty; przerwa przy zmianie. */
+function drawPedalStrip(ctx: CanvasRenderingContext2D, f: PianoFrame, nowY: number): void {
+  if (!f.pedal?.length || f.beat === undefined || !f.ppb) return;
+  const width = pedalStripWidth(f.w);
+  const gap = Math.max(2, Math.round(width * 0.7));
+  const changes = f.pedal.filter((m) => m.kind === 'change').map((m) => m.beat);
+  const atChange = (beat: number) => changes.some((b) => Math.abs(b - beat) < 1e-6);
+  ctx.save();
+  ctx.fillStyle = alpha(PAL.ink, 0.7);
+  for (const span of pedalSpans(f.pedal, Number.POSITIVE_INFINITY)) {
+    const yStart = nowY - (span.start - f.beat) * f.ppb;
+    const yEnd = nowY - (span.end - f.beat) * f.ppb;
+    let top = Math.max(0, Math.min(yStart, yEnd));
+    let bottom = Math.min(nowY, Math.max(yStart, yEnd));
+    if (bottom <= top) continue;
+    if (atChange(span.end)) top += gap / 2;
+    if (atChange(span.start)) bottom -= gap / 2;
+    if (bottom - top < 1) continue;
+    ctx.fillRect(0, Math.round(top), width, Math.max(1, Math.round(bottom - top)));
+  }
+  ctx.restore();
+}
+
+/** Lampka „P” nad klawiaturą — świeci, gdy pedał jest wciśnięty w bieżącym momencie. */
+function drawPedalLamp(ctx: CanvasRenderingContext2D, f: PianoFrame): void {
+  if (!f.pedal?.length) return;
+  const size = Math.max(12, Math.round((f.w >= 1100 ? 19 : 14) * 0.85));
+  const on = f.beat !== undefined && pedalPressedAt(f.pedal, f.beat);
+  const x = Math.round(pedalStripWidth(f.w) + 5);
+  const y = Math.round(f.kbTop - size - 14);
+  ctx.save();
+  ctx.fillStyle = INK;
+  ctx.fillRect(x - 1, y - 1, size + 2, size + 2);
+  ctx.fillStyle = on ? PLAY.ok : PAL.paperHi;
+  ctx.fillRect(x, y, size, size);
+  if (on) {
+    ctx.fillStyle = PAL.leafLt;
+    ctx.fillRect(x + 1, y + 1, size - 2, 2);
+  }
+  ctx.font = pixelFont(Math.max(9, size * 0.78));
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = on ? INK : PAL.ink3;
+  ctx.fillText('P', x + size / 2, y + size / 2 + 1);
+  ctx.restore();
+}
+
 export function drawPiano(ctx: CanvasRenderingContext2D, f: PianoFrame): void {
   const { w, layout, kbTop, kbH, now } = f;
   const nowY = kbTop;
@@ -319,6 +375,7 @@ export function drawPiano(ctx: CanvasRenderingContext2D, f: PianoFrame): void {
     return;
   }
   ctx.clearRect(0, 0, w, f.h);
+  drawPedalStrip(ctx, f, nowY);
 
   // ───── prowadnice C i F ─────
   for (const k of layout.keys) {
@@ -460,6 +517,7 @@ export function drawPiano(ctx: CanvasRenderingContext2D, f: PianoFrame): void {
   ctx.fillRect(0, nowY - 3, w, 2);
 
   drawGuides(ctx, f);
+  drawPedalLamp(ctx, f);
   drawKeyboard(ctx, f);
 }
 
