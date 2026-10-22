@@ -30,11 +30,18 @@ export const FONT = {
   pixel: "'Tiny5', 'Sometype Mono', ui-monospace, monospace",
   text: "'Sometype Mono', ui-monospace, monospace",
   lcd: "'Doto Variable', 'Tiny5', ui-monospace, monospace",
+  /** Nuty w klasycznym stylu: metrum, dynamika, numery taktów (cyfry jednej wysokości — Georgia ma cyfry nautyczne). */
+  serif: "'Times New Roman', Times, 'TeX Gyre Termes', 'Nimbus Roman', 'Liberation Serif', 'Noto Serif', serif",
 } as const;
 
 /** `ctx.font` z krojem pikselowym (Tiny5 ma jedną grubość — `weight` dotyczy zapasowego kroju). */
 export function pixelFont(px: number): string {
   return `${Math.round(px)}px ${FONT.pixel}`;
+}
+
+/** `ctx.font` z krojem szeryfowym jak w drukowanych nutach. */
+export function serifFont(px: number, opts: { bold?: boolean; italic?: boolean } = {}): string {
+  return `${opts.italic ? 'italic ' : ''}${opts.bold ? '700' : '400'} ${Math.round(px)}px ${FONT.serif}`;
 }
 
 export function textFont(px: number, weight = 500): string {

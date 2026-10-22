@@ -251,23 +251,105 @@ export function stemDirection(steps: number[], middleStep: number, voice = 0, mu
 
 /**
  * Przesunięcia nut w akordzie, które leżą o sekundę od sąsiada.
- * 0 = nuta przy laseczce, 1 = nuta po przeciwnej stronie laseczki.
+ * 0 = nuta po zwykłej stronie laseczki, 1 = po przeciwnej (laska w górę — w prawo, w dół — w lewo).
+ * Jak w sztychu: przy lasce w górę liczymy od dołu, przy lasce w dół — od góry.
  * Wynik zachowuje kolejność wejściową.
  */
-export function secondOffsets(steps: number[]): number[] {
+export function secondOffsets(steps: number[], up = true): number[] {
   const offsets = new Array<number>(steps.length).fill(0);
   if (steps.length < 2) return offsets;
-  const order = steps.map((_, i) => i).sort((a, b) => steps[a] - steps[b] || a - b);
+  const dir = up ? 1 : -1;
+  const order = steps.map((_, i) => i).sort((a, b) => dir * (steps[a] - steps[b]) || a - b);
   let previousStep = Number.NaN;
   let previousOffset = 0;
   for (const i of order) {
     const step = steps[i];
-    const second = Number.isFinite(previousStep) && Math.abs(step - previousStep - 1) < LAYOUT_EPS;
+    const second = Number.isFinite(previousStep) && Math.abs(Math.abs(step - previousStep) - 1) < LAYOUT_EPS;
     offsets[i] = second ? (previousOffset === 0 ? 1 : 0) : 0;
     previousStep = step;
     previousOffset = offsets[i];
   }
   return offsets;
+}
+
+/**
+ * Kolumny znaków chromatycznych w akordzie (0 = najbliżej główek). Od najwyższego dźwięku:
+ * znak idzie do pierwszej kolumny, w której sąsiedzi są co najmniej o sekstę dalej.
+ */
+export function accidentalColumns(steps: number[]): number[] {
+  const out = new Array<number>(steps.length).fill(0);
+  const columns: number[][] = [];
+  const order = steps.map((_, i) => i).sort((a, b) => steps[b] - steps[a] || a - b);
+  for (const i of order) {
+    let c = columns.findIndex((col) => col.every((s) => Math.abs(s - steps[i]) >= 6));
+    if (c < 0) {
+      c = columns.length;
+      columns.push([]);
+    }
+    columns[c].push(steps[i]);
+    out[i] = c;
+  }
+  return out;
+}
+
+export interface SpacingColumn {
+  beat: number;
+  /** Miejsce potrzebne na lewo i na prawo od punktu nuty (w odstępach pięciolinii). */
+  left: number;
+  right: number;
+}
+
+export interface SpacingMap {
+  beats: number[];
+  xs: number[];
+  /** Odstępy na ćwierćnutę poza mapą (przed pierwszą i za ostatnią kolumną). */
+  ppb: number;
+}
+
+/**
+ * Odstępy proporcjonalne do czasu, rozciągnięte tam, gdzie symbole by się zderzyły
+ * (znaki chromatyczne, kreski taktowe, sekundy, kropki). Przesuwanie po takiej mapie
+ * zostaje ciągłe — zmienia się tylko lokalnie prędkość.
+ */
+export function spacingMap(columns: SpacingColumn[], ppb: number, pad = 0.4): SpacingMap {
+  const sorted = [...columns].sort((a, b) => a.beat - b.beat);
+  const merged: SpacingColumn[] = [];
+  for (const c of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && c.beat - last.beat < LAYOUT_EPS) {
+      last.left = Math.max(last.left, c.left);
+      last.right = Math.max(last.right, c.right);
+    } else merged.push({ ...c });
+  }
+  const beats: number[] = [];
+  const xs: number[] = [];
+  merged.forEach((c, i) => {
+    beats.push(c.beat);
+    if (i === 0) xs.push(0);
+    else {
+      const prev = merged[i - 1];
+      xs.push(xs[i - 1] + Math.max(ppb * (c.beat - prev.beat), prev.right + c.left + pad));
+    }
+  });
+  return { beats, xs, ppb };
+}
+
+/** Położenie uderzenia na mapie odstępów (interpolacja liniowa między kolumnami). */
+export function xAt(map: SpacingMap, beat: number): number {
+  const { beats, xs, ppb } = map;
+  const n = beats.length;
+  if (!n) return beat * ppb;
+  if (beat <= beats[0]) return xs[0] + (beat - beats[0]) * ppb;
+  if (beat >= beats[n - 1]) return xs[n - 1] + (beat - beats[n - 1]) * ppb;
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (beats[mid] <= beat) lo = mid;
+    else hi = mid;
+  }
+  const t = (beat - beats[lo]) / (beats[hi] - beats[lo]);
+  return xs[lo] + t * (xs[hi] - xs[lo]);
 }
 
 export interface RestOptions {

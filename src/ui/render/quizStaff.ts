@@ -1,6 +1,6 @@
 import type { QuizClef, QuizNote } from '../../games/noteQuiz';
 import { alpha, PAL, pixelFont } from '../theme';
-import { drawAccidental } from './staff';
+import { bassClef, drawAccidental, drawWholeNote, trebleClef } from './staff';
 
 export interface QuizStaffFrame {
   w: number;
@@ -14,71 +14,6 @@ export interface QuizStaffFrame {
 /** Położenie nuty na pięciolinii: dolna linia = 30 (wiolinowy) / 18 (basowy). */
 function staffBase(clef: QuizClef): number {
   return clef === 'treble' ? 30 : 18;
-}
-
-function spline(ctx: CanvasRenderingContext2D, pts: [number, number][]): void {
-  ctx.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[i - 1] ?? pts[i];
-    const p1 = pts[i];
-    const p2 = pts[i + 1];
-    const p3 = pts[i + 2] ?? p2;
-    ctx.bezierCurveTo(
-      p1[0] + (p2[0] - p0[0]) / 6,
-      p1[1] + (p2[1] - p0[1]) / 6,
-      p2[0] - (p3[0] - p1[0]) / 6,
-      p2[1] - (p3[1] - p1[1]) / 6,
-      p2[0],
-      p2[1],
-    );
-  }
-}
-
-/**
- * Klucze tuszem. `staff.ts` rysuje swoje klucze starym jasnym kolorem, więc
- * quiz ma lokalne wersje tych samych kształtów w palecie „papier i tusz”.
- */
-function trebleClefInk(ctx: CanvasRenderingContext2D, cx: number, gy: number, u: number): void {
-  const P = (x: number, y: number): [number, number] => [cx + x * u, gy + y * u];
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = PAL.ink;
-  ctx.fillStyle = PAL.ink;
-  ctx.lineWidth = u * 0.2;
-  ctx.beginPath();
-  spline(ctx, [
-    P(0.2, 0.05), P(-0.25, -0.45), P(0.2, -1.0), P(0.85, -0.35), P(0.45, 0.85), P(-0.45, 0.95),
-    P(-1.0, 0.0), P(-0.5, -1.45), P(0.45, -2.6), P(0.65, -3.85), P(0.25, -4.55), P(-0.12, -3.85),
-    P(-0.02, -1.6), P(0.18, 0.6), P(0.28, 2.1), P(0.0, 2.75), P(-0.5, 2.55),
-  ]);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(cx - 0.42 * u, gy + 2.25 * u, u * 0.36, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
-function bassClefInk(ctx: CanvasRenderingContext2D, cx: number, fy: number, u: number): void {
-  const P = (x: number, y: number): [number, number] => [cx + x * u, fy + y * u];
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = PAL.ink;
-  ctx.fillStyle = PAL.ink;
-  ctx.lineWidth = u * 0.24;
-  ctx.beginPath();
-  ctx.arc(cx - 0.45 * u, fy + 0.05 * u, u * 0.42, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  spline(ctx, [P(-0.75, -0.15), P(-0.35, -0.9), P(0.5, -1.0), P(1.15, -0.2), P(0.9, 1.0), P(-0.1, 2.0), P(-0.8, 2.5)]);
-  ctx.stroke();
-  for (const dy of [-0.5, 0.5]) {
-    ctx.beginPath();
-    ctx.arc(cx + 1.55 * u, fy + dy * u, u * 0.16, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
 }
 
 /**
@@ -113,8 +48,8 @@ export function drawQuizStaff(ctx: CanvasRenderingContext2D, f: QuizStaffFrame):
   }
 
   // klucz — wiolinowy na linii G, basowy na linii F
-  if (f.clef === 'treble') trebleClefInk(ctx, u * 2.5, bottom - u, u);
-  else bassClefInk(ctx, u * 2.3, bottom - 3 * u, u);
+  if (f.clef === 'treble') trebleClef(ctx, u * 2.5, bottom - u, u);
+  else bassClef(ctx, u * 2.3, bottom - 3 * u, u);
 
   const note = f.note;
   if (!note) return;
@@ -163,14 +98,7 @@ export function drawQuizStaff(ctx: CanvasRenderingContext2D, f: QuizStaffFrame):
   if (note.spelling.acc !== 0) drawAccidental(ctx, note.spelling.acc, x - 1.7 * u, y, u);
 
   // cała nuta (pusta)
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(-0.33);
-  ctx.lineWidth = Math.max(1.2, u * 0.2);
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 0.7 * u, 0.5 * u, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
+  drawWholeNote(ctx, x, y, u);
 
   // podpis pięciolinii — piksel, jak etykiety w reszcie aplikacji
   ctx.fillStyle = alpha(PAL.ink, 0.55);

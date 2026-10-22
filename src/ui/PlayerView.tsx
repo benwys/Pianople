@@ -16,7 +16,7 @@ import { Group, Mascot, Seg, Sheet, Stepper, Toggle, type Mood } from './kit';
 import { MicChip } from './MicChip';
 import { ResultsDetails } from './ResultsDetails';
 import { COLORS, drawPiano, hitTest, layoutKeys, type KeyLayout, type Target } from './render/piano';
-import { computeAccidentals, drawStaff } from './render/staff';
+import { computeAccidentals, drawStaff, staffClefs } from './render/staff';
 import { useAutoDiag } from './autoDiag';
 import { useWakeLock } from './hooks';
 import { toast } from './toast';
@@ -137,6 +137,7 @@ export function PlayerView(props: PlayerProps) {
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hudRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<ExerciseEngine | null>(null);
   const resultEngineRef = useRef<ExerciseEngine | null>(null);
   const phaseRef = useRef<Phase>('intro');
@@ -182,6 +183,7 @@ export function PlayerView(props: PlayerProps) {
   const hasR = song.hands.includes('R');
   const hasL = song.hands.includes('L');
   const range = useMemo(() => displayRange(song.range[0], song.range[1]), [song]);
+  const clefs = useMemo(() => staffClefs(song.hands, song.range), [song]);
   const accidentals = useMemo(() => computeAccidentals(song.notes, song.keySig, song.barLength, song.pickup), [song]);
   const minGap = useMemo(() => {
     let g = 4;
@@ -661,9 +663,12 @@ export function PlayerView(props: PlayerProps) {
         ctx.beginPath();
         ctx.rect(0, 0, w, kbTop);
         ctx.clip();
+        // pięciolinia zaczyna się pod paskiem postępu i licznikami (pas licznika jest zawsze zarezerwowany)
+        const hud = hudRef.current;
         drawStaff(ctx, {
           w,
           h: kbTop,
+          top: hud ? hud.offsetTop + hud.offsetHeight + 3 : 0,
           notes: drawSong.notes,
           hands: c.hands,
           marks,
@@ -675,8 +680,7 @@ export function PlayerView(props: PlayerProps) {
           pickup: drawSong.pickup,
           totalBeats: drawSong.totalBeats,
           accidentals,
-          treble: hasR || song.range[1] >= 60,
-          bass: hasL,
+          ...clefs,
           minGap,
           naming: s.naming,
           labels: c.labels,
@@ -726,7 +730,7 @@ export function PlayerView(props: PlayerProps) {
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [song, activeSong, range, accidentals, minGap, hasR, hasL, finish, stopToIntro, startPlay, endPractice]);
+  }, [song, activeSong, range, accidentals, clefs, minGap, finish, stopToIntro, startPlay, endPractice]);
 
   useEffect(
     () => () => {
@@ -865,44 +869,46 @@ export function PlayerView(props: PlayerProps) {
         <div className="pl-progress" aria-hidden="true">
           <i style={{ transform: `scaleX(${hud.progress})` }} />
         </div>
-        {playing && (
-          <div className="pl-hud">
-            {(session.fragment || session.active) && (
-              <span className="pl-pill">
-                <Icon name="loop" />
-                {session.fragment ? `Takty ${session.from}–${session.to}` : 'Cały utwór'}
-                {session.active ? ` · ${session.pass}.` : ''}
-              </span>
-            )}
-            {session.active && session.accel && (
-              <span className="pl-pill">
-                <Icon name="speed" /> {Math.round(session.tempo * 100)}%
-              </span>
-            )}
-            {cfg.mode === 'wait' ? (
-              <span className="pl-pill num">
-                {hud.hits}/{hud.total}
-              </span>
-            ) : (
-              <span className="pl-pill num">{Math.round(hud.accuracy * 100)}%</span>
-            )}
-            {hud.wrong > 0 && (
-              <span className="pl-pill bad" key={`w${hud.wrong}`}>
-                <Icon name="close" /> {hud.wrong}
-              </span>
-            )}
-            {hud.streak >= 5 && (
-              <span className="pl-pill ok">
-                <Icon name="flame" /> {hud.streak}
-              </span>
-            )}
-            {session.active && (
-              <button className="btn sm pl-endloop" onClick={endPractice}>
-                Zakończ pętlę
-              </button>
-            )}
-          </div>
-        )}
+        <div className="pl-hud" ref={hudRef}>
+          {playing && (
+            <>
+              {(session.fragment || session.active) && (
+                <span className="pl-pill">
+                  <Icon name="loop" />
+                  {session.fragment ? `Takty ${session.from}–${session.to}` : 'Cały utwór'}
+                  {session.active ? ` · ${session.pass}.` : ''}
+                </span>
+              )}
+              {session.active && session.accel && (
+                <span className="pl-pill">
+                  <Icon name="speed" /> {Math.round(session.tempo * 100)}%
+                </span>
+              )}
+              {cfg.mode === 'wait' ? (
+                <span className="pl-pill num">
+                  {hud.hits}/{hud.total}
+                </span>
+              ) : (
+                <span className="pl-pill num">{Math.round(hud.accuracy * 100)}%</span>
+              )}
+              {hud.wrong > 0 && (
+                <span className="pl-pill bad" key={`w${hud.wrong}`}>
+                  <Icon name="close" /> {hud.wrong}
+                </span>
+              )}
+              {hud.streak >= 5 && (
+                <span className="pl-pill ok">
+                  <Icon name="flame" /> {hud.streak}
+                </span>
+              )}
+              {session.active && (
+                <button className="btn sm pl-endloop" onClick={endPractice}>
+                  Zakończ pętlę
+                </button>
+              )}
+            </>
+          )}
+        </div>
         {passMsg && (
           <div className="pl-pass" key={passMsg} role="status">
             {passMsg}
