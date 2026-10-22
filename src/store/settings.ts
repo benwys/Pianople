@@ -20,6 +20,8 @@ export interface Settings {
   seenVersion?: string;
   /** Czas ostatniego eksportu kopii zapasowej (epoch ms). */
   lastBackupAt?: number;
+  /** Automatyczne nagrania diagnostyczne ćwiczeń (src/ui/autoDiag.ts). */
+  autoDiag: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -36,6 +38,7 @@ export const DEFAULT_SETTINGS: Settings = {
   micWanted: true,
   onboarded: false,
   dailyGoalMin: 10,
+  autoDiag: true,
 };
 
 export const settingsStore = persistentStore<Settings>('pianople.settings.v1', DEFAULT_SETTINGS);

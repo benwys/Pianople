@@ -10,6 +10,7 @@ import { resetProgress } from '../../store/progress';
 import { settingsStore, type Settings } from '../../store/settings';
 import { formatBytes, storageInfo, type StorageInfo } from '../../store/storage';
 import { useStore } from '../../store/store';
+import { AUTO_DIAG_AVAILABLE } from '../autoDiag';
 import { openDiagnostics } from '../DiagHost';
 import { Icon, type IconName } from '../Icons';
 import { Group, Knob, Mascot, Seg, Sheet, Stepper, Switch, Tabs, Toggle, TopBar } from '../kit';
@@ -42,6 +43,7 @@ const KEY_ROWS: { label: string; keys: string[]; black: number[] }[] = [
 
 export function SettingsScreen() {
   const s = useStore(settingsStore);
+  const autoDiag = AUTO_DIAG_AVAILABLE && s.autoDiag;
   const mic = useMicState();
   const [demo, setDemo] = useState(audio.loopback);
   const [tab, setTab] = useState<TabId>('mikrofon');
@@ -123,7 +125,10 @@ export function SettingsScreen() {
 
               <MicTest naming={s.naming} />
 
-              <p className="se-hint se-wide">Wskaźnik pokazuje poziom z ostatniej chwili. Dźwięk jest analizowany lokalnie; wysyłasz go tylko sam, jako nagranie diagnostyczne.</p>
+              <p className="se-hint se-wide">
+                Wskaźnik pokazuje poziom z ostatniej chwili. Dźwięk jest analizowany lokalnie;{' '}
+                {autoDiag ? 'nagrania ćwiczeń trafiają na serwer aplikacji, dopóki włączone jest „Nagrywaj ćwiczenia”.' : 'wysyłasz go tylko sam, jako nagranie diagnostyczne.'}
+              </p>
 
               <div className="row se-cal-row enter" style={{ ['--i' as string]: 2 }}>
                 <button className="btn primary se-cal" onClick={() => go('/kalibracja')}>
@@ -133,6 +138,16 @@ export function SettingsScreen() {
                   <span className="led rec" aria-hidden="true" /> Diagnostyka
                 </button>
               </div>
+
+              {AUTO_DIAG_AVAILABLE && (
+                <div className="set-row enter" style={{ ['--i' as string]: 3 }}>
+                  <div className="lbl">
+                    <span>Nagrywaj ćwiczenia</span>
+                    <small className="se-desc">Każde ćwiczenie z mikrofonem wysyła się samo jako nagranie diagnostyczne</small>
+                  </div>
+                  <Switch on={s.autoDiag} onChange={(v) => set({ autoDiag: v })} label="Nagrywaj ćwiczenia" />
+                </div>
+              )}
             </Group>
 
             <Group label="Strojenie" className="se-group se-tuning-group">
@@ -343,7 +358,7 @@ export function SettingsScreen() {
             <Group label="Prywatność i instalacja" className="se-group se-privacy-group">
               <div className="well se-privacy">
                 <p className="se-privacy-text">
-                  Wszystko zostaje na tym urządzeniu. Dźwięk z mikrofonu jest analizowany lokalnie i nie jest wysyłany, chyba że sam wyślesz nagranie diagnostyczne. Aplikację możesz
+                  Wszystko zostaje na tym urządzeniu. Dźwięk z mikrofonu jest analizowany lokalnie i nie jest wysyłany, {autoDiag ? 'poza nagraniami ćwiczeń (Mikrofon → „Nagrywaj ćwiczenia”).' : 'chyba że sam wyślesz nagranie diagnostyczne.'} Aplikację możesz
                   zainstalować z menu przeglądarki („Dodaj do ekranu głównego”) i używać offline.
                 </p>
                 <p className="se-privacy-text se-privacy-more se-wide">

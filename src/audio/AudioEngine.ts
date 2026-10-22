@@ -43,6 +43,8 @@ class AudioEngine {
   /** Początek nagrania diagnostycznego (zegar AudioContext). */
   diagStartedAt = 0;
   diagMaxSeconds = 120;
+  /** Nagranie zaczęte automatycznie przy ćwiczeniu (src/ui/autoDiag.ts) — wysyła się samo. */
+  diagAuto = false;
   /** Dziennik stanu mikrofonu i kontekstu (ostatnie wpisy). */
   readonly health: DiagMark[] = [];
   private worker: Worker | null = null;
@@ -480,7 +482,7 @@ class AudioEngine {
   /* ───────── nagranie diagnostyczne ───────── */
 
   /** Zaczyna nagranie (wymaga prawdziwego mikrofonu). `context` — dodatkowe dane do pliku (np. ustawienia). */
-  startDiagnostics(maxSeconds = 120, context: Record<string, unknown> = {}): boolean {
+  startDiagnostics(maxSeconds = 120, context: Record<string, unknown> = {}, auto = false): boolean {
     if (this.micState !== 'on' || this.loopback || !this.worker) return false;
     this.pendingCapture = null;
     this.discardNext = false;
@@ -490,6 +492,7 @@ class AudioEngine {
     this.diagMarks = [];
     this.diagStartedAt = this.now();
     this.diagMaxSeconds = maxSeconds;
+    this.diagAuto = auto;
     this.diagContext = {
       ...context,
       startedAt: new Date().toISOString(),
@@ -503,7 +506,7 @@ class AudioEngine {
     };
     this.post({ type: 'diag-start', maxSeconds });
     this.diagState = 'recording';
-    this.mark('diag', { event: 'start', maxSeconds });
+    this.mark('diag', { event: 'start', maxSeconds, ...(auto ? { auto } : {}) });
     this.notify();
     return true;
   }

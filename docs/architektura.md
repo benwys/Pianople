@@ -30,7 +30,7 @@ AudioWorklet  src/audio/mic-processor.js — paczki 512 próbek {samples, time},
 Web Worker  src/audio/detector.worker.ts
    ├── PitchDetector (src/audio/PitchDetector.ts): dwa okna widma (≈85/170 ms), sumowanie harmonicznych
    │     z modelem nieharmoniczności, śledzenie onset/offset; progi niższe dla dźwięków z `expected`/`strikes`
-   └── DiagRecorder (src/audio/diag.ts) — na żądanie: WAV z blokiem „pnpl”
+   └── DiagRecorder (src/audio/diag.ts) — na żądanie albo samo przy ćwiczeniu (src/ui/autoDiag.ts): WAV z blokiem „pnpl”
    │ FromWorker: `frame` (co ~30 ms i przy każdym zdarzeniu), `ready`, `error`, `diag`
    ▼
 AudioEngine  src/audio/AudioEngine.ts — stan mikrofonu, strażnik napływu ramek (STALL_MS 2500),
