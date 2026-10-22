@@ -41,8 +41,8 @@ Rastry: `var(--dots)` (kropki 1 px co 2 px, „cień” jak na grafice pikselowe
 
 | zmienna | krój | do czego |
 |---|---|---|
-| `--f-pixel` | Tiny5 | tytuły, etykiety (WERSALIKI), przyciski, liczby, znaczniki |
-| `--f-text` | Sometype Mono | opisy, akapity, podpowiedzi |
+| `--f-pixel` | Tiny5 | tytuły pasków, etykiety (WERSALIKI), znaczniki |
+| `--f-text` | Sometype Mono (400 i 600) | opisy, akapity, podpowiedzi; **600** w przyciskach, przełącznikach i nagłówkach Startu |
 | `--f-lcd` | Doto | duże cyfry na wyświetlaczu `.lcd` (oszczędnie) |
 
 Skala (rem): podpis 0,72–0,8 · mały tekst 0,82–0,88 · tekst 0,9–1 · przycisk 1–1,2 ·
@@ -53,8 +53,10 @@ Tiny5 ma jedną grubość — nie używaj `font-weight` dla `--f-pixel`. Długie
 ## Tusz, cienie, ruch
 
 - Ramka: `var(--bw) solid var(--ink)` (2 px telefon / 3 px laptop), narożniki `var(--r)` (2–3 px).
-- Twardy cień: `box-shadow: var(--sh) var(--sh) 0 var(--ink)`. Wciśnięcie: `transform: translate(var(--sh), var(--sh))` + cień 0 (przyciski z kitu robią to same).
-- Najazd (tylko `@media (hover: hover)`): uniesienie o 1–2 px i dłuższy cień.
+- Karty: twardy cień `box-shadow: var(--sh) var(--sh) 0 var(--ink)`; wciśnięcie klikalnej karty `translate(var(--sh), var(--sh))` + cień 0.
+- Kontrolki (`.btn`, `.icon-btn`, `.seg`, `.stepper`, `.mic-chip`) to klawisze: ramka `var(--bw-ctl)` (2 px), narożnik `var(--r-ctl)` (= `--r`, jak ramki),
+  przednia krawędź `0 var(--edge) 0` (tylko w dół) i jasny refleks u góry; wciśnięcie zjeżdża `translateY(var(--edge))`.
+- Najazd (tylko `@media (hover: hover)`): kontrolki rozjaśniają tło (`color-mix` z bielą), karty unoszą się o 1–2 px.
 - Krzywe: `var(--ease)` (wyjścia, przesunięcia), `var(--spring)` (wskaźniki, wyskakujące elementy).
 - Czasy: wciśnięcie 30–80 ms, przełączniki 160–260 ms, okna 340 ms, przejścia ekranów 300 ms (View Transitions, robi router).
 - Kaskada wejścia list: klasa `.enter` + `style={{ '--i': index }}`.
@@ -77,13 +79,13 @@ Tiny5 ma jedną grubość — nie używaj `font-weight` dla `--f-pixel`. Długie
 | komponent / klasa | użycie |
 |---|---|
 | `TopBar({ title, sub, onBack, children })` | pasek tytułowy z paskami „≡≡≡”; po prawej przyciski (`children`) |
-| `.btn` + `primary` / `dark` / `sea` / `leaf` / `danger` / `ghost` / `big` / `sm` | przyciski z twardym cieniem; `primary` = żółty, jeden na widok; `danger` = pomidor dla akcji nieodwracalnych |
+| `.btn` + `primary` / `dark` / `sea` / `leaf` / `danger` / `ghost` / `big` / `sm` | przyciski-klawisze; `primary` = żółty, jeden na widok; `ghost` = drugorzędny (jasna ramka, bez krawędzi); `danger` = pomidor dla akcji nieodwracalnych |
 | `.icon-btn` (+ `sm`, `on`) | kwadratowy przycisk z ikoną; `on` = odwrócony (tusz + żółta ikona) |
 | `Seg({ value, options, onChange, size, full, vertical })` | przełącznik segmentowy z przesuwanym wskaźnikiem (jak REG/DOT/TRIP) |
 | `Stepper({ label, value, min, max, step, onChange, format })` | wartość ▼ ▲, przytrzymanie powtarza |
 | `Toggle({ on, onChange, label })` | pole [X] z etykietą (wersaliki) |
-| `Switch({ on, onChange, label })` | suwak do wierszy ustawień |
-| `Knob({ value, min, max, step, onChange, label, format })` | pokrętło (przeciąganie w pionie, kółko, strzałki) |
+| `Switch({ on, onChange, label })` | suwak do wierszy ustawień: dioda + suwak z radełkiem w szczelinie; odsłonięta połowa pokazuje stan (zielone „I” / „0”) |
+| `Knob({ value, min, max, step, onChange, label, format })` | pokrętło: pierścień 15 diod (żółte do wartości), kołnierz z radełkiem obracający się z gałką, ciemna gałka z żółtą kreską; przeciąganie w pionie, kółko, strzałki |
 | `Tabs({ tabs, value, onChange })` + `.tab-panel` | zakładki-teczki nad panelem `.panel` |
 | `Pager` / `PagerNav` / `useFitGrid` / `chunk` | stronicowanie bez przewijania |
 | `Sheet({ title, onClose, children, fixed })` | okno z paskiem „[≡ TYTUŁ ≡] [X]”, Esc zamyka |
@@ -100,7 +102,7 @@ Tiny5 ma jedną grubość — nie używaj `font-weight` dla `--f-pixel`. Długie
 | `toast(text, ms?, mood?)` | komunikat na dole; `mood` dodaje Pino |
 | `WhatsNew` (`src/ui/WhatsNew.tsx`, `whatsNew.css`, prefiks `wn-`) | „Co nowego”: `Sheet fixed` raz po zmianie wersji — Pino w przerywanej ramce, siatka 2×3 kart (ikona, tytuł, jedna linijka; karta z trasą prowadzi do funkcji), „Gramy!” |
 | Krok po kroku (`src/ui/screens/PlanScreen.tsx`, `plan.css`, prefiks `kp-`) | mapa fraz (szerokość ∝ takty; opanowana `--leaf`, bieżąca `--pine`, powtórka raster `--checker`, reszta `--paper-dk`) i karty kroków w `Pager` |
-| Plan na dziś (`Home.tsx`, `home.css`) | rząd pod płytą „Kontynuuj”: Rozgrzewka, Powtórka, Gra — minuty albo „zrobione ✓” |
+| Start (`Home.tsx`, `home/`) | magnetofon — patrz „Start jako magnetofon” |
 | Nagranie diagnostyczne (`DiagHost.tsx`, `DiagnosticsSheet.tsx`, `diagnostics.css`) | pigułka REC i dioda `.led rec` w `MicChip` w trakcie nagrania; okno ładowane przez `import()` |
 | `data-fit="clip"` | celowe ucięcie zawartości (np. `.game-tags`, `Pager`) — `npm run smoke` nie liczy go jako błędu układu |
 
@@ -111,12 +113,18 @@ speed slow sparkle crown heart volume plug usb moon smile gift party label gamep
 file save undo search bulb metronome falling staff fullscreen triUp triDown triLeft triRight pineapple fork ear`).
 Nowe ikony dodaje się w `scripts/build-icons.mjs` (`node scripts/build-icons.mjs`).
 
-## Start jako urządzenie
+## Start jako magnetofon
 
-Ekran Start to przedni panel urządzenia: Pino mieszka w wyświetlaczu (ciemna ramka z diodą i nazwą,
-siatka pikseli LCD, odblask szybki, tekst wpisywany litera po literze z migającym kursorem), dzienny cel
-pokazuje wskaźnik wychyłowy (igła dochodzi do wartości z lekkim przestrzeleniem), seria i gwiazdki to liczniki
-mechaniczne z bębenkami, płyta „Kontynuuj” jest przykręcona śrubkami, a skróty mają przednią krawędź klawisza.
+Start to deck kasetowy (`src/ui/screens/home/`: `TapeHome.tsx`, `tape.css`, prefiks `tp-`). Nagłówek (`parts.tsx`,
+`shared.css`, prefiks `hm-`) ma powitanie, datę i liczby: seria, gwiazdki, łączny czas. Dane liczy `useHomeData()` (`data.ts`).
+
+- Kaseta z lekcją w kieszeni decku: naklejka w linie z paskiem „A · etap”, tytuł, nazwa etapu; w okienku dwie szpule —
+  taśma przechodzi z lewej na prawą wraz z postępem etapu, piasty powoli się kręcą. Kaseta skaluje się jednostkami `cqi`.
+- Licznik taśmy (bębenki) pokazuje dzisiejsze minuty, dioda REC świeci, gdy dziś było granie.
+- Klawisze decku: Ścieżka, Kontynuuj (żółty), Utwory.
+- Obok: naklejka z Pino (od 520 px wysokości), wskaźnik wychyłowy celu dnia i okładka kasety (J-card) z planem dnia jako
+  listą utworów A1–A3 (zrobione — przekreślone, ✓).
+
 Ananas występuje na Starcie tylko raz — logo i ikona aplikacji to pikselowe urządzenie z ekranem i klawiszami
 (`npm run icons` generuje ikony PNG/SVG i `src/ui/pixel/logo.ts` z jednego rysunku).
 
