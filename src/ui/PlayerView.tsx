@@ -45,6 +45,8 @@ export interface PlayerProps {
   lockRange?: boolean;
   /** Ile gwiazdek odblokowuje „Dalej” (domyślnie 1). */
   nextMinStars?: number;
+  /** Tryb „czekaj na mnie” też zalicza (krok planu ustala tryb sam); domyślnie zalicza tylko gra w tempie. */
+  waitCounts?: boolean;
   /** Dodatkowa treść w oknie startowym, pod wskazówkami. */
   introExtra?: ReactNode;
   /** Id wpisu w historii dla ćwiczenia w pętli (plan dnia). */
@@ -379,7 +381,8 @@ export function PlayerView(props: PlayerProps) {
     setResult(r);
     setLoopInfo(L.practiceRun && L.completed > 0 ? { passes: L.completed, best: L.best, tempo: L.tempo } : null);
     setPhase('done');
-    if (L.practiceRun) {
+    // „czekaj na mnie” to nauka nut — zalicza tylko gra w tempie, więc tu liczy się sam czas
+    if (L.practiceRun || (r.mode === 'wait' && !propsRef.current.waitCounts)) {
       if (!auto) recordPractice(r.seconds, propsRef.current.practiceId);
     } else if (!auto) {
       propsRef.current.onResult?.(r, cfgRef.current);
@@ -750,11 +753,16 @@ export function PlayerView(props: PlayerProps) {
     setCfg((c) => ({ ...c, ...patch }));
     if (patch.mode === 'wait' && practiceRef.current.accel) applyPractice({ accel: false });
   };
+  const playInTempo = () => {
+    const next: PlayConfig = { ...cfgRef.current, mode: 'tempo' };
+    cfgRef.current = next;
+    setCfg(next);
+    void startPlay();
+  };
   const editable = phase === 'intro' || phase === 'done' || phase === 'paused';
 
   const session = loopRef.current;
   const practiceDone = loopInfo !== null || (session.practiceRun && phase === 'done');
-  const canNext = !practiceDone && !!props.next && !!result && result.stars >= (props.nextMinStars ?? 1);
   const resultEngine = resultEngineRef.current;
   const auto = autoRef.current.on;
   const outcome: Outcome = auto
@@ -765,23 +773,29 @@ export function PlayerView(props: PlayerProps) {
         ? session.fragment
           ? 'fragment'
           : 'loop'
-        : result && result.stars >= 1
-          ? result.stars === 3
-            ? 'great'
-            : 'pass'
-          : 'fail';
+        : result?.mode === 'wait' && !props.waitCounts
+          ? 'learn'
+          : result && result.stars >= 1
+            ? result.stars === 3
+              ? 'great'
+              : 'pass'
+            : 'fail';
+  const counted = outcome === 'great' || outcome === 'pass' || outcome === 'fail';
+  const canNext = counted && !!props.next && !!result && result.stars >= (props.nextMinStars ?? 1);
   const doneText =
     outcome === 'demo' && result
       ? `Syntezator zagrał utwór, a detektor rozpoznał ${result.hits} z ${result.total} dźwięków. Pokaz nie zapisuje wyniku — teraz Twoja kolej!`
-      : outcome === 'loop'
-        ? loopInfo
-          ? 'Pętla zakończona. Widzisz ostatnie przejście — gwiazdki się nie zapisują, czas ćwiczeń tak.'
-          : 'Przerwana pętla nie zapisuje gwiazdek — liczy się czas ćwiczeń.'
-        : outcome === 'fragment'
-          ? 'Fragment nie zapisuje gwiazdek ani postępu utworu — liczy się czas ćwiczeń. Zagraj całość, gdy będziesz gotowy.'
-          : outcome === 'fail'
-            ? 'Do zaliczenia potrzeba co najmniej 70% skuteczności. Spróbuj wolniej albo w trybie „Czekaj na mnie”.'
-            : 'Ćwiczenie zaliczone. Idź dalej albo powtórz dla lepszego wyniku.';
+      : outcome === 'learn'
+        ? 'Nauka nut nie daje gwiazdek — zalicz ćwiczenie, grając w tempie. Liczy się rytm.'
+        : outcome === 'loop'
+          ? loopInfo
+            ? 'Pętla zakończona. Widzisz ostatnie przejście — gwiazdki się nie zapisują, czas ćwiczeń tak.'
+            : 'Przerwana pętla nie zapisuje gwiazdek — liczy się czas ćwiczeń.'
+          : outcome === 'fragment'
+            ? 'Fragment nie zapisuje gwiazdek ani postępu utworu — liczy się czas ćwiczeń. Zagraj całość, gdy będziesz gotowy.'
+            : outcome === 'fail'
+              ? 'Do zaliczenia potrzeba co najmniej 70% skuteczności. Zwolnij tempo albo przećwicz nuty w trybie „Czekaj na mnie”.'
+              : 'Ćwiczenie zaliczone. Idź dalej albo powtórz dla lepszego wyniku.';
   const playing = phase === 'play' || phase === 'paused';
 
   return (
@@ -902,7 +916,7 @@ export function PlayerView(props: PlayerProps) {
 
         {phase === 'paused' && (
           <Sheet title="Pauza" className="pl-sheet pl-pause" onClose={togglePause} dismissible={false} closeLabel="Wznów">
-            <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled locked={props.lockRange} />
+            <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled locked={props.lockRange} bpm={song.bpm} waitCounts={props.waitCounts} />
             {!props.lockRange && (practice.from !== session.from || practice.to !== session.to) && <p className="pl-note">Nowy fragment zadziała po „Od początku”.</p>}
             <div className="pl-actions">
               <button className="btn primary big" onClick={togglePause}>
@@ -940,7 +954,7 @@ export function PlayerView(props: PlayerProps) {
             </div>
             <div className="pl-intro-side">
               <Group label="Ustawienia" className="pl-setup">
-                <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled={!editable} locked={props.lockRange} />
+                <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled={!editable} locked={props.lockRange} bpm={song.bpm} waitCounts={props.waitCounts} />
               </Group>
               {!hasPedagogyHands && (
                 <p className="pl-note bad">{isFragment ? 'Ten fragment nie ma nut dla wybranej ręki.' : 'Ten utwór nie ma partii dla wybranej ręki.'}</p>
@@ -971,7 +985,7 @@ export function PlayerView(props: PlayerProps) {
           <Sheet className="pl-sheet pl-done" onClose={stopToIntro} dismissible={false}>
             <div className="pl-done-hero">
               <Mascot mood={DONE_MOOD[outcome]} className="pl-done-mascot" />
-              {!practiceDone && !auto && <Stars n={result.stars} pop />}
+              {counted && <Stars n={result.stars} pop />}
             </div>
             <div className="pl-done-main">
               <h2>{DONE_TITLE[outcome]}</h2>
@@ -1021,7 +1035,12 @@ export function PlayerView(props: PlayerProps) {
                     {props.next!.label} <Icon name="next" />
                   </button>
                 )}
-                <button className={`btn ${canNext ? '' : 'primary big'}`} onClick={() => void startPlay()}>
+                {outcome === 'learn' && (
+                  <button className="btn primary big" onClick={playInTempo}>
+                    <Icon name="metronome" /> Zagraj w tempie
+                  </button>
+                )}
+                <button className={`btn ${canNext || outcome === 'learn' ? '' : 'primary big'}`} onClick={() => void startPlay()}>
                   <Icon name="restart" /> Powtórz
                 </button>
                 <button className="btn ghost" onClick={stopToIntro}>
@@ -1036,18 +1055,19 @@ export function PlayerView(props: PlayerProps) {
   );
 }
 
-type Outcome = 'demo' | 'loop' | 'fragment' | 'great' | 'pass' | 'fail';
+type Outcome = 'demo' | 'loop' | 'fragment' | 'learn' | 'great' | 'pass' | 'fail';
 
 const DONE_TITLE: Record<Outcome, string> = {
   demo: 'Pokaz zakończony',
   loop: 'Koniec pętli',
   fragment: 'Fragment ukończony',
+  learn: 'Teraz w tempie!',
   great: 'Znakomicie!',
   pass: 'Brawo!',
   fail: 'Jeszcze raz?',
 };
 
-const DONE_MOOD: Record<Outcome, Mood> = { demo: 'wow', loop: 'idle', fragment: 'idle', great: 'happy', pass: 'wave', fail: 'sad' };
+const DONE_MOOD: Record<Outcome, Mood> = { demo: 'wow', loop: 'idle', fragment: 'idle', learn: 'wave', great: 'happy', pass: 'wave', fail: 'sad' };
 
 /** Liczba „nabijana” od zera przy pojawieniu się wyniku. */
 function CountUp({ value, ms = 650 }: { value: number; ms?: number }) {
@@ -1076,6 +1096,8 @@ function Options({
   hasL,
   disabled,
   locked,
+  bpm,
+  waitCounts,
 }: {
   cfg: PlayConfig;
   set: (p: Partial<PlayConfig>) => void;
@@ -1087,13 +1109,20 @@ function Options({
   disabled?: boolean;
   /** Krok planu — ręce, tryb i tempo ustala krok, bez wyboru taktów i pętli. */
   locked?: boolean;
+  /** Tempo utworu w BPM (przy 100%). */
+  bpm: number;
+  waitCounts?: boolean;
 }) {
   const whole = practice.from === bars.first && practice.to === bars.last;
   const [open, setOpen] = useState(!whole || practice.loop);
   const tempoMode = cfg.mode === 'tempo';
+  const closeFragment = () => {
+    setPractice({ from: bars.first, to: bars.last, loop: false });
+    setOpen(false);
+  };
   return (
     <div className="pl-opts">
-      <div className="pl-opt">
+      <div className="pl-opt pl-mode">
         <span className="label">Tryb</span>
         <Seg
           size="sm"
@@ -1102,31 +1131,46 @@ function Options({
           disabled={disabled || locked}
           onChange={(v) => set({ mode: v })}
           options={[
-            { v: 'wait', label: 'Czekaj na mnie', title: 'Nuty czekają, aż zagrasz' },
-            { v: 'tempo', label: 'W tempie', title: 'Gra z metronomem, liczy się rytm' },
+            { v: 'wait', label: 'Czekaj na mnie', title: 'Nuty czekają, aż zagrasz — nauka bez zaliczenia' },
+            { v: 'tempo', label: 'W tempie', title: 'Gra z metronomem, liczy się rytm — zalicza ćwiczenie' },
           ]}
         />
       </div>
+      {!locked && (
+        <p className={`pl-mode-hint ${tempoMode || waitCounts ? 'ok' : ''}`}>
+          {!whole || practice.loop
+            ? 'Fragment i pętla to trening — nie zaliczają ćwiczenia.'
+            : tempoMode
+              ? 'Z metronomem — zalicza od 70% skuteczności.'
+              : waitCounts
+                ? 'Nuty czekają, aż zagrasz.'
+                : 'Nauka nut bez rytmu — nie zalicza ćwiczenia.'}
+        </p>
+      )}
       {hasR && hasL && (
         <div className="pl-opt">
           <span className="label">Ręce</span>
           <Seg size="sm" label="Ręce" value={cfg.hands} disabled={disabled || locked} onChange={(v) => set({ hands: v })} options={HANDS.map((h) => ({ v: h.v, label: h.label }))} />
         </div>
       )}
-      <div className="pl-opt">
-        <span className="label">Tempo</span>
-        <Stepper
-          size="sm"
-          value={Math.round(cfg.tempo * 100)}
-          min={40}
-          max={120}
-          step={5}
-          disabled={disabled || locked}
-          format={(v) => `${v}%`}
-          onChange={(v) => set({ tempo: v / 100 })}
-          ariaLabel="Tempo w procentach"
-        />
-      </div>
+      {tempoMode && (
+        <div className="pl-opt">
+          <span className="label">
+            Tempo <small className="pl-bpm num">{Math.round(bpm * cfg.tempo)} BPM</small>
+          </span>
+          <Stepper
+            size="sm"
+            value={Math.round(cfg.tempo * 100)}
+            min={40}
+            max={120}
+            step={5}
+            disabled={disabled || locked}
+            format={(v) => `${v}%`}
+            onChange={(v) => set({ tempo: v / 100 })}
+            ariaLabel="Tempo w procentach"
+          />
+        </div>
+      )}
       {locked ? (
         <p className="pl-note">Ręce, tryb i tempo ustala krok planu.</p>
       ) : !open ? (
@@ -1160,20 +1204,16 @@ function Options({
                 onChange={(v) => setPractice(v < practice.from ? { from: v, to: v } : { to: v })}
                 ariaLabel="Ostatni takt fragmentu"
               />
-              <button className="btn sm ghost" onClick={() => setPractice({ from: bars.first, to: bars.last })} disabled={whole} title="Cały utwór">
-                Całość
+              <button className="icon-btn sm" onClick={closeFragment} aria-label="Cały utwór bez pętli" title="Cały utwór bez pętli">
+                <Icon name="close" />
               </button>
             </div>
           </div>
           <div className="pl-frag-toggles">
             <Toggle on={practice.loop} onChange={(v) => setPractice({ loop: v })} label="Pętla" title="Powtarzaj fragment w kółko" />
-            <Toggle
-              on={practice.accel}
-              onChange={(v) => setPractice({ accel: v })}
-              label="Przyspieszaj"
-              disabled={!tempoMode}
-              title={tempoMode ? 'Po przejściu z ≥90% tempo rośnie o 5 punktów' : 'Przyspieszanie działa w trybie „W tempie”'}
-            />
+            {tempoMode && (
+              <Toggle on={practice.accel} onChange={(v) => setPractice({ accel: v })} label="Przyspieszaj" title="Po przejściu z ≥90% tempo rośnie o 5 punktów" />
+            )}
           </div>
         </div>
       )}

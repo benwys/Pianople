@@ -243,6 +243,7 @@ function StepPlayer({ id, title, song, plan, n }: { id: string; title: string; s
         tips: ['Zaliczenie od 2 gwiazdek — wtedy przejdziesz do następnego kroku.'],
       }}
       lockRange
+      waitCounts
       nextMinStars={STEP_PASS_STARS}
       onResult={(r) => {
         recordStep(id, step.id, r);
