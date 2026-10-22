@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkChord, estimateA4, estimateLatency, median, percentile, recommendSensitivity } from '../src/audio/calibration';
+import { centsFrom, checkChord, estimateA4, estimateLatency, latencyFromClicks, median, percentile, recommendSensitivity } from '../src/audio/calibration';
 
 describe('percentile / median', () => {
   it('interpoluje wartości i obsługuje krańce zakresu', () => {
@@ -151,6 +151,44 @@ describe('estimateLatency', () => {
     });
     expect(result!.latencyMs).toBe(70);
     expect(result!.spreadMs).toBe(3);
+  });
+});
+
+describe('latencyFromClicks', () => {
+  it('bierze medianę usłyszanych kliknięć z dokładnością do milisekundy', () => {
+    const r = latencyFromClicks([0.0801, 0.0793, 0.0812, 0.0798, 0.0805, 0.0789, null, 0.0803]);
+    expect(r).not.toBeNull();
+    expect(r!.latencyMs).toBe(80);
+    expect(r!.pairs).toBe(7);
+    expect(r!.source).toBe('clicks');
+    expect(r!.spreadMs).toBeLessThan(2);
+  });
+
+  it('odrzuca pojedyncze odstające pomiary (uderzenie klawisza w oknie kliknięcia)', () => {
+    const r = latencyFromClicks([0.08, 0.081, 0.079, 0.08, 0.25, 0.082, 0.078]);
+    expect(r!.latencyMs).toBe(80);
+    expect(r!.pairs).toBe(6);
+  });
+
+  it('zwraca null, gdy mikrofon nie słyszy kliknięć albo pomiar jest niespójny', () => {
+    expect(latencyFromClicks([null, null, null, null, null, null, null, null])).toBeNull();
+    expect(latencyFromClicks([0.08, 0.08, 0.08, 0.08, null, null, null, null])).toBeNull();
+    expect(latencyFromClicks([0.05, 0.07, 0.09, 0.11, 0.13, 0.15, 0.06, 0.12])).toBeNull();
+  });
+
+  it('ogranicza wynik do 0–200 ms', () => {
+    expect(latencyFromClicks([0.25, 0.25, 0.25, 0.25, 0.25])!.latencyMs).toBe(200);
+  });
+});
+
+describe('centsFrom', () => {
+  it('liczy odchyłkę od dźwięku w danym stroju', () => {
+    expect(centsFrom(440, 69, 440)).toBeCloseTo(0, 10);
+    expect(centsFrom(261.6256, 60, 440)).toBeCloseTo(0, 3);
+    expect(centsFrom(440 * Math.pow(2, 30 / 1200), 69, 440)).toBeCloseTo(30, 6);
+    // pianino strojone do 432 Hz: C4 ok. −32 centy względem 440, 0 względem 432
+    expect(centsFrom(256.87, 60, 440)).toBeCloseTo(-31.8, 1);
+    expect(centsFrom(256.87, 60, 432)).toBeCloseTo(0, 1);
   });
 });
 

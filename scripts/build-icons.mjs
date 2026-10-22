@@ -79,6 +79,10 @@ const FROM_SET = {
   search: 'search',
   bulb: 'lightbulb',
   medal: 'membercard',
+  grid: 'grid-2x2-2',
+  list: 'bulletlist',
+  sort: 'sort-vertical',
+  filter: 'filter',
 };
 
 // ───────── własne ikony: prosty rasteryzator na siatce 24×24 ─────────

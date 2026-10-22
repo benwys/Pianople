@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { audio } from './audio/AudioEngine';
 import { compareVersions } from './data/changelog';
 import { go, useRoute } from './router';
 import { watchDayRollover } from './store/daily';
@@ -195,6 +196,24 @@ export function App() {
   const section = first === 'lekcja' ? 'sciezka' : first === 'utwor' ? 'biblioteka' : first === 'kalibracja' ? 'ustawienia' : first === 'cwiczenie' ? 'trening' : (first ?? '');
   const s = useStore(settingsStore);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const routeRef = useRef(first);
+  routeRef.current = first;
+
+  // Opóźnienie mikrofonu mierzy się samo na kliknięciach metronomu (mikrofon słyszy głośnik). Pewny pomiar, który
+  // różni się od ustawienia, poprawia kompensację; w kreatorze kalibracji decyduje kreator.
+  useEffect(
+    () =>
+      audio.onClickHeard(() => {
+        const m = audio.measuredLatency;
+        if (!m || m.pairs < 8 || routeRef.current === 'kalibracja') return;
+        const cur = settingsStore.get().latencyMs;
+        if (Math.abs(m.latencyMs - cur) < 20) return;
+        settingsStore.set({ latencyMs: m.latencyMs });
+        audio.configure({ latencyMs: m.latencyMs });
+        toast(`Opóźnienie mikrofonu: ${m.latencyMs} ms (było ${cur} ms) — zmierzone na kliknięciach metronomu.`, 6000);
+      }),
+    [],
+  );
 
   // Zapis się nie udał (pełna pamięć, tryb prywatny) — jedna rada na sesję, żeby nie zasypać toastami.
   useEffect(() => watchDayRollover(), []);

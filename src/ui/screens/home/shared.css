@@ -1,0 +1,243 @@
+/* Start — nagłówek z liczbami, licznik z bębenkami i wskaźnik wychyłowy. */
+.home-screen {
+  --screw: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Cpath fill='%23d6c7a6' d='M1 1h4v4H1z'/%3E%3Cpath fill='%232b1d14' d='M1 0h4v1H1zM0 1h1v4H0zM5 1h1v4H5zM1 5h4v1H1zM4 1h1v1H4zM3 2h1v1H3zM2 3h1v1H2zM1 4h1v1H1z'/%3E%3C/svg%3E");
+  --screw-s: 0.5rem;
+  --screw-o: 0.24rem;
+  --screws:
+    var(--screw) left var(--screw-o) top var(--screw-o) / var(--screw-s) no-repeat,
+    var(--screw) right var(--screw-o) top var(--screw-o) / var(--screw-s) no-repeat,
+    var(--screw) left var(--screw-o) bottom var(--screw-o) / var(--screw-s) no-repeat,
+    var(--screw) right var(--screw-o) bottom var(--screw-o) / var(--screw-s) no-repeat;
+  --hm-line: rgba(43, 29, 20, 0.2);
+}
+
+.home-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* ───────── nagłówek ───────── */
+.hm-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--ctl);
+}
+
+.hm-hello {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+
+.hm-hello h1 {
+  font-family: var(--f-text);
+  font-weight: 600;
+  font-size: 1.45rem;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+
+.hm-hello p {
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: 0.86rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hm-hello p::first-letter {
+  text-transform: uppercase;
+}
+
+.hm-stat {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  height: var(--ctl-sm);
+  padding: 0 0.7em;
+  border: var(--bw-ctl) solid var(--hm-line);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+  font-size: 0.86rem;
+  white-space: nowrap;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s;
+}
+
+.hm-stat svg {
+  width: 1.1em;
+  height: 1.1em;
+  color: var(--pine-dk);
+}
+
+.hm-stat b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.hm-stat-unit {
+  color: var(--ink-3);
+}
+
+@media (hover: hover) {
+  button.hm-stat:hover {
+    border-color: var(--ink);
+  }
+}
+
+button.hm-stat:active {
+  background: var(--paper-lo);
+}
+
+@media (max-height: 520px) {
+  .hm-hello p {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .hm-stat-unit {
+    display: none;
+  }
+}
+
+/* ───────── licznik z bębenkami ───────── */
+.odo {
+  display: inline-flex;
+  gap: 1px;
+  padding: 1px;
+  border-radius: var(--r);
+  background: var(--ink);
+}
+
+.odo-d {
+  position: relative;
+  display: block;
+  width: 0.8em;
+  height: 1.3em;
+  overflow: hidden;
+  background: var(--ink-2);
+}
+
+.odo-d::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0 20%, transparent 20% 80%, rgba(0, 0, 0, 0.42) 80%),
+    linear-gradient(180deg, transparent calc(50% - 0.5px), rgba(0, 0, 0, 0.3) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px));
+  pointer-events: none;
+}
+
+.odo-strip {
+  display: flex;
+  flex-direction: column;
+  transform: translateY(calc(var(--d) * -1.3em));
+  animation: odo-roll 0.9s var(--ease) calc(0.2s + var(--i) * 0.12s) both;
+}
+
+.odo-strip b {
+  height: 1.3em;
+  line-height: 1.3em;
+  text-align: center;
+  font-family: var(--f-pixel);
+  font-weight: 400;
+  color: var(--paper-hi);
+}
+
+/* ───────── wskaźnik wychyłowy ───────── */
+.meter {
+  width: 100%;
+}
+
+.meter-face {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--ivory);
+  box-shadow: inset 0 var(--bw) 0 rgba(43, 29, 20, 0.12);
+  overflow: hidden;
+}
+
+.meter-arc,
+.meter-zone {
+  fill: none;
+}
+
+.meter-arc {
+  stroke: var(--ink);
+  stroke-width: 1.2;
+}
+
+.meter-zone {
+  stroke: var(--leaf);
+  stroke-width: 6;
+}
+
+.meter-face line {
+  stroke: var(--ink);
+  stroke-width: 1.2;
+}
+
+.meter-face line.major {
+  stroke-width: 2.2;
+}
+
+.meter-face text {
+  font-family: var(--f-pixel);
+  font-size: 9px;
+  fill: var(--ink);
+  text-anchor: middle;
+}
+
+.meter-needle {
+  transform-box: view-box;
+  transform-origin: 80px 110px;
+  transform: rotate(var(--a));
+  animation: needle-in 1.3s var(--spring) 0.35s both;
+}
+
+.meter-face .meter-needle line {
+  stroke: var(--tomato);
+  stroke-width: 1.8;
+}
+
+.meter-plate {
+  fill: var(--ink);
+}
+
+.meter-face .meter-read {
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  fill: var(--pine);
+}
+
+/* ───────── ruch ───────── */
+@keyframes odo-roll {
+  from {
+    transform: translateY(0);
+  }
+}
+
+@keyframes needle-in {
+  from {
+    transform: rotate(-36deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .odo-strip,
+  .meter-needle {
+    animation: none !important;
+  }
+}

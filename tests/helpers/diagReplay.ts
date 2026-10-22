@@ -60,15 +60,17 @@ export interface Replay {
   events: (DetectorEvent & { frame: number })[];
   frames: { t: number; f: DetectorFrame }[];
   engines: { run: Run; engine: ExerciseEngine; wrong: { midi: number; time: number; why?: string }[] }[];
+  /** Kliknięcia metronomu zmierzone przez detektor: zaplanowany czas (zegar AudioContext) i opóźnienie (s). */
+  clicks: { when: number; delay: number | null }[];
 }
 
 /**
  * Przepuszcza próbki przez detektor paczkami jak worker. `loop` — podpowiedzi z silnika ćwiczeń (jak aplikacja),
- * inaczej dokładnie te zapisane na żywo.
+ * inaczej dokładnie te zapisane na żywo. Kliknięcia metronomu dostaje jak w aplikacji (`noClicks` — bez nich).
  */
-export function replay(meta: DiagMeta, samples: Float32Array, loop: boolean, tuning?: Partial<Tuning>): Replay {
+export function replay(meta: DiagMeta, samples: Float32Array, loop: boolean, tuning?: Partial<Tuning>, noClicks = false): Replay {
   const sr = meta.sampleRate;
-  const out: Replay = { events: [], frames: [], engines: [] };
+  const out: Replay = { events: [], frames: [], engines: [], clicks: [] };
   const allRuns = runs(meta, Infinity);
   let det: PitchDetector | null = null;
   let latency = meta.init.latency;
@@ -81,21 +83,31 @@ export function replay(meta: DiagMeta, samples: Float32Array, loop: boolean, tun
   let active: Replay['engines'][number] | null = null;
   let runIdx = 0;
   let pauseIdx = 0;
+  // kliknięcia metronomu trafiają do workera w chwili zaplanowania (wpis z wątku głównego)
+  const clicks = meta.marks.filter((m) => m.kind === 'synth' && m.data?.kind === 'click');
+  let ki = 0;
   const step = 512;
   for (let s = 0; s < samples.length; s += step) {
     while (ri < resets.length && resets[ri].sample <= s) {
       const init = resets[ri++].init;
-      det = new PitchDetector({ sampleRate: sr, a4: init.a4, sensitivity: init.sensitivity, debug: true, tuning });
+      det = new PitchDetector({ sampleRate: sr, a4: init.a4, sensitivity: init.sensitivity, debug: true, tuning, clickDelay: init.latency });
       latency = init.latency;
     }
     while (ci < meta.configs.length && meta.configs[ci].sample <= s) {
       const c = meta.configs[ci++];
       if (c.a4 !== undefined) det!.setA4(c.a4);
       if (c.sensitivity !== undefined) det!.setSensitivity(c.sensitivity);
-      if (c.latency !== undefined) latency = c.latency;
+      if (c.latency !== undefined) {
+        latency = c.latency;
+        det!.setClickDelay(c.latency);
+      }
     }
     while (bi < meta.bases.length && meta.bases[bi].sample <= s) base = meta.bases[bi++].base;
     const now = base + (s + step) / sr;
+    while (ki < clicks.length && clicks[ki].t <= now) {
+      const d = clicks[ki++].data!;
+      if (!noClicks) det!.addClick(Number(d.when) - base, Number(d.freq ?? (d.accent ? 1760 : 1175)));
+    }
     if (loop) {
       while (runIdx < allRuns.length && allRuns[runIdx].mark.t <= now) {
         const run = allRuns[runIdx++];
@@ -122,6 +134,7 @@ export function replay(meta: DiagMeta, samples: Float32Array, loop: boolean, tun
       }
     }
     const frames = det!.process(samples.subarray(s, Math.min(samples.length, s + step)));
+    for (const c of det!.takeClicks()) out.clicks.push({ when: c.at + base, delay: c.delay });
     const shift = base - latency;
     for (const f of frames) {
       const t = f.time + shift;

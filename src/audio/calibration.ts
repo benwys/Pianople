@@ -30,12 +30,14 @@ export interface LatencyInput {
 }
 
 export interface LatencyEstimate {
-  /** Rekomendowane opóźnienie, wielokrotność 10 ms, 0…200. */
+  /** Rekomendowane opóźnienie, 0…200 ms (z gry — wielokrotność 10 ms, z kliknięć — co do milisekundy). */
   latencyMs: number;
-  /** Liczba par po odrzuceniu odstających. */
+  /** Liczba par (albo usłyszanych kliknięć) po odrzuceniu odstających. */
   pairs: number;
   /** Odporny rozrzut (1,4826 · MAD) w milisekundach. */
   spreadMs: number;
+  /** Skąd pomiar: mikrofon usłyszał kliknięcia albo gracz grał razem z nimi. */
+  source: 'clicks' | 'playing';
 }
 
 export interface ChordCheck {
@@ -90,9 +92,14 @@ export function recommendSensitivity(input: SensitivityInput): number {
   return clamp(Math.round(next * 20) / 20, 0.2, 0.9);
 }
 
+/** Odchyłka częstotliwości `freq` od dźwięku `midi` w stroju `a4` (centy). */
+export function centsFrom(freq: number, midi: number, a4: number): number {
+  return 1200 * Math.log2(freq / (a4 * Math.pow(2, (midi - 69) / 12)));
+}
+
 /**
- * A4 z próbek centów względem bieżącego stroju. Ten sam filtr co w Ustawieniach:
- * pojedynczy dźwięk, |cents| < 60. Poniżej 15 próbek wynik jest zbyt niepewny.
+ * A4 z próbek centów — odchyłek granych dźwięków od ich wysokości w bieżącym stroju (kreator zbiera je względem
+ * dźwięku, który ma zabrzmieć, |cents| < 70). Poniżej 15 próbek wynik jest zbyt niepewny.
  */
 export function estimateA4(centsSamples: number[], currentA4: number): number | null {
   const samples = centsSamples.filter((v) => Number.isFinite(v));
@@ -149,6 +156,30 @@ export function estimateLatency(input: LatencyInput): LatencyEstimate | null {
     latencyMs,
     pairs: kept.length,
     spreadMs: Math.round(madKept * 1.4826 * 1000 * 10) / 10,
+    source: 'playing',
+  };
+}
+
+/**
+ * Opóźnienie z kliknięć metronomu usłyszanych przez mikrofon. Detektor mierzy, po jakim czasie od zaplanowania
+ * kliknięcie z głośnika dociera do mikrofonu — to dokładnie przesunięcie, które trzeba odjąć od czasów dźwięków
+ * (opóźnienie wyjścia + wejścia), bez zgadywania, jak równo gra uczeń. Wymaga co najmniej 5 usłyszanych kliknięć
+ * zgodnych co do kilku milisekund; null — mikrofon ich nie słyszy (słuchawki, cichy głośnik) albo pomiar jest niespójny.
+ */
+export function latencyFromClicks(delays: (number | null)[]): LatencyEstimate | null {
+  const heard = delays.filter((d): d is number => d !== null && Number.isFinite(d));
+  if (heard.length < 5) return null;
+  const center = median(heard);
+  const kept = heard.filter((d) => Math.abs(d - center) <= 0.015);
+  if (kept.length < 5 || kept.length < heard.length * 0.6) return null;
+  const c = median(kept);
+  const mad = median(kept.map((d) => Math.abs(d - c)));
+  if (mad > 0.006) return null;
+  return {
+    latencyMs: clamp(Math.round(c * 1000), 0, 200),
+    pairs: kept.length,
+    spreadMs: Math.round(mad * 1.4826 * 1000 * 10) / 10,
+    source: 'clicks',
   };
 }
 

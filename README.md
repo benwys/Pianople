@@ -129,9 +129,12 @@ i działa dla nich dodatkowy, odporny na szum detektor uderzeń (pasma 1/3 oktaw
 dźwięków nie są brane za nowe uderzenia. Silnik ćwiczeń nie liczy jako błąd zdarzeń, które tłumaczą same nuty (drugie
 wykrycie brzmiącej nuty, alikwot trafionego basu), a w trybie „czekaj na mnie” dźwięk spokrewniony z oczekiwaną nutą
 (oktawa, alikwot) chwilę czeka na potwierdzenie — dzięki temu silne alikwoty basu pianina cyfrowego nie zapalają
-klawiszy i nie są błędami. Kreator kalibracji (Ustawienia →
-Mikrofon) mierzy szum tła, strój pianina, rozpoznawanie akordu i opóźnienie (granie razem z kliknięciami metronomu)
-i proponuje czułość, A4 i kompensację opóźnienia.
+klawiszy i nie są błędami. Każdy dźwięk dostaje czas własnego uderzenia (transjent, po którym wzrosły jego alikwoty),
+a nie ostatniego transjentu w ogóle. Detektor wie też, kiedy aplikacja klika metronomem: mikrofon telefonu słyszy
+głośnik, więc kliknięcie nie jest uderzeniem, jego alikwoty (1175 Hz to 3. alikwot G4) nie są dźwiękami, a przy okazji
+mierzy opóźnienie głośnik → mikrofon — pewny pomiar sam poprawia kompensację opóźnienia. Kreator kalibracji
+(Ustawienia → Mikrofon) mierzy szum tła, strój pianina, rozpoznawanie akordu i opóźnienie (mikrofon słucha kliknięć;
+gdy ich nie słychać, np. na słuchawkach — granie razem z nimi) i proponuje czułość, A4 i kompensację opóźnienia.
 
 Mikrofonu pilnuje `src/audio/AudioEngine.ts`: gdy system wstrzyma dźwięk (blokada ekranu, połączenie, inna aplikacja)
 albo strumień przestanie płynąć, aplikacja sama odtwarza mikrofon i kontekst audio, a gdy iOS wymaga gestu — prosi
@@ -269,8 +272,8 @@ node scripts/ly2pianople.mjs utwor.ly --var upper
 - Postępy, ustawienia i zaimportowane utwory są zapisywane lokalnie w przeglądarce (localStorage); przeniesienie
   na inne urządzenie — przez pełną kopię zapasową na ekranie Statystyki. Safari może usunąć dane strony po 7 dniach
   bez otwierania, chyba że aplikacja jest na ekranie początkowym — stan pamięci trwałej pokazują Ustawienia → Postępy.
-- Kalibracja opóźnienia mierzy granie razem z kliknięciami metronomu z głośnika telefonu; na części telefonów kliknięcia
-  mogą być słyszane przez mikrofon — wtedy lepiej grać na słuchawkach albo zostawić wartość domyślną.
+- Opóźnienie mierzy się samo tylko wtedy, gdy mikrofon słyszy metronom z głośnika; przy metronomie w słuchawkach
+  zostaje wartość z kalibracji (granie razem z kliknięciami) albo domyślna.
 
 ## Dokumentacja
 

@@ -2,14 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { defaultSpelling } from '../src/music/theory';
 import type { Hand, NoteEvent } from '../src/music/types';
 import {
+  accidentalColumns,
   barSpans,
   beamGroups,
   beatGroupLength,
   restsFor,
   secondOffsets,
+  spacingMap,
   splitIntoSymbols,
   stemDirection,
   tripletGroups,
+  xAt,
 } from '../src/ui/render/staffLayout';
 
 let nextId = 1;
@@ -226,6 +229,44 @@ describe('kierunek laseczki i sekundy', () => {
     expect(secondOffsets([31, 30])).toEqual([1, 0]);
     expect(secondOffsets([30, 31, 32])).toEqual([0, 1, 0]);
     expect(secondOffsets([30, 32])).toEqual([0, 0]);
+  });
+
+  it('przy lasce w dół przesuwa w lewo niższą nutę sekundy (liczy od góry)', () => {
+    expect(secondOffsets([30, 31], false)).toEqual([1, 0]);
+    expect(secondOffsets([30, 31, 32], false)).toEqual([0, 1, 0]);
+    expect(secondOffsets([29, 30, 31, 32], false)).toEqual([1, 0, 1, 0]);
+  });
+});
+
+describe('znaki chromatyczne w akordzie', () => {
+  it('znaki co najmniej o septymę dzielą kolumnę', () => {
+    expect(accidentalColumns([30, 37])).toEqual([0, 0]);
+  });
+
+  it('bliższe znaki idą do kolejnych kolumn, od najwyższego', () => {
+    expect(accidentalColumns([30, 32, 34])).toEqual([2, 1, 0]);
+    expect(accidentalColumns([30, 34, 37])).toEqual([0, 1, 0]);
+  });
+});
+
+describe('mapa odstępów', () => {
+  it('bez kolizji odstępy są proporcjonalne do czasu', () => {
+    const map = spacingMap([{ beat: 0, left: 0.7, right: 0.7 }, { beat: 1, left: 0.7, right: 0.7 }, { beat: 3, left: 0.7, right: 0.7 }], 4);
+    expect(map.xs).toEqual([0, 4, 12]);
+    expect(xAt(map, 2)).toBeCloseTo(8);
+  });
+
+  it('rozsuwa kolumny, gdy symbole by się zderzyły', () => {
+    const map = spacingMap([{ beat: 0, left: 0.7, right: 0.7 }, { beat: 0.25, left: 3, right: 0.7 }], 4);
+    expect(map.xs[1]).toBeCloseTo(0.7 + 3 + 0.4);
+  });
+
+  it('łączy kolumny w tym samym miejscu i ekstrapoluje poza mapą', () => {
+    const map = spacingMap([{ beat: 1, left: 0.5, right: 0.5 }, { beat: 1, left: 2, right: 1 }, { beat: 0, left: 0, right: 0 }], 3);
+    expect(map.beats).toEqual([0, 1]);
+    expect(map.xs[1]).toBeCloseTo(3);
+    expect(xAt(map, -1)).toBeCloseTo(-3);
+    expect(xAt(map, 2)).toBeCloseTo(6);
   });
 });
 

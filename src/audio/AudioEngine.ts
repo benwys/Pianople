@@ -1,4 +1,5 @@
 import workletUrl from './mic-processor.js?url';
+import { latencyFromClicks, type LatencyEstimate } from './calibration';
 import type { DiagCapture, DiagMark } from './diag';
 import { PianoSynth } from './Synth';
 import type { FrameMessage, FromWorker, ToWorker } from './protocol';
@@ -16,6 +17,11 @@ export interface AnalysisConfig {
 
 type Listener = (f: FrameMessage) => void;
 type StateListener = () => void;
+/** Pomiar kliknięcia metronomu: zaplanowany czas (zegar AudioContext) i opóźnienie głośnik → mikrofon (s) albo null. */
+export interface ClickHeard {
+  when: number;
+  delay: number | null;
+}
 
 const Ctx: typeof AudioContext | undefined =
   typeof window !== 'undefined' ? window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext : undefined;
@@ -26,6 +32,8 @@ const HEALTH = new Set(['mic', 'ctx', 'track', 'vis', 'page', 'device', 'stall',
 const STALL_MS = 2500;
 const RESUME_TIMEOUT_MS = 1500;
 const MAX_MARKS = 30000;
+/** Ile ostatnich kliknięć metronomu bierzemy do pomiaru opóźnienia. */
+const CLICKS_KEPT = 12;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const round = (t: number) => Math.round(t * 10000) / 10000;
@@ -43,6 +51,8 @@ class AudioEngine {
   /** Początek nagrania diagnostycznego (zegar AudioContext). */
   diagStartedAt = 0;
   diagMaxSeconds = 120;
+  /** Nagranie zaczęte automatycznie przy ćwiczeniu (src/ui/autoDiag.ts) — wysyła się samo. */
+  diagAuto = false;
   /** Dziennik stanu mikrofonu i kontekstu (ostatnie wpisy). */
   readonly health: DiagMark[] = [];
   private worker: Worker | null = null;
@@ -52,6 +62,9 @@ class AudioEngine {
   private sink: GainNode | null = null;
   private listeners = new Set<Listener>();
   private stateListeners = new Set<StateListener>();
+  private clickListeners = new Set<(c: ClickHeard) => void>();
+  /** Ostatnie pomiary kliknięć z prawdziwego mikrofonu (od podłączenia strumienia). */
+  private clickDelays: (number | null)[] = [];
   private clockListeners = new Set<(delta: number) => void>();
   /** Czas porzuconego kontekstu — nowy zaczyna od zera, słuchacze dostają różnicę. */
   private droppedAt: number | null = null;
@@ -91,6 +104,8 @@ class AudioEngine {
     this.synth = new PianoSynth(ctx);
     this.synth.listener = (e) => {
       if (this.diagMarks) this.mark('synth', e);
+      // detektor wie o kliknięciach metronomu: nie bierze ich za uderzenia i mierzy, kiedy mikrofon je słyszy
+      if (e.kind === 'click') this.post({ type: 'click', when: Number(e.when), freq: Number(e.freq) });
     };
     ctx.onstatechange = () => this.onCtxState(ctx);
     this.mark('ctx', { state: ctx.state, created: true, sampleRate: ctx.sampleRate });
@@ -150,6 +165,26 @@ class AudioEngine {
   onState(l: StateListener): () => void {
     this.stateListeners.add(l);
     return () => this.stateListeners.delete(l);
+  }
+
+  /** Każde kliknięcie metronomu, którego pomiar się rozstrzygnął (prawdziwy mikrofon). */
+  onClickHeard(l: (c: ClickHeard) => void): () => void {
+    this.clickListeners.add(l);
+    return () => this.clickListeners.delete(l);
+  }
+
+  /** Opóźnienie głośnik → mikrofon zmierzone na ostatnich kliknięciach metronomu albo null (za mało, niespójne). */
+  get measuredLatency(): LatencyEstimate | null {
+    return latencyFromClicks(this.clickDelays);
+  }
+
+  private onClick(c: ClickHeard): void {
+    // tryb pokazowy: detektor słucha syntezatora bez głośnika — to nie jest opóźnienie mikrofonu
+    if (this.loopback) return;
+    this.mark('heard', { when: round(c.when), delay: c.delay === null ? null : round(c.delay) });
+    this.clickDelays.push(c.delay);
+    if (this.clickDelays.length > CLICKS_KEPT) this.clickDelays.shift();
+    for (const l of this.clickListeners) l(c);
   }
 
   private notify(): void {
@@ -405,6 +440,8 @@ class AudioEngine {
         for (const l of this.listeners) l(m);
       } else if (m.type === 'diag') {
         this.onDiag(m.capture, m.samples);
+      } else if (m.type === 'click') {
+        this.onClick(m);
       } else if (m.type === 'error') {
         this.mark('error', { where: 'worker', message: m.message });
         console.error('Detektor:', m.message);
@@ -419,6 +456,7 @@ class AudioEngine {
     const ctx = this.ctx!;
     const worker = this.ensureWorker();
     this.lastExpected = '';
+    this.clickDelays = [];
     const init = {
       type: 'init' as const,
       sampleRate: ctx.sampleRate,
@@ -480,7 +518,7 @@ class AudioEngine {
   /* ───────── nagranie diagnostyczne ───────── */
 
   /** Zaczyna nagranie (wymaga prawdziwego mikrofonu). `context` — dodatkowe dane do pliku (np. ustawienia). */
-  startDiagnostics(maxSeconds = 120, context: Record<string, unknown> = {}): boolean {
+  startDiagnostics(maxSeconds = 120, context: Record<string, unknown> = {}, auto = false): boolean {
     if (this.micState !== 'on' || this.loopback || !this.worker) return false;
     this.pendingCapture = null;
     this.discardNext = false;
@@ -490,6 +528,7 @@ class AudioEngine {
     this.diagMarks = [];
     this.diagStartedAt = this.now();
     this.diagMaxSeconds = maxSeconds;
+    this.diagAuto = auto;
     this.diagContext = {
       ...context,
       startedAt: new Date().toISOString(),
@@ -503,7 +542,7 @@ class AudioEngine {
     };
     this.post({ type: 'diag-start', maxSeconds });
     this.diagState = 'recording';
-    this.mark('diag', { event: 'start', maxSeconds });
+    this.mark('diag', { event: 'start', maxSeconds, ...(auto ? { auto } : {}) });
     this.notify();
     return true;
   }

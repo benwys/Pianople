@@ -125,7 +125,20 @@ html.has-vt .player {
   display: flex;
   align-items: center;
   gap: 0.35rem;
+  min-height: 1.75rem;
   pointer-events: none;
+}
+
+/* na pięciolinii liczniki zajmują stały, niski pas nad nutami (rysunek zaczyna się pod nim) */
+.view-staff .pl-hud {
+  top: 0.62rem;
+  min-height: 1.5rem;
+}
+
+.view-staff .pl-pill,
+.view-staff .pl-endloop {
+  height: 1.5rem;
+  font-size: 0.82rem;
 }
 
 .pl-pill {
@@ -287,6 +300,23 @@ html.has-vt .player {
 
 .pl-opt .label {
   flex: none;
+}
+
+.pl-bpm {
+  margin-left: 0.3em;
+  font-size: 0.85em;
+  color: var(--ink-3);
+}
+
+.pl-mode-hint {
+  margin-top: -0.25rem;
+  text-align: right;
+  font-size: 0.72rem;
+  color: var(--tomato);
+}
+
+.pl-mode-hint.ok {
+  color: var(--ink-2);
 }
 
 .pl-frag-link {

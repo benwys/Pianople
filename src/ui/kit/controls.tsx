@@ -260,10 +260,15 @@ export function Toggle({
   );
 }
 
-/** Przełącznik suwakowy (do wierszy ustawień). */
+/** Przełącznik suwakowy (do wierszy ustawień): dioda i suwak z radełkiem w szczelinie z nadrukiem 0 / I. */
 export function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
-    <button className={`switch ${on ? 'on' : ''}`} role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />
+    <button className={`switch ${on ? 'on' : ''}`} role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}>
+      <span className="sw-led" aria-hidden="true" />
+      <span className="sw-slot" aria-hidden="true">
+        <span className="sw-cap" />
+      </span>
+    </button>
   );
 }
 
@@ -293,6 +298,8 @@ export function Tabs<T extends string>({
 
 /* ───────── pokrętło ───────── */
 const KNOB_SWEEP = 270;
+const KNOB_LEDS = 15;
+const KNOB_RIDGES = 32;
 
 export function Knob({
   value,
@@ -325,15 +332,10 @@ export function Knob({
     if (Math.abs(n - value) > 1e-9) onChange(Number(n.toFixed(4)));
   };
 
-  // łuk wartości
-  const R = 40;
-  const arc = (from: number, to: number) => {
-    const a0 = ((from - 90) * Math.PI) / 180;
-    const a1 = ((to - 90) * Math.PI) / 180;
-    const large = to - from > 180 ? 1 : 0;
-    return `M ${50 + R * Math.cos(a0)} ${50 + R * Math.sin(a0)} A ${R} ${R} 0 ${large} 1 ${50 + R * Math.cos(a1)} ${50 + R * Math.sin(a1)}`;
+  const polar = (deg: number, r: number) => {
+    const a = ((deg - 90) * Math.PI) / 180;
+    return [Math.round((50 + r * Math.cos(a)) * 100) / 100, Math.round((50 + r * Math.sin(a)) * 100) / 100];
   };
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((k) => -KNOB_SWEEP / 2 + k * KNOB_SWEEP);
 
   return (
     <div className={`knob ${active ? 'active' : ''} ${disabled ? 'disabled' : ''} ${className}`}>
@@ -379,16 +381,23 @@ export function Knob({
         }}
       >
         <svg viewBox="0 0 100 100" aria-hidden="true">
-          {ticks.map((a) => {
-            const r = ((a - 90) * Math.PI) / 180;
-            return <line key={a} x1={50 + 44 * Math.cos(r)} y1={50 + 44 * Math.sin(r)} x2={50 + 50 * Math.cos(r)} y2={50 + 50 * Math.sin(r)} className="knob-tick" />;
+          {Array.from({ length: KNOB_LEDS }, (_, i) => {
+            const k = i / (KNOB_LEDS - 1);
+            const [cx, cy] = polar(-KNOB_SWEEP / 2 + k * KNOB_SWEEP, 46);
+            return <circle key={i} cx={cx} cy={cy} r="3.3" className={`knob-led ${t > 0.001 && k <= t + 1e-6 ? 'on' : ''}`} />;
           })}
-          <path d={arc(-KNOB_SWEEP / 2, KNOB_SWEEP / 2)} className="knob-track" />
-          {t > 0.005 && <path d={arc(-KNOB_SWEEP / 2, angle)} className="knob-fill" />}
-          <circle cx="54" cy="54" r="27" className="knob-shadow" />
-          <circle cx="50" cy="50" r="27" className="knob-cap" />
-          <g style={{ transform: `rotate(${angle}deg)`, transformOrigin: '50px 50px' }} className="knob-ptr">
-            <line x1="50" y1="46" x2="50" y2="27" />
+          <circle cx="50" cy="54" r="34" className="knob-shadow" />
+          <circle cx="50" cy="50" r="34" className="knob-skirt" />
+          <g style={{ transform: `rotate(${angle}deg)`, transformOrigin: '50px 50px' }} className="knob-rot">
+            {Array.from({ length: KNOB_RIDGES }, (_, i) => {
+              const deg = (360 / KNOB_RIDGES) * i;
+              const [x1, y1] = polar(deg, 29);
+              const [x2, y2] = polar(deg, 33);
+              return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} className="knob-ridge" />;
+            })}
+            <circle cx="50" cy="50" r="26" className="knob-cap" />
+            <circle cx="50" cy="50" r="19" className="knob-face" />
+            <line x1="50" y1="40" x2="50" y2="26" className="knob-ptr" />
           </g>
         </svg>
       </div>

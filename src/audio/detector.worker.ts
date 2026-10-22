@@ -18,7 +18,8 @@ let inPort: MessagePort | null = null;
 const post = (m: FromWorker, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 
 function fresh(): void {
-  det = new PitchDetector({ sampleRate, a4, sensitivity });
+  // zanim detektor zmierzy kliknięcia, opóźnienie głośnik → mikrofon to ustawiona kompensacja
+  det = new PitchDetector({ sampleRate, a4, sensitivity, clickDelay: latency });
   det.setExpected(expected, strikes);
   base = null;
   consumed = 0;
@@ -39,6 +40,7 @@ function onAudio(samples: Float32Array, time: number) {
   if (rec && !rec.push(samples, base)) finishDiag();
   const frames = det.process(samples);
   consumed += samples.length;
+  for (const c of det.takeClicks()) post({ type: 'click', when: c.at + base, delay: c.delay });
   for (const f of frames) {
     const shift = base - latency;
     const t = f.time + shift;
@@ -92,11 +94,18 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
           sensitivity = msg.sensitivity;
           det?.setSensitivity(msg.sensitivity);
         }
-        if (msg.latency !== undefined) latency = msg.latency;
+        if (msg.latency !== undefined) {
+          latency = msg.latency;
+          det?.setClickDelay(msg.latency);
+        }
         rec?.config({ a4: msg.a4, sensitivity: msg.sensitivity, latency: msg.latency });
         break;
       case 'reset':
         det?.reset();
+        break;
+      case 'click':
+        // przed pierwszą paczką próbek zegar detektora nie jest jeszcze związany z zegarem AudioContext
+        if (det && base !== null) det.addClick(msg.when - base, msg.freq);
         break;
       case 'diag-start':
         finishDiag();

@@ -1,0 +1,667 @@
+/* Start jako magnetofon kasetowy (prefiks tp-): kaseta z lekcją w kieszeni decku (taśma przewija się
+   ze szpuli na szpulę wraz z postępem etapu), licznik taśmy, klawisze jak w decku, wskaźnik wychyłowy celu
+   i okładka kasety (J-card) z planem dnia jako listą utworów. */
+.tp {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: calc(var(--gap) * 1.5);
+}
+
+.tp > * {
+  min-width: 0;
+  min-height: 0;
+}
+
+.tp-print {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  font-family: var(--f-pixel);
+  font-size: 0.68rem;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  white-space: nowrap;
+  /* bez zapasu ucinałoby kreski nad wersalikami (Ś, Ó) */
+  padding-block: 0.2em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tp-print .led {
+  width: 0.5rem;
+  height: 0.5rem;
+}
+
+/* ───────── deck ───────── */
+.tp-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.55rem 0.85rem 0.75rem;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--screws), var(--paper-hi);
+  box-shadow: var(--sh) var(--sh) 0 var(--ink);
+}
+
+.tp-deck-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0 0.3rem;
+}
+
+.tp-counter {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+}
+
+/* kieszeń na kasetę */
+.tp-bay {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  border-radius: var(--r);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent 40%),
+    var(--ink);
+  box-shadow: inset 0 0.25rem 0 rgba(0, 0, 0, 0.35);
+  container-type: size;
+}
+
+/* ───────── kaseta ───────── */
+.tp-cassette {
+  position: relative;
+  width: min(100cqw, 156cqh);
+  aspect-ratio: 1.56;
+  display: flex;
+  flex-direction: column;
+  padding: 4.2cqi 4.6cqi 0;
+  border: var(--bw) solid #120c08;
+  border-radius: 2.4cqi;
+  background:
+    var(--screws),
+    var(--ink-2);
+  box-shadow: 0 0.3rem 0 rgba(0, 0, 0, 0.45);
+  container-type: inline-size;
+  text-align: left;
+  transition: transform 0.12s var(--ease);
+}
+
+@media (hover: hover) {
+  .tp-cassette:hover {
+    transform: translateY(-2px);
+  }
+}
+
+.tp-cassette:active {
+  transform: translateY(2px);
+}
+
+.tp-label {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1cqi;
+  padding: 0 0 1.6cqi;
+  border-radius: 1.2cqi;
+  background:
+    repeating-linear-gradient(180deg, transparent 0 calc(5.4cqi - 1px), rgba(47, 134, 187, 0.16) calc(5.4cqi - 1px) 5.4cqi) 0 9cqi / 100% calc(100% - 9cqi) no-repeat,
+    var(--paper-hi);
+  overflow: hidden;
+}
+
+.tp-label-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2cqi;
+  height: 7.5cqi;
+  padding: 0 2.6cqi 0 0;
+  background: var(--pine);
+  border-bottom: 0.6cqi solid var(--tomato);
+  font-family: var(--f-pixel);
+  font-size: 3.2cqi;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.tp-label-head b {
+  flex: none;
+  width: 7.5cqi;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ink);
+  color: var(--pine);
+  font-weight: 400;
+  font-size: 5cqi;
+}
+
+.tp-label-head span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tp-label-head em {
+  margin-left: auto;
+  padding: 0.2cqi 1.2cqi;
+  border: 0.5cqi solid var(--leaf-dk);
+  background: var(--paper-hi);
+  color: var(--leaf-dk);
+  font-style: normal;
+  transform: rotate(-4deg);
+}
+
+.tp-label-title {
+  flex: none;
+  padding: 0 3cqi;
+  font-family: var(--f-pixel);
+  font-size: 7cqi;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tp-label-sub {
+  flex: none;
+  padding: 0 3cqi;
+  font-size: 3.2cqi;
+  line-height: 1.2;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tp-window {
+  flex: 1;
+  min-height: 0;
+  width: 78%;
+  align-self: center;
+  margin-top: 0.6cqi;
+}
+
+.tp-glass {
+  fill: #3a2a1f;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.tp-pack {
+  fill: #7a5a3f;
+  stroke: #4a3526;
+  stroke-width: 1;
+}
+
+.tp-gap {
+  fill: rgba(250, 245, 234, 0.08);
+  stroke: rgba(250, 245, 234, 0.25);
+  stroke-width: 1;
+}
+
+.tp-hub {
+  animation: tp-spin 7s linear infinite;
+}
+
+.tp-hub-ring {
+  fill: var(--paper-hi);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.tp-tooth {
+  fill: var(--ink);
+}
+
+.tp-hub-hole {
+  fill: var(--ink);
+}
+
+.tp-label-foot {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 2cqi;
+  padding: 0 3cqi;
+  font-family: var(--f-pixel);
+  font-size: 2.8cqi;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+/* dolna listwa kasety z otworami */
+.tp-shell-foot {
+  flex: none;
+  align-self: center;
+  width: 64%;
+  height: 11cqi;
+  margin-top: 2.4cqi;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  background: var(--ink-3);
+  clip-path: polygon(7% 0, 93% 0, 100% 100%, 0 100%);
+  box-shadow: inset 0 0.6cqi 0 rgba(0, 0, 0, 0.25);
+}
+
+.tp-shell-foot i {
+  width: 3.4cqi;
+  height: 3.4cqi;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+/* ───────── klawisze decku ───────── */
+.tp-keys {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1fr;
+  gap: 0.35rem;
+  padding: 0.3rem;
+  border-radius: var(--r);
+  background: var(--ink);
+}
+
+.tp-key {
+  height: calc(var(--ctl) * 1.05);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border-radius: 2px;
+  background: var(--paper-hi);
+  color: var(--ink);
+  font-family: var(--f-pixel);
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  /* klawisz wystaje z listwy: przednia ścianka niżej */
+  box-shadow:
+    inset 0 -0.35rem 0 var(--paper-dk),
+    inset 0 2px 0 rgba(255, 255, 255, 0.6);
+  transition:
+    transform 0.07s ease-out,
+    box-shadow 0.07s ease-out,
+    background-color 0.15s;
+}
+
+.tp-key svg {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+.tp-key.play {
+  background: var(--pine);
+  box-shadow:
+    inset 0 -0.35rem 0 var(--pine-dk),
+    inset 0 2px 0 rgba(255, 255, 255, 0.5);
+}
+
+@media (hover: hover) {
+  .tp-key:hover {
+    background: var(--ivory);
+  }
+
+  .tp-key.play:hover {
+    background: #f8cc4f;
+  }
+}
+
+.tp-key:active {
+  transform: translateY(0.22rem);
+  box-shadow:
+    inset 0 -0.12rem 0 var(--paper-dk),
+    inset 0 2px 0 rgba(0, 0, 0, 0.12);
+}
+
+.tp-key.play:active {
+  box-shadow:
+    inset 0 -0.12rem 0 var(--pine-dk),
+    inset 0 2px 0 rgba(0, 0, 0, 0.12);
+}
+
+/* ───────── kolumna boczna ───────── */
+.tp-side {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--gap) * 1.3);
+}
+
+.tp-pino {
+  display: none;
+  flex: none;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.55rem 0.8rem 0.55rem 0.6rem;
+  border: var(--bw) dashed var(--ink);
+  border-radius: var(--r);
+  background: var(--pine-lt);
+  transform: rotate(-1deg);
+}
+
+.tp-pino-img {
+  flex: none;
+  width: 2.6rem;
+}
+
+.tp-pino p {
+  min-width: 0;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tp-vu {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.45rem 0.6rem 0.55rem;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--screws), var(--paper-hi);
+  box-shadow: var(--sh) var(--sh) 0 var(--ink);
+}
+
+.tp-vu .meter {
+  width: min(100%, 15rem, 30vh);
+}
+
+/* okładka kasety: papier w linie, pasek koloru, lista utworów */
+.tp-jcard {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background:
+    linear-gradient(90deg, var(--sea) 0 0.4rem, var(--ink) 0.4rem calc(0.4rem + var(--bw)), transparent 0),
+    var(--paper-hi);
+  box-shadow: var(--sh) var(--sh) 0 var(--ink);
+  overflow: hidden;
+}
+
+.tp-jcard-head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.7rem 0.4rem 1.2rem;
+  border-bottom: var(--bw) solid var(--ink);
+}
+
+.tp-jcard-head b {
+  font-family: var(--f-pixel);
+  font-weight: 400;
+  font-size: 1rem;
+  text-transform: uppercase;
+}
+
+.tp-jcard-head span {
+  font-family: var(--f-pixel);
+  font-size: 0.9rem;
+  color: var(--ink-2);
+}
+
+.tp-tracks {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tp-tracks li {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  border-bottom: 1px solid rgba(47, 134, 187, 0.3);
+}
+
+.tp-tracks li:last-child {
+  border-bottom: 0;
+}
+
+.tp-track {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.25rem 0.7rem 0.25rem 1.2rem;
+  text-align: left;
+  transition: background-color 0.15s;
+}
+
+@media (hover: hover) {
+  .tp-track:hover {
+    background: var(--pine-lt);
+  }
+}
+
+.tp-track:active {
+  background: var(--pine);
+}
+
+.tp-track-no {
+  font-family: var(--f-pixel);
+  font-size: 0.85rem;
+  color: var(--sea-dk);
+}
+
+.tp-track-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.tp-track-text b {
+  font-family: var(--f-pixel);
+  font-weight: 400;
+  font-size: 0.95rem;
+  line-height: 1.05;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tp-track-text small {
+  font-size: 0.72rem;
+  color: var(--ink-3);
+}
+
+.tp-track-time {
+  display: flex;
+  font-family: var(--f-pixel);
+  font-size: 0.85rem;
+  color: var(--ink-2);
+}
+
+.tp-track-time svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.tp-track.done .tp-track-text b {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  color: var(--ink-3);
+}
+
+.tp-track.done .tp-track-time {
+  color: var(--leaf-dk);
+}
+
+@keyframes tp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tp-hub {
+    animation: none;
+  }
+}
+
+/* ───────── rozmiary ───────── */
+@media (max-height: 430px) {
+  .tp-deck {
+    gap: 0.35rem;
+    padding: 0.4rem 0.6rem 0.55rem;
+  }
+
+  .tp-bay {
+    padding: 0.35rem;
+  }
+
+  .tp-key {
+    height: calc(var(--ctl) * 0.9);
+    font-size: 0.8rem;
+  }
+
+  .tp-vu {
+    padding: 0.35rem 0.5rem 0.45rem;
+  }
+
+  .tp-vu .tp-print {
+    display: none;
+  }
+
+  .tp-vu .meter {
+    width: min(100%, 12rem);
+  }
+
+  .tp-jcard-head {
+    padding: 0.35rem 0.6rem 0.3rem 1.1rem;
+  }
+
+  .tp-track-text small {
+    display: none;
+  }
+}
+
+@media (min-height: 520px) {
+  .tp-pino {
+    display: flex;
+  }
+}
+
+@media (min-width: 1100px) and (min-height: 680px) {
+  .tp {
+    grid-template-columns: minmax(0, 1.6fr) minmax(20rem, 1fr);
+  }
+
+  .tp-deck {
+    gap: 0.8rem;
+    padding: 0.9rem 1.2rem 1.1rem;
+  }
+
+  .tp-print {
+    font-size: 0.78rem;
+  }
+
+  .tp-counter {
+    font-size: 1.1rem;
+  }
+
+  .tp-bay {
+    padding: 1.2rem;
+  }
+
+  .tp-keys {
+    gap: 0.5rem;
+    padding: 0.45rem;
+  }
+
+  .tp-key {
+    height: calc(var(--ctl) * 1.5);
+    font-size: 1.1rem;
+    box-shadow:
+      inset 0 -0.5rem 0 var(--paper-dk),
+      inset 0 3px 0 rgba(255, 255, 255, 0.6);
+  }
+
+  .tp-key.play {
+    box-shadow:
+      inset 0 -0.5rem 0 var(--pine-dk),
+      inset 0 3px 0 rgba(255, 255, 255, 0.5);
+  }
+
+  .tp-key svg {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+
+  .tp-pino-img {
+    width: 3.2rem;
+  }
+
+  .tp-pino p {
+    font-size: 0.92rem;
+  }
+
+  .tp-vu {
+    padding: 0.7rem 1rem 0.9rem;
+    gap: 0.5rem;
+  }
+
+  .tp-vu .meter {
+    width: min(100%, 20rem);
+  }
+
+  .tp-jcard-head {
+    padding: 0.8rem 1rem 0.6rem 1.5rem;
+  }
+
+  .tp-jcard-head b {
+    font-size: 1.2rem;
+  }
+
+  .tp-track {
+    gap: 0.9rem;
+    padding: 0.4rem 1rem 0.4rem 1.5rem;
+  }
+
+  .tp-track-no {
+    font-size: 1.05rem;
+  }
+
+  .tp-track-text b {
+    font-size: 1.2rem;
+  }
+
+  .tp-track-text small {
+    font-size: 0.82rem;
+  }
+
+  .tp-track-time {
+    font-size: 1.05rem;
+  }
+}

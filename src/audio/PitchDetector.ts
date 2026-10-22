@@ -6,6 +6,8 @@ import { RealFFT, hann } from './fft';
  * z modelem nieharmoniczności strun → iteracyjny wybór dźwięków z odejmowaniem wygładzonej
  * obwiedni → śledzenie w czasie (onset, offset, ponowne uderzenie). Oczekiwane dźwięki
  * (z nut ćwiczenia) mają niższe progi — to „score-informed” detekcja jak w aplikacjach do nauki.
+ * Kliknięcia metronomu aplikacji (`addClick`) nie są ani uderzeniami, ani dźwiękami; przy okazji mierzą opóźnienie
+ * głośnik → mikrofon.
  */
 
 export interface DetectorOptions {
@@ -20,6 +22,8 @@ export interface DetectorOptions {
   debug?: boolean;
   /** Progi reguł (strojenie na nagraniach — zob. tests/eval). */
   tuning?: Partial<Tuning>;
+  /** Przypuszczalne opóźnienie głośnik → mikrofon (s), zanim detektor zmierzy je na kliknięciach metronomu. */
+  clickDelay?: number;
 }
 
 export interface Tuning {
@@ -199,13 +203,15 @@ class Spectrum {
     }
   }
 
-  findPeaks(snrMin: number): void {
+  /** `exclude` — przedziały częstotliwości [od, do, od, do, …] pominięte w tej ramce (alikwoty kliknięcia metronomu). */
+  findPeaks(snrMin: number, exclude?: number[]): void {
     const { mag, floor, kMin, kMax, binHz } = this;
     const peaks: Peak[] = [];
     const bins: number[] = [];
     for (let k = kMin; k <= kMax; k++) {
       const b = mag[k];
       if (b <= mag[k - 1] || b < mag[k + 1] || b < 2e-5) continue;
+      if (exclude && inRanges(k * binHz, exclude)) continue;
       const snr = b / Math.max(floor[k], floor[k - 1], floor[k + 1]);
       if (snr < snrMin) continue;
       const lMin = Math.min(mag[k - 1], mag[k - 2], mag[k - 3]);
@@ -302,12 +308,48 @@ interface NoteTrack {
 interface Detected {
   model: NoteModel;
   sal: number;
+  /** Ile z trzech pierwszych alikwotów jest w widmie: struna ma ich kilka, szelest albo gwizd — jeden. */
+  support: number;
+}
+
+/** Kliknięcie metronomu aplikacji: wiadomo, kiedy i na jakiej częstotliwości zabrzmi, więc nie jest dźwiękiem pianina. */
+interface Click {
+  /** Zaplanowany czas (zegar detektora, s). */
+  at: number;
+  /** Częstotliwość fali prostokątnej (Hz) — w widmie ona i jej nieparzyste wielokrotności. */
+  freq: number;
+  /** Zmierzone przyjście do mikrofonu albo NaN. */
+  heard: number;
+  /** Wynik pomiaru już oddany (takeClicks). */
+  reported: boolean;
+}
+
+/** Transjent zapamiętany na chwilę — dźwięk wybiera ten, przy którym wzrosły jego alikwoty. */
+interface OnsetMark {
+  t: number;
+  /** Ostry zegar (strumień w prążkach); `any` — czuły (także pasmowy). */
+  strict: boolean;
+  any: boolean;
+  /** W oknie przyjścia kliknięcia metronomu. */
+  click: boolean;
+}
+
+/** Wynik pomiaru jednego kliknięcia: opóźnienie głośnik → mikrofon (s) albo null, gdy mikrofon go nie usłyszał. */
+export interface ClickHeard {
+  at: number;
+  delay: number | null;
 }
 
 const MAX_PARTIALS = 12;
 const MAX_EXT = 30;
 const HISTORY = 32;
 const SETTLE = 0.15;
+/** Jak długo brzmi kliknięcie razem z odbiciami (s). */
+const CLICK_LEN = 0.05;
+/** Skok (ln) w prążku częstotliwości kliknięcia przy transjencie — +14 dB. */
+const CLICK_JUMP = 1.6;
+/** Ostatnie pomiary kliknięć, z których liczymy medianę opóźnienia. */
+const CLICK_KEEP = 9;
 
 export class PitchDetector {
   readonly sampleRate: number;
@@ -350,6 +392,8 @@ export class PitchDetector {
   private tracks = new Map<number, NoteTrack>();
   private expected = new Set<number>();
   private strikes = new Set<number>();
+  /** Od kiedy (zegar detektora) dźwięk jest „do uderzenia” według nut. */
+  private strikeSince = new Map<number, number>();
   /** Poniżej tej wysokości (C4) używamy tylko długiego okna — krótkie nie rozdziela tonów podstawowych. */
   private readonly lowSplit = 60;
   private readonly fps: number;
@@ -365,6 +409,18 @@ export class PitchDetector {
   private lingering: Detected[] = [];
   private rejected: { midi: number; why: string }[] = [];
   private prevOnsetDbg = -1;
+  private clicks: Click[] = [];
+  /** Opóźnienie głośnik → mikrofon (s): mediana ostatnich pomiarów albo przypuszczenie z opcji. */
+  private clickDelay: number;
+  private clickDelays: number[] = [];
+  private onsetMarks: OnsetMark[] = [];
+  /** Przyrost log-amplitudy w prążkach widma transjentów (bieżąca ramka względem poprzedniej). */
+  private readonly onsetDiff: Float64Array;
+  /** Transjent wybrany dla właśnie ocenianego dźwięku; null — ostatni z zegara. */
+  private noteOnset: number | null = null;
+  private broadCache = new Map<string, number>();
+  /** Czas ostatniej ramki (zegar detektora). */
+  private lastTime = 0;
 
   constructor(opts: DetectorOptions) {
     this.sampleRate = opts.sampleRate;
@@ -383,6 +439,8 @@ export class PitchDetector {
     this.specs = [new Spectrum(nMid, sr, 120, 5200), new Spectrum(nLong, sr, 38, 2600)];
     this.onsetSpec = new Spectrum(pow2Near(sr * 0.021), sr, 100, 5000);
     this.prevOnsetMag = new Float64Array(this.onsetSpec.mag.length);
+    this.onsetDiff = new Float64Array(this.onsetSpec.mag.length);
+    this.clickDelay = opts.clickDelay ?? 0.05;
     // pasma 1/3 oktawy 100–5000 Hz (co najmniej 2 prążki w paśmie)
     {
       const bin = this.onsetSpec.binHz;
@@ -427,11 +485,104 @@ export class PitchDetector {
    */
   setExpected(midis: Iterable<number>, strikes?: Iterable<number>): void {
     this.expected = new Set(midis);
-    this.strikes = new Set(strikes ?? this.expected);
+    const next = new Set(strikes ?? this.expected);
+    for (const m of next) if (!this.strikes.has(m)) this.strikeSince.set(m, this.lastTime);
+    for (const m of this.strikeSince.keys()) if (!next.has(m)) this.strikeSince.delete(m);
+    this.strikes = next;
   }
 
   reset(): void {
     this.tracks.clear();
+  }
+
+  /**
+   * Kliknięcie metronomu zaplanowane na `at` (zegar detektora, s), fala prostokątna `freq`. Mikrofon telefonu słyszy
+   * głośnik (iPhone: ok. 36 dB ponad tło w paśmie kliknięcia): jego transjent nie jest uderzeniem klawisza, a alikwoty
+   * nie są dźwiękami (1175 Hz to 3. alikwot G4). Przy okazji detektor mierzy opóźnienie głośnik → mikrofon.
+   */
+  addClick(at: number, freq: number): void {
+    this.clicks.push({ at, freq, heard: NaN, reported: false });
+  }
+
+  /** Przypuszczalne opóźnienie głośnik → mikrofon (s), dopóki detektor nie zmierzy go na kliknięciach. */
+  setClickDelay(d: number): void {
+    if (!this.clickDelays.length) this.clickDelay = d;
+  }
+
+  /** Zmierzone opóźnienie kliknięć: mediana i rozrzut (mediana odchyleń) w sekundach; null bez pomiarów. */
+  get clickLatency(): { delay: number; count: number; spread: number } | null {
+    const d = this.clickDelays;
+    if (!d.length) return null;
+    const m = medianOf(d);
+    return { delay: m, count: d.length, spread: medianOf(d.map((x) => Math.abs(x - m))) };
+  }
+
+  /** Kliknięcia, których pomiar właśnie się rozstrzygnął (usłyszane albo nie) — każde zwracane raz. */
+  takeClicks(): ClickHeard[] {
+    const out: ClickHeard[] = [];
+    for (const c of this.clicks) {
+      if (c.reported || (Number.isNaN(c.heard) && this.lastTime <= c.at + this.clickWindow()[1] + 0.03)) continue;
+      c.reported = true;
+      out.push({ at: c.at, delay: Number.isNaN(c.heard) ? null : c.heard - c.at });
+    }
+    return out;
+  }
+
+  /** Gdzie szukać kliknięcia względem zaplanowanego czasu (s): wąsko, gdy opóźnienie jest już zmierzone. */
+  private clickWindow(): [number, number] {
+    return this.clickDelays.length >= 3 ? [this.clickDelay - 0.03, this.clickDelay + 0.03] : [-0.01, 0.4];
+  }
+
+  /** Przewidywane przyjście kliknięcia do mikrofonu i niepewność (s). */
+  private clickArrival(c: Click): [number, number] {
+    if (!Number.isNaN(c.heard)) return [c.heard, 0.006];
+    return [c.at + this.clickDelay, this.clickDelays.length >= 3 ? 0.015 : 0.06];
+  }
+
+  /** Czy transjent z chwili `t` może być kliknięciem. */
+  private clickNear(t: number): boolean {
+    for (const c of this.clicks) {
+      const [a, tol] = this.clickArrival(c);
+      if (t >= a - tol - 0.01 && t <= a + tol + 0.015) return true;
+    }
+    return false;
+  }
+
+  /** Alikwoty kliknięć, które brzmią w oknie widma kończącym się w chwili `time` — do pominięcia przy szukaniu pików. */
+  private clickBands(spec: Spectrum, time: number): number[] | undefined {
+    let out: number[] | undefined;
+    const start = time - spec.n / this.sampleRate;
+    for (const c of this.clicks) {
+      const [a, tol] = this.clickArrival(c);
+      if (a - tol > time || a + CLICK_LEN + tol < start) continue;
+      out ??= [];
+      for (let h = 1; c.freq * h * 0.98 < spec.fMax; h += 2) out.push(c.freq * h * 0.98, c.freq * h * 1.02);
+    }
+    return out;
+  }
+
+  /**
+   * Pomiar kliknięcia: ostry transjent w oknie oczekiwania z dużym skokiem w prążku częstotliwości kliknięcia.
+   * Opóźnienie = mediana ostatnich pomiarów, więc pojedyncze uderzenie klawisza w tym oknie go nie przestawi.
+   */
+  private hearClick(at: number): void {
+    const s = this.onsetSpec;
+    const [lo, hi] = this.clickWindow();
+    // jeden transjent to jedno kliknięcie: to, którego przewidywane przyjście jest najbliżej
+    let best: Click | null = null;
+    for (const c of this.clicks) {
+      if (!Number.isNaN(c.heard) || c.reported || at < c.at + lo || at > c.at + hi) continue;
+      const k = Math.round(c.freq / s.binHz);
+      let jump = 0;
+      for (let b = k - 1; b <= k + 1; b++) jump = Math.max(jump, this.onsetDiff[b]);
+      if (jump < CLICK_JUMP) continue;
+      if (!best || Math.abs(at - c.at - this.clickDelay) < Math.abs(at - best.at - this.clickDelay)) best = c;
+    }
+    if (!best) return;
+    best.heard = at;
+    this.clickDelays.push(at - best.at);
+    if (this.clickDelays.length > CLICK_KEEP) this.clickDelays.shift();
+    this.clickDelay = medianOf(this.clickDelays);
   }
 
   private inharmonicity(m: number): number {
@@ -599,8 +750,13 @@ export class PitchDetector {
     }
   }
 
-  /** Minimalna siła kandydata, gdy jest alikwotem albo podharmoniczną już wykrytego dźwięku. */
-  private harmonicGuard(model: NoteModel, detected: Detected[], exp: boolean): number {
+  /**
+   * Minimalna siła kandydata, gdy jest alikwotem albo podharmoniczną już wykrytego dźwięku. `m` — dopasowanie kandydata.
+   * Podharmoniczna z nut ma niższy próg, gdy ma własne alikwoty, których wyższy dźwięk nie wyjaśnia (D3 pod D4: 3. i 5.
+   * alikwot) — sama składowa oktawę niżej (pianino cyfrowe przez telefon, −10 dB) ich nie ma, a dolna nuta oktawy
+   * unisono przez mikrofon telefonu bywa o 15 dB słabsza od górnej.
+   */
+  private harmonicGuard(model: NoteModel, detected: Detected[], exp: boolean, m: Match): number {
     let req = 0;
     const f = model.f0;
     for (const d of detected.concat(this.lingering)) {
@@ -614,7 +770,11 @@ export class PitchDetector {
       }
       const down = dm.f0 / f;
       const kd = Math.round(down);
-      if (kd >= 2 && kd <= 6 && Math.abs(down / kd - 1) < 0.03) req = Math.max(req, d.sal * (exp ? 0.2 : 0.7));
+      if (kd >= 2 && kd <= 6 && Math.abs(down / kd - 1) < 0.03) {
+        let own = 0;
+        if (exp) for (let k = 3; k <= m.n; k++) if (k % kd !== 0 && m.amps[k] > 0) own += m.amps[k] / Math.pow(k, 0.6);
+        req = Math.max(req, d.sal * (exp ? (own >= d.sal * 0.05 ? 0.05 : 0.2) : 0.7));
+      }
     }
     return req;
   }
@@ -641,6 +801,13 @@ export class PitchDetector {
 
     if (this.filled < sMid.n) return { time, active: [], levelDb, events, pitch: null };
 
+    this.lastTime = time;
+    this.broadCache.clear();
+    if (this.clicks.length) {
+      // zgłoszone kliknięcia znikają, gdy przestają wpływać na widmo; niezgłoszone (nikt nie woła takeClicks) — po 3 s
+      const keepAfter = time - 1.5 - sLong.n / this.sampleRate;
+      this.clicks = this.clicks.filter((c) => c.at > keepAfter || (!c.reported && c.at > time - 3));
+    }
     this.detectOnset(time);
 
     const snrMin = 5 - this.sensitivity * 2.5;
@@ -654,7 +821,7 @@ export class PitchDetector {
       for (let k = 0; k < m.length; k++) L[k] = Math.log(Math.max(m[k], nz[k]) + 1e-6);
       this.logPos = (this.logPos + 1) % this.logRing.length;
     }
-    sMid.findPeaks(snrMin);
+    sMid.findPeaks(snrMin, this.clickBands(sMid, time));
     this.longReady = this.filled >= sLong.n;
     if (this.longReady) {
       sLong.compute(this.ring, this.writePos);
@@ -664,14 +831,14 @@ export class PitchDetector {
       const nz = sLong.noise;
       for (let k = 0; k < m.length; k++) L[k] = Math.log(Math.max(m[k], nz[k]) + 1e-6);
       this.logPosLong = (this.logPosLong + 1) % this.logRingLong.length;
-      sLong.findPeaks(snrMin);
+      sLong.findPeaks(snrMin, this.clickBands(sLong, time));
     } else sLong.peaks = [];
 
     this.recent.clear();
     this.lingering = [];
     for (const [midi, tr] of this.tracks) {
       if (tr.on || tr.misses < 8) this.recent.add(midi);
-      if ((tr.on || time - tr.offTime < 0.35) && tr.lastSal > 0) this.lingering.push({ model: this.models[midi - this.minMidi], sal: tr.lastSal });
+      if ((tr.on || time - tr.offTime < 0.35) && tr.lastSal > 0) this.lingering.push({ model: this.models[midi - this.minMidi], sal: tr.lastSal, support: 3 });
     }
     this.protect = [];
     for (const m of this.expected) if (m >= this.minMidi && m <= this.maxMidi) this.protect.push(this.models[m - this.minMidi].f0);
@@ -694,7 +861,7 @@ export class PitchDetector {
         if (raw <= 0) continue;
         if (this.mA.resSnr < (exp ? snrNeeded * 0.4 : snrNeeded)) continue;
         if (iter > 0 && raw < firstSal * (exp ? 0.05 : 0.15)) continue;
-        if (raw < this.harmonicGuard(model, detected, exp)) continue;
+        if (raw < this.harmonicGuard(model, detected, exp, this.mA)) continue;
         scores[mi] = raw;
         const s = exp ? raw * 1.25 : raw;
         if (s > bestScore) {
@@ -715,7 +882,10 @@ export class PitchDetector {
       const bestRaw = scores[bestI];
       if (iter === 0) firstSal = bestRaw;
       chosen.add(best.midi);
-      detected.push({ model: best, sal: bestRaw });
+      this.evaluate(best, this.expected.has(best.midi), this.mA, this.mB);
+      let support = 0;
+      for (let k = 1; k <= Math.min(3, this.mA.n); k++) if (this.mA.amps[k] > 0) support++;
+      detected.push({ model: best, sal: bestRaw, support });
       this.protect = [];
       for (const m of this.expected) {
         if (!chosen.has(m) && m >= this.minMidi && m <= this.maxMidi) this.protect.push(this.models[m - this.minMidi].f0);
@@ -744,6 +914,7 @@ export class PitchDetector {
 
   private track(time: number, detected: Detected[], events: DetectorEvent[]): void {
     const salByMidi = new Map(detected.map((d) => [d.model.midi, d.sal]));
+    const supportByMidi = new Map(detected.map((d) => [d.model.midi, d.support]));
     this.rejected = [];
     const reject = (midi: number, why: string) => {
       if (this.debug) this.rejected.push({ midi, why });
@@ -758,10 +929,12 @@ export class PitchDetector {
     }
     for (const [midi, tr] of this.tracks) {
       const sal = salByMidi.get(midi) ?? 0;
-      // czuły zegar dla oczekiwanego dźwięku, który teraz nie brzmi; ponowne uderzenie brzmiącego dźwięku ocenia
-      // ostry zegar — dudnienia wybrzmiewającego akordu wyzwalają detektor pasmowy, a dźwięk „do uderzenia”, który
-      // wciąż brzmi (np. powtórzona nuta w trybie czekania), nie może się zaliczyć sam
-      this.sensitiveOnset = this.expected.has(midi) && !tr.on;
+      // czuły zegar dla dźwięku, który według nut ma być teraz uderzony, a nie brzmi; ponowne uderzenie brzmiącego
+      // dźwięku i powrót trzymanego ocenia ostry zegar — dudnienia wybrzmiewającego akordu i wahania szumu pod
+      // wybrzmiałą nutą wyzwalają detektor pasmowy, a dźwięk „do uderzenia”, który wciąż brzmi (np. powtórzona nuta
+      // w trybie czekania), nie może się zaliczyć sam
+      this.sensitiveOnset = this.strikes.has(midi) && !tr.on;
+      this.noteOnset = null;
       const recentOnset = this.lastOnsetTime >= 0 && time - this.lastOnsetTime < 0.14;
       let minPrev = Infinity;
       for (let j = 1; j <= 10; j++) minPrev = Math.min(minPrev, tr.history[(tr.hPos - j + HISTORY * 2) % HISTORY]);
@@ -798,16 +971,27 @@ export class PitchDetector {
           if (tr.misses > 16 && time - tr.offTime > 0.5 && tr.offPending < 0) this.tracks.delete(midi);
           continue;
         }
+        // transjent tego dźwięku: gdy po uderzeniu przyszedł jeszcze inny (kliknięcie metronomu, druga ręka), niski
+        // dźwięk, widoczny dopiero w długim oknie, dostawałby czas i ocenę wzrostu od tamtego
+        const picked = this.pickOnset(midi, tr, time, windowAge);
+        this.noteOnset = picked?.t ?? null;
         const rose = tr.hits >= 3 && tr.streakMax >= tr.startSal * 1.6;
         const recentlyOff = time - tr.offTime < 0.45;
         let ok: boolean;
         if (exp) {
-          ok = tr.onsetAtStart || rose;
+          // dźwięk do uderzenia rozpoznany później niż jego transjent (dolna nuta oktawy) — wystarczy transjent, zaraz po
+          // którym jego alikwoty wzrosły
+          ok = tr.onsetAtStart || rose || (!!picked?.fits && this.strikes.has(midi));
         } else {
           // Nieoczekiwany dźwięk ze średniego okna czeka, aż długie okno pokaże ewentualny bas,
           // którego alikwotem może być ten „dźwięk”.
           const settle = midi < this.lowSplit ? 0 : SETTLE;
           ok = tr.hits >= 2 && ((tr.onsetAtStart && time - this.lastOnsetTime >= settle) || (tr.hits >= 9 && rose));
+          // struna ma kilka alikwotów; pojedynczy pik (szelest, gwizd, głos w wysokim rejestrze) to nie klawisz
+          if (ok && (supportByMidi.get(midi) ?? 0) < 2) {
+            ok = false;
+            reject(midi, 'jeden alikwot');
+          }
           const veto = ok ? this.scoreVeto(midi, sal, time) : null;
           if (veto) {
             ok = false;
@@ -820,7 +1004,7 @@ export class PitchDetector {
           !tr.offByDecay &&
           sal >= tr.offSal * 0.5 &&
           (exp || tr.hits >= 2) &&
-          !(newStrike && recentOnset && sal > tr.offSal * 1.8 && this.noteRise(midi, time, true) > 0.4)
+          !(newStrike && recentOnset && sal > tr.offSal * 1.8 && this.ownRise(midi, time, true, held) > 0.4)
         ) {
           // chwilowy zanik — ten sam dźwięk trwa dalej
           tr.on = true;
@@ -839,8 +1023,14 @@ export class PitchDetector {
           // łagodniejszy próg tylko dla nowego dźwięku, który według nut ma być teraz uderzony — powrót niedawno
           // brzmiącego dźwięku (dudnienia, wybrzmiewanie akordu) wymaga pełnego dowodu
           const f = this.strikes.has(midi) ? this.T.strikeRise : 1;
-          ok = this.noteRise(midi, time, recent) > (recent ? (held ? 0.75 : this.T.riseAgain) : this.T.riseNew * f) && (!recent || newStrike);
+          ok = this.ownRise(midi, time, recent, held || (!exp && !recent)) > (recent ? (held ? 0.75 : this.T.riseAgain) : this.T.riseNew * f) && (!recent || newStrike);
           if (!ok) reject(midi, recent ? 'wzrost (niedawny)' : 'wzrost');
+          // wybrzmiała nuta trzymana albo spoza nut wraca tylko z siłą uderzenia — tuż nad szumem jej alikwoty falują
+          // i każdy transjent (kliknięcie, inny klawisz) mógłby ją „uderzyć” ponownie
+          if (ok && recent && tr.offByDecay && (held || !exp) && sal < tr.peakSal * 0.25) {
+            ok = false;
+            reject(midi, 'wybrzmiała');
+          }
           // powrót dźwięku, który jest alikwotem świeżo uderzonego basu, wymaga własnej, dużej siły
           if (ok && recent) {
             const low = this.lowerStrike(midi, time, detected);
@@ -858,7 +1048,7 @@ export class PitchDetector {
           tr.on = true;
           tr.onFrame = this.frameIndex;
           tr.peakSal = sal;
-          tr.onTime = this.onsetTimeFor(tr, windowAge, time);
+          tr.onTime = picked?.fits && picked.t > tr.onTime + 0.05 ? picked.t : this.onsetTimeFor(tr, windowAge, time);
           events.push({ type: 'on', midi, time: tr.onTime, velocity: this.velocity(sal), why: time - tr.offTime < 1.5 ? 'again' : 'new' });
         }
       } else {
@@ -892,6 +1082,7 @@ export class PitchDetector {
         }
       }
     }
+    this.noteOnset = null;
     this.maskedExpected(time, detected, events);
     this.sensitiveOnset = false;
   }
@@ -949,7 +1140,7 @@ export class PitchDetector {
         const strong = held || sensitive;
         const onset = this.lastOnsetTime;
         if (onset < 0 || time - onset >= 0.14 || onset <= tr.onTime + 0.08) continue;
-        if (sal >= minPrev * (strong ? 1.8 : 1.35) && this.noteRise(midi, time, true) > (strong ? 0.75 : 0.4)) return onset;
+        if (sal >= minPrev * (strong ? 1.8 : 1.35) && this.ownRise(midi, time, true, held) > (strong ? 0.75 : 0.4)) return onset;
         if (!sensitive && this.strikes.has(midi) && this.releasedAndRestruck(tr, sal, time)) return onset;
       }
       return -1;
@@ -969,34 +1160,50 @@ export class PitchDetector {
       if (!model) continue;
       const tr = this.tracks.get(m);
       // czuły zegar tylko dla dźwięku, który teraz nie brzmi (jak w track)
-      this.sensitiveOnset = !tr || !tr.on;
-      const since = time - this.lastOnsetTime;
-      if (this.lastOnsetTime < 0 || since < 0.05 || since > 0.15) continue;
-      if (tr && (tr.on || tr.offPending >= 0) && (this.frameIndex - tr.onFrame) / this.fps < 0.3) continue;
-      if (tr && tr.on && this.lastOnsetTime <= tr.onTime + 0.08) continue;
-      if (tr && !tr.on && tr.offPending < 0 && this.lastOnsetTime <= tr.onTime + 0.08) continue;
-      const restrike = !!tr && (tr.on || time - tr.offTime < 1.5);
-      if (this.noteRise(m, time, restrike) < 0.8) continue;
-      // ton podstawowy musi być w widmie (choćby „cudzy”)
-      const spec = this.specs[m < this.lowSplit && this.longReady ? 1 : 0];
-      const lo = model.lo[1];
-      const hi = model.hi[1];
-      if (!spec.peaks.some((p) => p.f >= lo && p.f <= hi)) continue;
-      // skok tłumaczy świeżo uderzony niższy dźwięk, którego alikwotem jest ten dźwięk
-      if (this.lowerStrike(m, time, detected) > 0) continue;
-      const t = tr ?? {
-        on: false, onTime: 0, onFrame: 0, peakSal: 0, hits: 0, misses: 0, firstSeen: time, startSal: 0, streakMax: 0,
-        onsetAtStart: true, offTime: -10, offSal: 0, offPending: -1, offByDecay: false, lastSal: 0, history: new Float64Array(HISTORY), hPos: 0,
-      };
-      if (!tr) this.tracks.set(m, t);
-      if (t.on || t.offPending >= 0) events.push({ type: 'off', midi: m, time: t.offPending >= 0 ? t.offPending : time, velocity: 0 });
-      t.on = true;
-      t.offPending = -1;
-      t.onFrame = this.frameIndex;
-      t.onTime = this.lastOnsetTime;
-      t.peakSal = Math.max(t.lastSal, 1e-4);
-      events.push({ type: 'on', midi: m, time: t.onTime, velocity: 0.5, why: 'masked' });
+      const sensitive = !tr || !tr.on;
+      this.sensitiveOnset = sensitive;
+      // ostatni transjent, a gdy był nim klik metronomu — także ten tuż przed nim (klik nie zasłania uderzenia)
+      let i = this.onsetMarks.length - 1;
+      while (i >= 0 && !(sensitive ? this.onsetMarks[i].any : this.onsetMarks[i].strict)) i--;
+      for (let tries = 0; i >= 0 && tries < 2; tries++) {
+        const o = this.onsetMarks[i];
+        this.noteOnset = o.t;
+        if (this.tryMasked(m, model, tr, time, detected, events) || !o.click) break;
+        i--;
+        while (i >= 0 && !(sensitive ? this.onsetMarks[i].any : this.onsetMarks[i].strict)) i--;
+      }
+      this.noteOnset = null;
     }
+  }
+
+  private tryMasked(m: number, model: NoteModel, tr: NoteTrack | undefined, time: number, detected: Detected[], events: DetectorEvent[]): boolean {
+    const since = time - this.lastOnsetTime;
+    if (this.lastOnsetTime < 0 || since < 0.05 || since > 0.15) return false;
+    if (tr && (tr.on || tr.offPending >= 0) && (this.frameIndex - tr.onFrame) / this.fps < 0.3) return false;
+    if (tr && tr.on && this.lastOnsetTime <= tr.onTime + 0.08) return false;
+    if (tr && !tr.on && tr.offPending < 0 && this.lastOnsetTime <= tr.onTime + 0.08) return false;
+    const restrike = !!tr && (tr.on || time - tr.offTime < 1.5);
+    if (this.ownRise(m, time, restrike) < 0.8) return false;
+    // ton podstawowy musi być w widmie (choćby „cudzy”)
+    const spec = this.specs[m < this.lowSplit && this.longReady ? 1 : 0];
+    const lo = model.lo[1];
+    const hi = model.hi[1];
+    if (!spec.peaks.some((p) => p.f >= lo && p.f <= hi)) return false;
+    // skok tłumaczy świeżo uderzony niższy dźwięk, którego alikwotem jest ten dźwięk
+    if (this.lowerStrike(m, time, detected) > 0) return false;
+    const t = tr ?? {
+      on: false, onTime: 0, onFrame: 0, peakSal: 0, hits: 0, misses: 0, firstSeen: time, startSal: 0, streakMax: 0,
+      onsetAtStart: true, offTime: -10, offSal: 0, offPending: -1, offByDecay: false, lastSal: 0, history: new Float64Array(HISTORY), hPos: 0,
+    };
+    if (!tr) this.tracks.set(m, t);
+    if (t.on || t.offPending >= 0) events.push({ type: 'off', midi: m, time: t.offPending >= 0 ? t.offPending : time, velocity: 0 });
+    t.on = true;
+    t.offPending = -1;
+    t.onFrame = this.frameIndex;
+    t.onTime = this.lastOnsetTime;
+    t.peakSal = Math.max(t.lastSal, 1e-4);
+    events.push({ type: 'on', midi: m, time: t.onTime, velocity: 0.5, why: 'masked' });
+    return true;
   }
 
   /**
@@ -1056,27 +1263,94 @@ export class PitchDetector {
    * ale częstsze transjenty rozregulowałyby reguły dla dźwięków spoza nut (wolna gra) — dostają ostry zegar.
    */
   private get lastOnsetTime(): number {
+    if (this.noteOnset !== null) return this.noteOnset;
     return this.sensitiveOnset ? this.onsetAny : this.onsetStrict;
   }
 
   /**
-   * Dowód uderzenia właśnie tego klawisza przy ostatnim transjencie: o ile (ln) poziom w pasmach trzech
-   * pierwszych alikwotów po transjencie przewyższa maksimum sprzed niego. Dudnienia brzmiących dźwięków
-   * mieszczą się w swojej obwiedni, nowe uderzenie ją przekracza. Mediana, bo inna nuta podbija
-   * najwyżej jeden z tych alikwotów.
+   * Transjent, przy którym uderzono dźwięk `midi`. Zwykle ostatni, ale gdy po uderzeniu przyszedł jeszcze inny
+   * (kliknięcie metronomu, druga ręka), niski dźwięk, widoczny dopiero w długim oknie, dostawałby czas i ocenę wzrostu
+   * od tamtego. Wybieramy najpóźniejszy transjent, w chwili którego alikwoty dźwięku nie przebyły jeszcze połowy
+   * swojego wzrostu; `fits` — przebyły ją zaraz po nim (w 0,6 długości okna). Null — żaden nie pasuje.
    */
-  private noteRise(midi: number, time: number, restrike = false): number {
+  private pickOnset(midi: number, tr: NoteTrack, time: number, windowAge: number): { t: number; fits: boolean } | null {
+    // dźwięk, który według nut jest teraz uderzany, bywa rozpoznany później (dolna nuta oktawy) — szukamy dalej wstecz,
+    // ale nie przed chwilą, w której stał się „do uderzenia” (inaczej przejąłby uderzenie niższej nuty, której jest alikwotem)
+    const since = this.strikeSince.get(midi);
+    const from = Math.min(tr.firstSeen - windowAge - this.T.onsetLead, since !== undefined ? Math.max(time - 0.45, since - 0.1) : Infinity);
+    const sensitive = this.sensitiveOnset;
+    const cands = this.onsetMarks.filter((o) => (sensitive ? o.any : o.strict) && o.t >= from);
+    const long = midi < 72 && this.longReady;
+    const soon = (0.6 * (long ? this.specs[1].n : this.specs[0].n)) / this.sampleRate;
+    for (let i = cands.length - 1; i >= 0; i--) {
+      const t = cands[i].t;
+      const full = this.noteRise(midi, time, false, t);
+      if (full <= 0.2) continue;
+      // wzrost do 10 ms po transjencie (rozrzut czasu transjentu względem uderzenia)
+      if (this.noteRise(midi, time, false, t, 0.01) >= full * 0.5) continue;
+      return { t, fits: this.noteRise(midi, time, false, t, soon) >= full * 0.5 };
+    }
+    return null;
+  }
+
+  /**
+   * Wzrost alikwotów dźwięku; z `guard` (nowy dźwięk spoza nut albo trzymany według nut) i przy kliknięciu metronomu —
+   * ponad wzrost całego widma: kliknięcie, stuk czy szelest podnoszą wszystkie prążki naraz. Ponownych uderzeń
+   * brzmiącego dźwięku (powtórzenia) tak nie liczymy: po dołku jego alikwoty rosną niewiele więcej niż szum młoteczka.
+   */
+  private ownRise(midi: number, time: number, restrike = false, guard = false): number {
+    const rise = this.noteRise(midi, time, restrike);
+    const onset = this.lastOnsetTime;
+    if (rise <= 0 || !(guard || this.onsetMarks.some((o) => o.t === onset && o.click))) return rise;
+    return rise - this.broadRise(time, onset, !restrike && midi < 72 && this.longReady, restrike);
+  }
+
+  /**
+   * Wzrost całego widma przy transjencie: 25. percentyl wzrostu prążków 150–4000 Hz (co drugi prążek), liczony tak
+   * samo jak w `noteRise`. Uderzony dźwięk podnosi tylko swoje alikwoty i ich otoczenie, szerokopasmowy trzask — wszystko.
+   */
+  private broadRise(time: number, onset: number, long: boolean, restrike: boolean): number {
+    if (onset < 0) return 0;
+    const key = `${onset}|${long}|${restrike}`;
+    const cached = this.broadCache.get(key);
+    if (cached !== undefined) return cached;
+    const spec = long ? this.specs[1] : this.specs[0];
+    const ring = long ? this.logRingLong : this.logRing;
+    const pos = long ? this.logPosLong : this.logPos;
+    const n = ring.length;
+    const since = Math.round((time - onset) * this.fps);
+    let res = 0;
+    if (since >= 0 && since <= n - 6) {
+      const at = (i: number) => ring[(pos - 1 - i + n * 2) % n];
+      const rises: number[] = [];
+      const k1 = Math.min(ring[0].length - 1, Math.round(4000 / spec.binHz));
+      for (let b = Math.round(150 / spec.binHz); b <= k1; b += 2) rises.push(this.binRise(at, b, since, n, restrike, 0));
+      rises.sort((a, b) => a - b);
+      res = Math.max(0, rises[rises.length >> 2] ?? 0);
+    }
+    this.broadCache.set(key, res);
+    return res;
+  }
+
+  /**
+   * Dowód uderzenia właśnie tego klawisza przy transjencie `onset` (domyślnie ostatnim): o ile (ln) poziom w pasmach
+   * trzech pierwszych alikwotów po transjencie przewyższa maksimum sprzed niego. Dudnienia brzmiących dźwięków
+   * mieszczą się w swojej obwiedni, nowe uderzenie ją przekracza. Mediana, bo inna nuta podbija najwyżej jeden
+   * z tych alikwotów. `span` — ile sekund po transjencie brać pod uwagę.
+   */
+  private noteRise(midi: number, time: number, restrike = false, onset = this.lastOnsetTime, span = Infinity): number {
     const model = this.models[midi - this.minMidi];
-    if (!model || this.lastOnsetTime < 0) return 0;
+    if (!model || onset < 0) return 0;
     // ponowne uderzenie: krótsze okno lepiej widzi przerwę; nowy dźwięk: dłuższe lepiej oddziela sąsiednie półtony
     const long = !restrike && midi < 72 && this.longReady;
     const spec = long ? this.specs[1] : this.specs[0];
     const ring = long ? this.logRingLong : this.logRing;
     const pos = long ? this.logPosLong : this.logPos;
     const n = ring.length;
-    const since = Math.round((time - this.lastOnsetTime) * this.fps);
+    const since = Math.round((time - onset) * this.fps);
     if (since < 0 || since > n - 6) return 0;
     const at = (i: number) => ring[(pos - 1 - i + n * 2) % n];
+    const first = Number.isFinite(span) ? Math.max(0, since - Math.round(span * this.fps)) : 0;
     const rises: number[] = [];
     for (let k = 1; k <= 3; k++) {
       const f = model.f0 * k;
@@ -1084,30 +1358,30 @@ export class PitchDetector {
       const c = Math.round(f / spec.binHz);
       if (c < 3 || c >= ring[0].length - 2) continue;
       let best = 0;
-      for (let b = c - 1; b <= c + 1; b++) {
-        let rise: number;
-        if (restrike) {
-          // ponowne uderzenie: obecny poziom (średnia 3 ramek) ponad najniższą 3-ramkową średnią wokół
-          // transjentu — dołek po puszczeniu klawisza bywa rozmyty i wypada już po transjencie
-          const last = Math.min(n - 3, since + 6);
-          let minAvg = Infinity;
-          for (let i = 0; i <= last; i++) minAvg = Math.min(minAvg, (at(i)[b] + at(i + 1)[b] + at(i + 2)[b]) / 3);
-          rise = (at(0)[b] + at(1)[b] + at(2)[b]) / 3 - minAvg;
-        } else {
-          // nowy dźwięk: ponad maksimum sprzed transjentu
-          let after = -Infinity;
-          for (let i = 0; i <= since; i++) after = Math.max(after, at(i)[b]);
-          let before = -Infinity;
-          for (let i = since + 2; i <= Math.min(n - 1, since + 12); i++) before = Math.max(before, at(i)[b]);
-          rise = after - before;
-        }
-        best = Math.max(best, rise);
-      }
+      for (let b = c - 1; b <= c + 1; b++) best = Math.max(best, this.binRise(at, b, since, n, restrike, first));
       rises.push(best);
     }
     if (!rises.length) return 0;
     rises.sort((a, b) => a - b);
     return rises[(rises.length - 1) >> 1];
+  }
+
+  /** Wzrost log-amplitudy prążka `b` przy transjencie sprzed `since` ramek (zob. noteRise); `first` — najnowsza ramka „po”. */
+  private binRise(at: (i: number) => Float32Array, b: number, since: number, n: number, restrike: boolean, first: number): number {
+    if (restrike) {
+      // ponowne uderzenie: obecny poziom (średnia 3 ramek) ponad najniższą 3-ramkową średnią wokół
+      // transjentu — dołek po puszczeniu klawisza bywa rozmyty i wypada już po transjencie
+      const last = Math.min(n - 3, since + 6);
+      let minAvg = Infinity;
+      for (let i = 0; i <= last; i++) minAvg = Math.min(minAvg, (at(i)[b] + at(i + 1)[b] + at(i + 2)[b]) / 3);
+      return (at(0)[b] + at(1)[b] + at(2)[b]) / 3 - minAvg;
+    }
+    // nowy dźwięk: ponad maksimum sprzed transjentu
+    let after = -Infinity;
+    for (let i = Math.min(first, since); i <= since; i++) after = Math.max(after, at(i)[b]);
+    let before = -Infinity;
+    for (let i = since + 2; i <= Math.min(n - 1, since + 12); i++) before = Math.max(before, at(i)[b]);
+    return after - before;
   }
 
   private detectOnset(time: number): void {
@@ -1120,10 +1394,12 @@ export class PitchDetector {
     const k0 = Math.floor(100 / s.binHz);
     const k1 = Math.min(mag.length - 1, Math.ceil(5000 / s.binHz));
     let flux = 0;
+    const diff = this.onsetDiff;
     for (let k = k0; k <= k1; k++) {
       // jak w logRing: szum tła nie wnosi strumienia widmowego
       const cur = Math.max(mag[k], nz[k]);
       const d = Math.log(cur + 1e-5) - Math.log(prev[k] + 1e-5);
+      diff[k] = d;
       if (d > 0) flux += d;
       prev[k] = cur;
     }
@@ -1137,8 +1413,16 @@ export class PitchDetector {
     const strict = flux > med * 2.2 + 0.035 && flux > last;
     const band = this.T.bandOnset && this.bandOnset(mag, nz);
     const at = time - (s.n * 0.5) / this.sampleRate;
-    if (strict && (this.onsetStrict < 0 || time - this.onsetStrict > 0.05)) this.onsetStrict = at;
-    if ((strict || band) && (this.onsetAny < 0 || time - this.onsetAny > 0.05)) this.onsetAny = at;
+    if (strict && this.clicks.length) this.hearClick(at);
+    const newStrict = strict && (this.onsetStrict < 0 || time - this.onsetStrict > 0.05);
+    const newAny = (strict || band) && (this.onsetAny < 0 || time - this.onsetAny > 0.05);
+    if (newStrict) this.onsetStrict = at;
+    if (newAny) this.onsetAny = at;
+    if (newStrict || newAny) {
+      this.onsetMarks.push({ t: at, strict: newStrict, any: newAny, click: this.clickNear(at) });
+      // pamięć transjentów: tyle, ile historii widma (pickOnset sięga do okna długiego i onsetLead wstecz)
+      while (this.onsetMarks.length && this.onsetMarks[0].t < at - 0.6) this.onsetMarks.shift();
+    }
   }
 
   /**
@@ -1201,6 +1485,16 @@ export class PitchDetector {
     const cents = csum / wsum;
     return { midi: model.midi, cents, freq: model.f0 * Math.pow(2, cents / 1200) };
   }
+}
+
+function inRanges(f: number, ranges: number[]): boolean {
+  for (let i = 0; i + 1 < ranges.length; i += 2) if (f >= ranges[i] && f <= ranges[i + 1]) return true;
+  return false;
+}
+
+function medianOf(v: number[]): number {
+  const s = [...v].sort((a, b) => a - b);
+  return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : NaN;
 }
 
 function copyMatch(src: Match, dst: Match): void {

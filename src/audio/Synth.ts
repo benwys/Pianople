@@ -145,11 +145,12 @@ export class PianoSynth {
   }
 
   click(when: number, accent: boolean, volume = 0.5): void {
-    this.listener?.({ kind: 'click', when, accent, volume });
+    const freq = accent ? 1760 : 1175;
+    this.listener?.({ kind: 'click', when, accent, volume, freq });
     const ctx = this.ctx;
     const o = ctx.createOscillator();
     o.type = 'square';
-    o.frequency.value = accent ? 1760 : 1175;
+    o.frequency.value = freq;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, when);
     g.gain.exponentialRampToValueAtTime(0.12 * volume * (accent ? 1.4 : 1), when + 0.002);
