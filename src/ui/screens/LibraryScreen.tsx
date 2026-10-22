@@ -1,11 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  facetCounts,
+  filterAndSort,
+  makeEntry,
+  NO_FILTERS,
+  pageRange,
+  songRecords,
+  type LibCategory,
+  type LibEntry,
+  type LibFilters,
+  type LibSort,
+  type LibStatus,
+} from '../../data/libraryQuery';
 import { difficultyOf, LEVELS, SONGS } from '../../data/songs';
 import { removeUserSong, userSongsStore } from '../../data/userSongs';
 import { buildSong } from '../../music/song';
-import type { Level, Song, SongCategory } from '../../music/types';
+import type { Level, Song } from '../../music/types';
 import { go } from '../../router';
-import { progressStore, songStars } from '../../store/progress';
-import { useStore } from '../../store/store';
+import { progressStore } from '../../store/progress';
+import { persistentStore, useStore } from '../../store/store';
 import { formatDuration, plural } from '../format';
 import { Icon, Stars } from '../Icons';
 import { ImportMidiDialog } from '../ImportMidiDialog';
@@ -13,9 +26,9 @@ import { chunk, Empty, Pager, PagerNav, Seg, Sheet, TopBar, useFitGrid } from '.
 import { LEVEL_COLORS } from '../theme';
 import './library.css';
 
-const CATEGORIES: (SongCategory | 'wszystkie')[] = ['wszystkie', 'dziecięce', 'ludowe', 'klasyka', 'świąteczne', 'okolicznościowe', 'własne'];
+const CATEGORIES: LibCategory[] = ['wszystkie', 'dziecięce', 'ludowe', 'klasyka', 'świąteczne', 'okolicznościowe', 'własne'];
 
-const CATEGORY_LABELS: Record<SongCategory | 'wszystkie', string> = {
+const CATEGORY_LABELS: Record<LibCategory, string> = {
   wszystkie: 'Wszystkie kategorie',
   dziecięce: 'Dziecięce',
   ludowe: 'Ludowe',
@@ -26,10 +39,32 @@ const CATEGORY_LABELS: Record<SongCategory | 'wszystkie', string> = {
   ćwiczenie: 'Ćwiczenia',
 };
 
-interface LibEntry {
-  song: Song;
-  user: boolean;
-}
+const STATUSES: { v: LibStatus; label: string; short: string }[] = [
+  { v: 'all', label: 'Każdy postęp', short: 'Każdy' },
+  { v: 'new', label: 'Jeszcze niegrane', short: 'Nowe' },
+  { v: 'learning', label: 'W trakcie nauki', short: 'W trakcie' },
+  { v: 'mastered', label: 'Opanowane (3 ★)', short: 'Opanowane' },
+];
+
+const SORTS: { v: LibSort; label: string; short: string }[] = [
+  { v: 'difficulty', label: 'Wg trudności', short: 'Trudność' },
+  { v: 'title', label: 'Wg tytułu A–Z', short: 'Tytuł' },
+  { v: 'composer', label: 'Wg kompozytora', short: 'Kompozytor' },
+  { v: 'recent', label: 'Ostatnio grane', short: 'Ostatnie' },
+];
+
+type LibView = 'list' | 'grid';
+
+/** Widok i sortowanie zostają między uruchomieniami. */
+const prefsStore = persistentStore<{ view: LibView; sort: LibSort }>('pianople.library.v1', { view: 'list', sort: 'difficulty' });
+
+/** Filtry i miejsce na liście zostają do odświeżenia strony — powrót z utworu nie gubi wyszukiwania. */
+let session: LibFilters & { anchor: number } = { ...NO_FILTERS, anchor: 0 };
+
+const FIT = {
+  grid: { laptop: { minW: 15, minH: 8, gap: 0.7 }, compact: { minW: 12.5, minH: 6.4, gap: 0.7 } },
+  list: { laptop: { minW: 19, minH: 3.3, gap: 0.5 }, compact: { minW: 16, minH: 2.5, gap: 0.4 } },
+};
 
 function useLaptopLayout(): boolean {
   const query = '(min-width: 1100px) and (min-height: 680px)';
@@ -49,41 +84,78 @@ function handsLabel(song: Song): string {
   return song.hands[0] === 'L' ? 'L' : 'P';
 }
 
-function SongCard({ entry, stars, i, onOpen, onDelete }: { entry: LibEntry; stars: number; i: number; onOpen: () => void; onDelete: () => void }) {
-  const s = entry.song;
+function countLabel(n: number): string {
+  return `${n} ${plural(n, 'utwór', 'utwory', 'utworów')}`;
+}
+
+function Meta({ s }: { s: Song }) {
   return (
-    <div className={`lib-tile enter ${entry.user ? 'is-user' : ''}`} style={{ ['--i' as string]: i }}>
-      <button className="lib-card" onClick={onOpen} aria-label={`Otwórz utwór ${s.title}`}>
-        <span className="lib-level" style={{ ['--lvl' as string]: LEVEL_COLORS[s.level] }} aria-hidden="true">
-          <span className="lib-level-num">{s.level}</span>
-        </span>
-        <span className="lib-body">
-          <span className="lib-top">
+    <>
+      <span>{s.keyName}</span>
+      <span className="lib-sep" aria-hidden="true">
+        ·
+      </span>
+      <span>{s.timeSig.join('/')}</span>
+      <span className="lib-sep" aria-hidden="true">
+        ·
+      </span>
+      <span>{formatDuration(s.stats.seconds)}</span>
+      <span className="lib-sep" aria-hidden="true">
+        ·
+      </span>
+      <span className="lib-hands">
+        <Icon name="hand" />
+        {handsLabel(s)}
+      </span>
+    </>
+  );
+}
+
+function SongTile({ entry, view, i, intro, onOpen, onDelete }: { entry: LibEntry; view: LibView; i: number; intro: boolean; onOpen: () => void; onDelete: () => void }) {
+  const s = entry.song;
+  const level = (
+    <span className="lib-level" style={{ ['--lvl' as string]: LEVEL_COLORS[s.level] }} aria-hidden="true">
+      <span className="lib-level-num">{s.level}</span>
+    </span>
+  );
+  return (
+    <div className={`lib-tile ${intro ? 'enter' : ''} ${view === 'list' ? 'is-row' : ''} ${entry.user ? 'is-user' : ''}`} style={{ ['--i' as string]: Math.min(i, 16) }}>
+      {view === 'grid' ? (
+        <button className="lib-card" onClick={onOpen} aria-label={`Otwórz utwór ${s.title}`}>
+          {level}
+          <span className="lib-body">
+            <span className="lib-top">
+              {entry.user && <span className="tag lib-midi">MIDI</span>}
+              <span className="lib-stars">{entry.stars > 0 && <Stars n={entry.stars} />}</span>
+            </span>
+            <span className="lib-title clamp-2">{s.title}</span>
+            <span className="lib-composer">{s.composer}</span>
+            <span className="tag lib-meta">
+              <Meta s={s} />
+            </span>
+          </span>
+        </button>
+      ) : (
+        <button className="lib-card lib-row" onClick={onOpen} aria-label={`Otwórz utwór ${s.title}`}>
+          {level}
+          <span className="lib-body">
+            <span className="lib-row-title">{s.title}</span>
+            <span className="lib-row-sub">
+              <span className="lib-row-composer">{s.composer}</span>
+              <span className="lib-row-meta">
+                <span className="lib-sep" aria-hidden="true">
+                  ·
+                </span>
+                <Meta s={s} />
+              </span>
+            </span>
+          </span>
+          <span className="lib-row-end">
             {entry.user && <span className="tag lib-midi">MIDI</span>}
-            <span className="lib-stars">{stars > 0 && <Stars n={stars} />}</span>
+            {entry.stars > 0 && <Stars n={entry.stars} />}
           </span>
-          <span className="lib-title clamp-2">{s.title}</span>
-          <span className="lib-composer">{s.composer}</span>
-          <span className="tag lib-meta">
-            <span>{s.keyName}</span>
-            <span className="lib-sep" aria-hidden="true">
-              ·
-            </span>
-            <span>{s.timeSig.join('/')}</span>
-            <span className="lib-sep" aria-hidden="true">
-              ·
-            </span>
-            <span>{formatDuration(s.stats.seconds)}</span>
-            <span className="lib-sep" aria-hidden="true">
-              ·
-            </span>
-            <span className="lib-hands">
-              <Icon name="hand" />
-              {handsLabel(s)}
-            </span>
-          </span>
-        </span>
-      </button>
+        </button>
+      )}
       {entry.user && (
         <button className="icon-btn sm lib-del" onClick={onDelete} aria-label={`Usuń utwór ${s.title}`} title="Usuń z biblioteki">
           <Icon name="trash" />
@@ -93,67 +165,147 @@ function SongCard({ entry, stars, i, onOpen, onDelete }: { entry: LibEntry; star
   );
 }
 
+function withCount(label: string, n: number | undefined): string {
+  return `${label} (${n ?? 0})`;
+}
+
 export function LibraryScreen() {
   const p = useStore(progressStore);
   const userLibrary = useStore(userSongsStore);
-  const [level, setLevel] = useState<Level | 0>(0);
-  const [cat, setCat] = useState<SongCategory | 'wszystkie'>('wszystkie');
-  const [page, setPage] = useState(0);
+  const prefs = useStore(prefsStore);
+  const [filters, setFiltersState] = useState<LibFilters>(() => ({
+    query: session.query,
+    level: session.level,
+    category: session.category,
+    status: session.status,
+  }));
+  const [anchor, setAnchorState] = useState(session.anchor);
   const [importOpen, setImportOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Song | null>(null);
+  // kafelki wjeżdżają tylko przy wejściu na ekran, nie przy każdej literze wyszukiwania
+  const [intro, setIntro] = useState(true);
   const laptop = useLaptopLayout();
   const gridRef = useRef<HTMLDivElement>(null);
-  const fit = useFitGrid(gridRef, laptop ? { minW: 15, minH: 8, gap: 0.7 } : { minW: 12.5, minH: 6.4, gap: 0.7 });
+  const searchRef = useRef<HTMLInputElement>(null);
+  const fit = useFitGrid(gridRef, FIT[prefs.view][laptop ? 'laptop' : 'compact']);
 
-  const songs = useMemo(() => SONGS.map((d) => buildSong(d)), []);
-  const userSongs = useMemo(() => userLibrary.songs.map((d) => buildSong(d)), [userLibrary.songs]);
+  const setAnchor = (a: number) => {
+    session = { ...session, anchor: a };
+    setAnchorState(a);
+  };
+  const setFilters = (patch: Partial<LibFilters>) => {
+    const next = { ...filters, ...patch };
+    session = { ...next, anchor: 0 };
+    setFiltersState(next);
+    setAnchorState(0);
+  };
+  const setPrefs = (patch: Partial<typeof prefs>) => {
+    prefsStore.set(patch);
+    if (patch.sort) setAnchor(0);
+  };
 
-  const list = useMemo<LibEntry[]>(() => {
-    const match = (s: Song) => (level === 0 || s.level === level) && (cat === 'wszystkie' || s.category === cat);
-    const builtIn = songs.filter(match).sort((a, b) => difficultyOf(a.id) - difficultyOf(b.id));
-    const own = userSongs.filter(match).sort((a, b) => difficultyOf(a.id) - difficultyOf(b.id));
-    return [...own.map((song) => ({ song, user: true })), ...builtIn.map((song) => ({ song, user: false }))];
-  }, [songs, userSongs, level, cat]);
+  const builtIn = useMemo(() => SONGS.map((d) => ({ song: buildSong(d), difficulty: difficultyOf(d.id) })), []);
+  const own = useMemo(() => userLibrary.songs.map((d) => ({ song: buildSong(d), difficulty: difficultyOf(d.id) })), [userLibrary.songs]);
+  const entries = useMemo(() => {
+    const rec = songRecords(p);
+    return [...own.map((x) => makeEntry(x.song, true, x.difficulty, rec.get(x.song.id))), ...builtIn.map((x) => makeEntry(x.song, false, x.difficulty, rec.get(x.song.id)))];
+  }, [builtIn, own, p]);
+
+  const list = useMemo(() => filterAndSort(entries, filters, prefs.sort), [entries, filters, prefs.sort]);
+  const levelCounts = useMemo(() => facetCounts(entries, filters, 'level'), [entries, filters]);
+  const catCounts = useMemo(() => facetCounts(entries, filters, 'category'), [entries, filters]);
+  const statusCounts = useMemo(() => facetCounts(entries, filters, 'status'), [entries, filters]);
 
   const pages = chunk(list, fit.per);
-  useEffect(() => {
-    if (page > pages.length - 1) setPage(Math.max(0, pages.length - 1));
-  }, [page, pages.length]);
-  const current = Math.min(page, Math.max(0, pages.length - 1));
+  const current = Math.min(Math.floor(anchor / Math.max(1, fit.per)), Math.max(0, pages.length - 1));
+  const onPage = (i: number) => setAnchor(Math.max(0, i) * fit.per);
 
-  const chooseLevel = (value: Level | 0) => {
-    setLevel(value);
-    setPage(0);
-  };
-  const chooseCategory = (value: SongCategory | 'wszystkie') => {
-    setCat(value);
-    setPage(0);
-  };
+  const extraActive = (filters.category !== 'wszystkie' ? 1 : 0) + (filters.status !== 'all' ? 1 : 0);
+  const anyActive = extraActive > 0 || filters.level !== 0 || filters.query.trim() !== '';
+
+  useEffect(() => {
+    const t = setTimeout(() => setIntro(false), 1200);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.overlay')) return;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const confirmDelete = () => {
     if (!pendingDelete) return;
     removeUserSong(pendingDelete.id);
     setPendingDelete(null);
   };
 
-  const selectedLevel = level === 0 ? null : LEVELS[level];
+  const ownCount = userLibrary.songs.length;
+  const sub = `${countLabel(SONGS.length)} z domeny publicznej${ownCount ? ` · ${ownCount} ${plural(ownCount, 'własny', 'własne', 'własnych')}` : ''}`;
+  const summary = filters.level !== 0 ? `${LEVELS[filters.level].name}: ${list.length}` : anyActive ? `${list.length} z ${entries.length}` : countLabel(list.length);
+
+  const categorySelect = (
+    <select className="chip lib-select" value={filters.category} onChange={(e) => setFilters({ category: e.target.value as LibCategory })} aria-label="Kategoria utworów">
+      {CATEGORIES.map((c) => (
+        <option key={c} value={c}>
+          {c === 'wszystkie' ? CATEGORY_LABELS[c] : withCount(CATEGORY_LABELS[c], catCounts.get(c))}
+        </option>
+      ))}
+    </select>
+  );
 
   return (
     <div className="screen lib-screen">
-      <TopBar title="Biblioteka" sub={`${SONGS.length} ${plural(SONGS.length, 'utwór', 'utwory', 'utworów')} z domeny publicznej`}>
-        <button className="btn sm lib-import" onClick={() => setImportOpen(true)}>
-          <Icon name="upload" /> Importuj MIDI / MP3
+      <TopBar title="Biblioteka" sub={sub}>
+        <button className="btn sm lib-import" onClick={() => setImportOpen(true)} title="Importuj MIDI / MP3">
+          <Icon name="upload" /> <span className="lib-import-label">Importuj MIDI / MP3</span>
         </button>
       </TopBar>
 
-      <div className="lib-filters">
+      <div className="lib-tools">
+        <label className="lib-search">
+          <Icon name="search" />
+          <input
+            ref={searchRef}
+            type="search"
+            value={filters.query}
+            placeholder={laptop ? 'Szukaj tytułu, kompozytora, tonacji…  ( / )' : 'Szukaj…'}
+            onChange={(e) => setFilters({ query: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && filters.query) {
+                e.preventDefault();
+                setFilters({ query: '' });
+              } else if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+            }}
+            aria-label="Szukaj utworu"
+            enterKeyHint="search"
+            autoComplete="off"
+            spellCheck={false}
+          />
+          {filters.query && (
+            <button className="lib-search-clear" onClick={() => setFilters({ query: '' })} aria-label="Wyczyść wyszukiwanie" title="Wyczyść">
+              <Icon name="close" />
+            </button>
+          )}
+        </label>
+
         <Seg
           className="lib-levels"
           size="sm"
           label="Poziom trudności"
-          value={level}
-          onChange={chooseLevel}
+          value={filters.level}
+          onChange={(level) => setFilters({ level })}
           options={[
-            { v: 0, label: 'Wszystkie' },
+            { v: 0, label: laptop ? 'Wszystkie' : 'Wsz.', title: 'Wszystkie poziomy' },
             ...([1, 2, 3, 4, 5] as Level[]).map((l) => ({
               v: l,
               label: (
@@ -162,69 +314,145 @@ export function LibraryScreen() {
                   {l}
                 </>
               ),
-              title: `${LEVELS[l].name} · ${LEVELS[l].hint}`,
+              title: `${LEVELS[l].name} · ${LEVELS[l].hint} · ${countLabel(levelCounts.get(String(l)) ?? 0)}`,
             })),
           ]}
         />
-        {selectedLevel && (
-          <div className="lib-level-info">
-            <span className="lib-level-name">{selectedLevel.name}</span>
-            <span className="lib-level-hint">{selectedLevel.hint}</span>
-          </div>
+
+        {laptop ? (
+          <>
+            {categorySelect}
+            <select className="chip lib-select" value={filters.status} onChange={(e) => setFilters({ status: e.target.value as LibStatus })} aria-label="Postęp">
+              {STATUSES.map((s) => (
+                <option key={s.v} value={s.v}>
+                  {s.v === 'all' ? s.label : withCount(s.label, statusCounts.get(s.v))}
+                </option>
+              ))}
+            </select>
+            <select className="chip lib-select" value={prefs.sort} onChange={(e) => setPrefs({ sort: e.target.value as LibSort })} aria-label="Sortowanie">
+              {SORTS.map((s) => (
+                <option key={s.v} value={s.v}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <button className={`chip lib-more ${extraActive ? 'on' : ''}`} onClick={() => setFiltersOpen(true)} aria-label={`Filtry i sortowanie${extraActive ? ` (aktywne: ${extraActive})` : ''}`} title="Filtry i sortowanie">
+            <Icon name="filter" />
+            {extraActive > 0 && <span className="lib-more-n">{extraActive}</span>}
+          </button>
         )}
-        <select className="chip lib-cat" value={cat} onChange={(e) => chooseCategory(e.target.value as SongCategory | 'wszystkie')} aria-label="Kategoria utworów">
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {CATEGORY_LABELS[c]}
-            </option>
-          ))}
-        </select>
+
+        <Seg
+          className="lib-view"
+          size="sm"
+          label="Widok"
+          value={prefs.view}
+          onChange={(view) => setPrefs({ view })}
+          options={[
+            { v: 'list' as LibView, label: <span className="sr-only">Lista</span>, icon: 'list', title: 'Lista — więcej utworów na stronie' },
+            { v: 'grid' as LibView, label: <span className="sr-only">Kafelki</span>, icon: 'grid', title: 'Kafelki' },
+          ]}
+        />
       </div>
 
       <div className="lib-grid-wrap">
         <div className="lib-grid" ref={gridRef}>
           {list.length === 0 ? (
             <div className="lib-empty">
-              <Empty mood="sleep" title="Brak utworów dla tych filtrów" />
+              <Empty mood="sleep" title={filters.query.trim() ? `Nic nie pasuje do „${filters.query.trim()}”` : 'Brak utworów dla tych filtrów'}>
+                {anyActive && (
+                  <button className="btn sm lib-reset" onClick={() => setFilters(NO_FILTERS)}>
+                    <Icon name="undo" /> Wyczyść filtry
+                  </button>
+                )}
+              </Empty>
             </div>
           ) : (
-            <Pager count={pages.length} page={current} onPage={setPage} label="Utwory">
-              {(i) => (
-                <div
-                  className="lib-cards"
-                  style={{
-                    gridTemplateColumns: `repeat(${fit.cols}, minmax(0, 1fr))`,
-                    gridTemplateRows: `repeat(${fit.rows}, minmax(0, 1fr))`,
-                  }}
-                >
-                  {pages[i].map((entry, k) => (
-                    <SongCard
-                      key={entry.song.id}
-                      entry={entry}
-                      stars={songStars(p, entry.song.id)}
-                      i={k}
-                      onOpen={() => go(`/utwor/${entry.song.id}`)}
-                      onDelete={() => setPendingDelete(entry.song)}
-                    />
-                  ))}
-                </div>
-              )}
+            <Pager count={pages.length} page={current} onPage={onPage} label="Utwory">
+              {(i) =>
+                Math.abs(i - current) > 1 ? null : (
+                  <div
+                    className={`lib-cards ${prefs.view === 'list' ? 'is-list' : ''}`}
+                    style={{
+                      gridTemplateColumns: `repeat(${fit.cols}, minmax(0, 1fr))`,
+                      gridTemplateRows: `repeat(${fit.rows}, minmax(0, 1fr))`,
+                      gridAutoFlow: prefs.view === 'list' ? 'column' : undefined,
+                    }}
+                  >
+                    {pages[i].map((entry, k) => (
+                      <SongTile
+                        key={entry.song.id}
+                        entry={entry}
+                        view={prefs.view}
+                        i={k}
+                        intro={intro}
+                        onOpen={() => go(`/utwor/${entry.song.id}`)}
+                        onDelete={() => setPendingDelete(entry.song)}
+                      />
+                    ))}
+                  </div>
+                )
+              }
             </Pager>
           )}
         </div>
-        {list.length > 0 && <PagerNav className="lib-pager" count={pages.length} page={current} onPage={setPage} />}
+        <div className="lib-foot">
+          <span className="lib-count" aria-live="polite">
+            {summary}
+            {anyActive && (
+              <button className="lib-clear" onClick={() => setFilters(NO_FILTERS)} title="Wyczyść filtry i wyszukiwanie">
+                wyczyść
+              </button>
+            )}
+          </span>
+          {list.length > 0 && <PagerNav className="lib-pager" count={pages.length} page={current} onPage={onPage} />}
+          <span className="lib-range">{pages.length > 1 ? pageRange(pages[current], prefs.sort) : ''}</span>
+        </div>
       </div>
 
       {importOpen && <ImportMidiDialog onClose={() => setImportOpen(false)} />}
 
+      {filtersOpen && (
+        <Sheet fixed title="Filtry i sortowanie" className="lib-filter-sheet" onClose={() => setFiltersOpen(false)}>
+          <div className="lib-sheet-row">
+            <span className="label">Kategoria</span>
+            <div className="lib-chips">
+              {CATEGORIES.map((c) => {
+                const n = c === 'wszystkie' ? null : (catCounts.get(c) ?? 0);
+                return (
+                  <button key={c} className={`chip ${filters.category === c ? 'on' : ''}`} onClick={() => setFilters({ category: c })} disabled={n === 0 && filters.category !== c}>
+                    {c === 'wszystkie' ? 'Wszystkie' : CATEGORY_LABELS[c]}
+                    {n !== null && <span className="lib-chip-n">{n}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="lib-sheet-row">
+            <span className="label">Postęp</span>
+            <Seg size="sm" full label="Postęp" value={filters.status} onChange={(status) => setFilters({ status })} options={STATUSES.map((s) => ({ v: s.v, label: s.short, title: s.label }))} />
+          </div>
+          <div className="lib-sheet-row">
+            <span className="label">Sortowanie</span>
+            <Seg size="sm" full label="Sortowanie" value={prefs.sort} onChange={(sort) => setPrefs({ sort })} options={SORTS.map((s) => ({ v: s.v, label: s.short, title: s.label }))} />
+          </div>
+          <div className="lib-sheet-actions">
+            <button className="btn primary" onClick={() => setFiltersOpen(false)}>
+              Pokaż: {countLabel(list.length)}
+            </button>
+            {extraActive > 0 && (
+              <button className="btn ghost" onClick={() => setFilters({ category: 'wszystkie', status: 'all' })}>
+                Wyczyść
+              </button>
+            )}
+          </div>
+        </Sheet>
+      )}
+
       {pendingDelete && (
-        <Sheet
-          fixed
-          title="Usuń utwór"
-          className="lib-confirm"
-          onClose={() => setPendingDelete(null)}
-          closeLabel="Anuluj usuwanie"
-        >
+        <Sheet fixed title="Usuń utwór" className="lib-confirm" onClose={() => setPendingDelete(null)} closeLabel="Anuluj usuwanie">
           <p>
             Usunąć <b>„{pendingDelete.title}”</b> z biblioteki?
           </p>

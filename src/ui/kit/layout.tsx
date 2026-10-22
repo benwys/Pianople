@@ -234,7 +234,19 @@ export function PagerNav({ count, page, onPage, className = '' }: { count: numbe
             <button key={i} role="tab" aria-selected={i === page} aria-label={`Strona ${i + 1}`} className={i === page ? 'on' : ''} onClick={() => onPage(i)} />
           ))}
         </div>
-      ) : null}
+      ) : (
+        <input
+          type="range"
+          className="pager-scrub"
+          min={0}
+          max={count - 1}
+          step={1}
+          value={page}
+          onChange={(e) => onPage(Number(e.target.value))}
+          aria-label="Strona"
+          aria-valuetext={`Strona ${page + 1} z ${count}`}
+        />
+      )}
       <span className="pager-count">
         {page + 1}/{count}
       </span>

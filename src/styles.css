@@ -1510,6 +1510,11 @@ input[type='range']::-moz-range-thumb {
   font-variant-numeric: tabular-nums;
 }
 
+/* przy wielu stronach suwak zamiast kropek */
+.pager-scrub {
+  width: clamp(6rem, 22vw, 14rem);
+}
+
 /* ───────── zakładki (teczki) ───────── */
 .tabs {
   flex: none;
