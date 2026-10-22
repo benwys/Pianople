@@ -17,7 +17,6 @@ import { MicChip } from './MicChip';
 import { ResultsDetails } from './ResultsDetails';
 import { COLORS, drawPiano, hitTest, layoutKeys, type KeyLayout, type Target } from './render/piano';
 import { computeAccidentals, drawStaff, staffClefs } from './render/staff';
-import { useAutoDiag } from './autoDiag';
 import { useWakeLock } from './hooks';
 import { toast } from './toast';
 import './player.css';
@@ -178,7 +177,6 @@ export function PlayerView(props: PlayerProps) {
   cfgRef.current = cfg;
   practiceRef.current = practice;
   useWakeLock(phase === 'play' || phase === 'listen');
-  useAutoDiag(song.id);
 
   const hasR = song.hands.includes('R');
   const hasL = song.hands.includes('L');

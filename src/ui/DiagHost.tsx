@@ -40,17 +40,15 @@ export function DiagHost() {
 
   // nagranie skończyło się samo (limit długości), gdy okno było zamknięte
   useEffect(() => {
-    if (diag === 'ready' && !open && !audio.diagAuto) toast('Nagranie diagnostyczne gotowe — dotknij REC w rogu, żeby je wysłać.');
+    if (diag === 'ready' && !open) toast('Nagranie diagnostyczne gotowe — dotknij REC w rogu, żeby je wysłać.');
   }, [diag]);
 
   return (
     <>
-      {diag !== 'off' && !(diag === 'ready' && audio.diagAuto) && !isOpen && (
+      {diag !== 'off' && !isOpen && (
         <button className="dg-pill" onClick={openDiagnostics} title="Nagranie diagnostyczne" aria-label="Nagranie diagnostyczne">
           <span className={`led ${diag === 'recording' ? 'rec' : 'bad'}`} aria-hidden="true" />
-          {diag === 'recording' ? <span className="dg-pill-time">
-              {audio.diagAuto ? 'AUTO' : 'REC'} {clock(secs)}
-            </span> : <span>Nagranie gotowe</span>}
+          {diag === 'recording' ? <span className="dg-pill-time">REC {clock(secs)}</span> : <span>Nagranie gotowe</span>}
         </button>
       )}
       {isOpen && (

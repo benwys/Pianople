@@ -34,7 +34,6 @@ import { goUp } from '../../router';
 import { recordPractice } from '../../store/progress';
 import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
-import { useAutoDiag } from '../autoDiag';
 import { useWakeLock } from '../hooks';
 import { Icon } from '../Icons';
 import { Mascot, Seg, Sheet, Toggle, TopBar } from '../kit';
@@ -128,7 +127,6 @@ export function NoteQuizScreen() {
   const quizState = useStore(noteQuizStore);
   const micState = useMicState();
   const [phase, setPhase] = useState<Phase>('setup');
-  useAutoDiag('note-quiz');
   const [cfg, setCfg] = useState<QuizConfig>({ clef: 'treble', level: 1, mode: 'training', answer: 'instrument' });
   const [question, setQuestion] = useState<QuizNote | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
