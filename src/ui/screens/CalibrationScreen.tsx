@@ -9,8 +9,12 @@ import {
   median,
   percentile,
   recommendSensitivity,
+  tuningByNote,
+  TUNING_MIN_NOTES,
+  TUNING_SPREAD_WARN,
   type ChordCheck,
   type LatencyEstimate,
+  type TuningSample,
 } from '../../audio/calibration';
 import type { FrameMessage } from '../../audio/protocol';
 import { noteName } from '../../music/theory';
@@ -97,7 +101,8 @@ interface NoiseResult {
 interface Session {
   noise: NoiseResult | null;
   notes: NoteAttempt[];
-  cents: number[];
+  /** Ramki stroju z kroku „Dźwięki” — odchyłki od celu, który wtedy brzmiał. */
+  tuning: TuningSample[];
   notesDone: boolean;
   /** Strój, względem którego zebrano centy (ważne po zastosowaniu nowego A4). */
   a4Base: number | null;
@@ -132,8 +137,12 @@ interface NotesRun {
   start: number;
   success: boolean;
   hits: number;
+  /** Detektor zgłosił uderzenie celu. */
+  struck: boolean;
+  /** Cel był najsilniejszym dźwiękiem ramki — dowód niezależny od podpowiedzi z nut. */
+  confirmed: boolean;
   peakDb: number | null;
-  cents: number[];
+  tuning: TuningSample[];
   results: NoteAttempt[];
   deadline: ReturnType<typeof setTimeout> | null;
   hold: ReturnType<typeof setTimeout> | null;
@@ -176,7 +185,7 @@ function emptySession(): Session {
   return {
     noise: null,
     notes: [],
-    cents: [],
+    tuning: [],
     notesDone: false,
     a4Base: null,
     sensitivityBase: null,
@@ -446,6 +455,7 @@ export function CalibrationScreen() {
     }
     setApplied(false);
     cancelRun(true);
+    audio.resetDetector();
     setSession((s) => ({ ...s, noise: null, sensitivityBase: settingsStore.get().sensitivity }));
     const start = audio.now();
     const run: NoiseRun = { kind: 'noise', start, levels: [], falseEvents: 0, timer: null, tick: null, done: false };
@@ -474,10 +484,14 @@ export function CalibrationScreen() {
   }
 
   function armTarget(run: NotesRun, index: number): void {
+    // jak w ćwiczeniu w trybie czekania: detektor wie, który dźwięk ma zabrzmieć
+    audio.setExpected([NOTE_TARGETS[index]]);
     run.index = index;
     run.start = audio.now();
     run.success = false;
     run.hits = 0;
+    run.struck = false;
+    run.confirmed = false;
     run.peakDb = null;
     setNoteIndex(index);
     setNoteHit(false);
@@ -498,7 +512,7 @@ export function CalibrationScreen() {
     const result: NoteAttempt = { midi: NOTE_TARGETS[run.index], ok, peakDb: run.peakDb };
     const results = [...run.results, result];
     run.results = results;
-    setSession((s) => ({ ...s, notes: results, cents: run.cents.slice() }));
+    setSession((s) => ({ ...s, notes: results, tuning: run.tuning.slice() }));
     if (run.index + 1 < NOTE_TARGETS.length) {
       armTarget(run, run.index + 1);
       return;
@@ -506,10 +520,11 @@ export function CalibrationScreen() {
     run.done = true;
     runRef.current = null;
     if (run.tick) clearInterval(run.tick);
+    audio.setExpected([]);
     setNotesRunning(false);
     setNoteHit(false);
     setNoteLeft(0);
-    setSession((s) => ({ ...s, notes: results, cents: run.cents.slice(), notesDone: true }));
+    setSession((s) => ({ ...s, notes: results, tuning: run.tuning.slice(), notesDone: true }));
   }
 
   function startNotes(): void {
@@ -519,10 +534,11 @@ export function CalibrationScreen() {
     }
     setApplied(false);
     cancelRun(true);
+    audio.resetDetector();
     setSession((s) => ({
       ...s,
       notes: [],
-      cents: [],
+      tuning: [],
       notesDone: false,
       a4Base: settingsStore.get().a4,
       sensitivityBase: settingsStore.get().sensitivity,
@@ -534,8 +550,10 @@ export function CalibrationScreen() {
       start: 0,
       success: false,
       hits: 0,
+      struck: false,
+      confirmed: false,
       peakDb: null,
-      cents: [],
+      tuning: [],
       results: [],
       deadline: null,
       hold: null,
@@ -572,6 +590,7 @@ export function CalibrationScreen() {
     }
     setApplied(false);
     cancelRun(true);
+    audio.resetDetector();
     const run: ChordRun = {
       kind: 'chord',
       start: audio.now(),
@@ -681,6 +700,7 @@ export function CalibrationScreen() {
     }
     setApplied(false);
     cancelRun(true);
+    audio.resetDetector();
     const run: RhythmRun = {
       kind: 'rhythm',
       phase: 'probe',
@@ -733,18 +753,16 @@ export function CalibrationScreen() {
       // strój: odchyłka od dźwięku, który ma zabrzmieć — także gdy pianino jest rozstrojone w stronę sąsiedniego klawisza
       if (f.pitch && Math.abs(f.pitch.midi - target) <= 1 && f.active.every((m) => Math.abs(m - target) <= 1)) {
         const cents = centsFrom(f.pitch.freq, target, run.a4);
-        if (Math.abs(cents) < 70) run.cents.push(cents);
+        if (Math.abs(cents) < 70) run.tuning.push({ midi: target, cents });
       }
+      // podpowiedź pomaga usłyszeć cel, ale nie może go stworzyć (np. z 2. alikwotu dźwięku oktawę niżej)
+      if (f.pitch?.midi === target) run.confirmed = true;
       if (f.active.includes(target)) {
         run.peakDb = Math.max(run.peakDb ?? -Infinity, f.levelDb);
-        if (!run.success) {
-          run.hits++;
-          if (run.hits >= 3) markNoteHeard(f);
-        }
+        if (!run.success) run.hits++;
       }
-      for (const e of f.events) {
-        if (e.type === 'on' && e.midi === target) markNoteHeard(f);
-      }
+      if (f.events.some((e) => e.type === 'on' && e.midi === target)) run.struck = true;
+      if (!run.success && run.confirmed && (run.struck || run.hits >= 3)) markNoteHeard(f);
       return;
     }
 
@@ -830,7 +848,8 @@ export function CalibrationScreen() {
   const misses = session.notes.filter((n) => !n.ok).length + chordMisses;
   // A4 liczymy względem stroju z chwili pomiaru, a czułość od wartości obowiązującej
   // wtedy, gdy zbieraliśmy dane. Dzięki temu „Zastosuj” nie zmienia propozycji.
-  const a4Estimate = estimateA4(session.cents, session.a4Base ?? settings.a4);
+  const a4Estimate = estimateA4(session.tuning, session.a4Base ?? settings.a4);
+  const tunedNotes = tuningByNote(session.tuning);
   const recommendedSensitivity = recommendSensitivity({
     noiseMedianDb: session.noise?.medianDb ?? NaN,
     noiseP90Db: session.noise?.p90Db ?? NaN,
@@ -839,7 +858,7 @@ export function CalibrationScreen() {
     misses,
     current: session.sensitivityBase ?? settings.sensitivity,
   });
-  const recommendedA4 = a4Estimate ?? settings.a4;
+  const recommendedA4 = a4Estimate?.a4 ?? settings.a4;
   const recommendedLatency = session.latency?.latencyMs ?? settings.latencyMs;
 
   function apply(): void {
@@ -862,10 +881,14 @@ export function CalibrationScreen() {
     return parts.length ? parts.join(' · ') : 'za mało danych — zostaje bieżąca wartość';
   })();
 
+  const signedCents = (c: number): string => `${c > 0.5 ? '+' : c < -0.5 ? '−' : '±'}${Math.abs(Math.round(c))} c`;
   const a4Reason =
     a4Estimate === null
-      ? `za mało próbek (${session.cents.length}/15) — zostaje bieżące A4`
-      : `mediana ${median(session.cents).toFixed(0)} centów z ${session.cents.length} próbek`;
+      ? `za mało dźwięków do stroju (${tunedNotes.length}/${TUNING_MIN_NOTES}) — zostaje bieżące A4`
+      : `mediana ${signedCents(a4Estimate.cents)} z ${a4Estimate.notes.length} dźwięków (` +
+        a4Estimate.notes.map((n) => `${noteName(n.midi, { system: settings.naming, octave: true })} ${signedCents(n.cents)}`).join(', ') +
+        ')' +
+        (a4Estimate.spread >= TUNING_SPREAD_WARN ? ` · strój nierówny (rozrzut ${Math.round(a4Estimate.spread)} c), A4 to jego środek` : '');
 
   const latencyReason = session.latency
     ? session.latency.source === 'clicks'
@@ -886,9 +909,9 @@ export function CalibrationScreen() {
     {
       label: 'A4',
       now: `${settings.a4.toFixed(1)} Hz`,
-      next: a4Estimate === null ? 'bez zmian' : `${a4Estimate.toFixed(1)} Hz`,
+      next: a4Estimate === null ? 'bez zmian' : `${a4Estimate.a4.toFixed(1)} Hz`,
       reason: a4Reason,
-      changed: a4Estimate !== null && Math.abs(a4Estimate - settings.a4) >= 0.05,
+      changed: a4Estimate !== null && Math.abs(a4Estimate.a4 - settings.a4) >= 0.05,
     },
     {
       label: 'Opóźnienie',
@@ -1048,9 +1071,9 @@ export function CalibrationScreen() {
         <p className="cal-muted cal-center clamp-2">{noteHint}</p>
         {session.notesDone && (
           <p className="cal-faint cal-center cal-cents clamp-2">
-            {session.cents.length >= 15
-              ? `Zebrano ${session.cents.length} próbek stroju — A4 policzymy w podsumowaniu.`
-              : `Za mało próbek stroju (${session.cents.length}/15) — A4 zostanie bez zmian.`}
+            {tunedNotes.length >= TUNING_MIN_NOTES
+              ? `Strój zmierzony na ${tunedNotes.length} dźwiękach — A4 policzymy w podsumowaniu.`
+              : `Za mało danych o stroju (${tunedNotes.length}/${TUNING_MIN_NOTES} dźwięków) — A4 zostanie bez zmian.`}
           </p>
         )}
       </>

@@ -97,16 +97,58 @@ export function centsFrom(freq: number, midi: number, a4: number): number {
   return 1200 * Math.log2(freq / (a4 * Math.pow(2, (midi - 69) / 12)));
 }
 
+/** Próbka stroju: odchyłka jednej ramki (centy, w bieżącym stroju) od dźwięku `midi`, który wtedy brzmiał. */
+export interface TuningSample {
+  midi: number;
+  cents: number;
+}
+
+export interface TuningEstimate {
+  /** Proponowane A4 (Hz, co 0,1 Hz, 415–466). */
+  a4: number;
+  /** Mediana median dźwięków — odchyłka stroju pianina od bieżącego A4 (centy). */
+  cents: number;
+  /** Mediana każdego dźwięku z wystarczającą liczbą ramek, rosnąco po `midi`. */
+  notes: { midi: number; cents: number; frames: number }[];
+  /** Rozrzut median dźwięków (max − min, centy). */
+  spread: number;
+}
+
+/** Ramek (≈ 0,1 s) jednego dźwięku potrzebnych do jego mediany. */
+export const TUNING_MIN_FRAMES = 8;
+/** Różnych dźwięków potrzebnych do A4 — jeden dźwięk może być rozstrojony względem reszty pianina. */
+export const TUNING_MIN_NOTES = 3;
+/** Rozrzut median dźwięków (centy), od którego strój jest nierówny i A4 tylko uśrednia. */
+export const TUNING_SPREAD_WARN = 15;
+
+/** Mediana każdego dźwięku, który brzmiał co najmniej `TUNING_MIN_FRAMES` ramek. */
+export function tuningByNote(samples: TuningSample[]): TuningEstimate['notes'] {
+  const byNote = new Map<number, number[]>();
+  for (const s of samples) {
+    if (!Number.isFinite(s.cents) || !Number.isInteger(s.midi)) continue;
+    const list = byNote.get(s.midi);
+    if (list) list.push(s.cents);
+    else byNote.set(s.midi, [s.cents]);
+  }
+  return [...byNote]
+    .filter(([, list]) => list.length >= TUNING_MIN_FRAMES)
+    .map(([midi, list]) => ({ midi, cents: median(list), frames: list.length }))
+    .sort((a, b) => a.midi - b.midi);
+}
+
 /**
- * A4 z próbek centów — odchyłek granych dźwięków od ich wysokości w bieżącym stroju (kreator zbiera je względem
- * dźwięku, który ma zabrzmieć, |cents| < 70). Poniżej 15 próbek wynik jest zbyt niepewny.
+ * A4 z próbek stroju (kreator zbiera je względem dźwięku, który ma zabrzmieć, |cents| < 70). Każdy dźwięk waży tyle
+ * samo — mediana jego ramek, potem mediana dźwięków — więc długo trzymana nuta nie ustawia stroju całego pianina.
+ * Poniżej `TUNING_MIN_NOTES` dźwięków wynik jest zbyt niepewny.
  */
-export function estimateA4(centsSamples: number[], currentA4: number): number | null {
-  const samples = centsSamples.filter((v) => Number.isFinite(v));
-  if (samples.length < 15) return null;
+export function estimateA4(samples: TuningSample[], currentA4: number): TuningEstimate | null {
+  const notes = tuningByNote(samples);
+  if (notes.length < TUNING_MIN_NOTES) return null;
+  const cents = median(notes.map((n) => n.cents));
   const base = Number.isFinite(currentA4) ? currentA4 : 440;
-  const next = base * Math.pow(2, median(samples) / 1200);
-  return clamp(Math.round(next * 10) / 10, 415, 466);
+  const a4 = clamp(Math.round(base * Math.pow(2, cents / 1200) * 10) / 10, 415, 466);
+  const spread = Math.max(...notes.map((n) => n.cents)) - Math.min(...notes.map((n) => n.cents));
+  return { a4, cents, notes, spread };
 }
 
 /**

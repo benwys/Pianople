@@ -125,14 +125,17 @@ node scripts/build-icons.mjs
 | Nagrania | `src/audio/transcribe/*.ts` | MP3/WAV/OGG/M4A/FLAC → sieć Basic Pitch (TensorFlow.js, ładowana tylko przy imporcie) → nuty z klasyfikatorem alikwotów → uderzenia metrum, tempo, metrum, tonacja, podział na ręce |
 
 Detekcja jest „score-informed”: silnik podaje detektorowi dźwięki oczekiwane w danej chwili, dla nich progi są niższe
-i działa dla nich dodatkowy, odporny na szum detektor uderzeń (pasma 1/3 oktawy), a alikwoty i oktawy innych brzmiących
-dźwięków nie są brane za nowe uderzenia. Silnik ćwiczeń nie liczy jako błąd zdarzeń, które tłumaczą same nuty (drugie
+(także słabe piki w oknach pierwszych alikwotów) i działa dla nich dodatkowy, odporny na szum detektor uderzeń (pasma
+1/3 oktawy), a alikwoty i oktawy innych brzmiących dźwięków nie są brane za nowe uderzenia — oktawa z nut zalicza się
+tylko wtedy, gdy wspólne alikwoty wystają ponad obwiednię niższego dźwięku. W wolnej grze (bez nut) detektor działa
+w osobnym trybie: oktawa do brzmiącej nuty jest równie prawdopodobna jak jej alikwot. Silnik ćwiczeń nie liczy jako błąd zdarzeń, które tłumaczą same nuty (drugie
 wykrycie brzmiącej nuty, alikwot trafionego basu), a w trybie „czekaj na mnie” dźwięk spokrewniony z oczekiwaną nutą
 (oktawa, alikwot) chwilę czeka na potwierdzenie — dzięki temu silne alikwoty basu pianina cyfrowego nie zapalają
 klawiszy i nie są błędami. Każdy dźwięk dostaje czas własnego uderzenia (transjent, po którym wzrosły jego alikwoty),
 a nie ostatniego transjentu w ogóle. Detektor wie też, kiedy aplikacja klika metronomem: mikrofon telefonu słyszy
 głośnik, więc kliknięcie nie jest uderzeniem, jego alikwoty (1175 Hz to 3. alikwot G4) nie są dźwiękami, a przy okazji
-mierzy opóźnienie głośnik → mikrofon — pewny pomiar sam poprawia kompensację opóźnienia. Kreator kalibracji
+mierzy opóźnienie głośnik → mikrofon — pewny pomiar sam poprawia kompensację opóźnienia, a po zmianie trasy dźwięku
+(słuchawki Bluetooth) mierzy je od nowa. Kliknięć, których mikrofon nie słyszy (słuchawki), detektor nie maskuje. Kreator kalibracji
 (Ustawienia → Mikrofon) mierzy szum tła, strój pianina, rozpoznawanie akordu i opóźnienie (mikrofon słucha kliknięć;
 gdy ich nie słychać, np. na słuchawkach — granie razem z nimi) i proponuje czułość, A4 i kompensację opóźnienia.
 
@@ -268,7 +271,9 @@ node scripts/ly2pianople.mjs utwor.ly --var upper
   ([docs/ewaluacja.md](docs/ewaluacja.md)); inne telefony i pianina akustyczne trzeba jeszcze sprawdzić — zwłaszcza
   mikrofony z agresywnym przetwarzaniem dźwięku (pomaga nagranie diagnostyczne).
 - Bez nut oczekiwanych (wolna gra) bardzo niskie dźwięki (poniżej A2) mogą być rozpoznawane o oktawę za wysoko,
-  bo mikrofony telefonów tłumią ton podstawowy; w ćwiczeniach ten problem kompensuje podpowiedź z nut.
+  bo mikrofony telefonów tłumią ton podstawowy; w ćwiczeniach ten problem kompensuje podpowiedź z nut. Najniższa
+  oktawa jest słaba także w ćwiczeniach (C1–B1 ok. 36 % trafień na nagraniach MAESTRO), A0–B0 jest poza zakresem
+  detektora — plan w [docs/rozwoj.md](docs/rozwoj.md) (D27).
 - Postępy, ustawienia i zaimportowane utwory są zapisywane lokalnie w przeglądarce (localStorage); przeniesienie
   na inne urządzenie — przez pełną kopię zapasową na ekranie Statystyki. Safari może usunąć dane strony po 7 dniach
   bez otwierania, chyba że aplikacja jest na ekranie początkowym — stan pamięci trwałej pokazują Ustawienia → Postępy.

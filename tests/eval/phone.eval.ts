@@ -1,24 +1,30 @@
 /**
- * Odtwarzanie nagrania diagnostycznego z telefonu (Ustawienia → Mikrofon → Diagnostyka) przez ten sam detektor
+ * Odtwarzanie nagrań diagnostycznych z telefonu (Ustawienia → Mikrofon → Diagnostyka) przez ten sam detektor
  * i silnik ćwiczeń co w aplikacji:
  *
+ *   npm run eval -- tests/eval/phone                        (wszystkie z ~/data/pianople-diag, złote liczby)
  *   PHONE_REC=plik.wav|katalog npm run eval -- tests/eval/phone
  *
  * Najpierw „wiernie” (podpowiedzi z nut dokładnie jak na żywo — sprawdza, czy offline wychodzi to samo), potem
- * w pętli z silnikiem ćwiczeń (jak w aplikacji) — tak sprawdza się zmiany detektora albo progów (`TUNE='{…}'`).
+ * w pętli z silnikiem ćwiczeń (jak w aplikacji) — tak sprawdza się zmiany detektora albo progów (`TUNE='{…}'`);
+ * wynik pętli dla całego katalogu porównywany ze złotymi liczbami (tests/eval/harness.ts).
  * `PHONE_DEBUG=1` wypisuje decyzje detektora wokół każdej błędnej nuty, `PHONE_SPAN=17.9,18.4` — wszystkie ramki
  * z tego przedziału (zegar AudioContext, jak w raporcie): wybrane dźwięki z siłą, aktywne, zdarzenia, powody odrzucenia.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, join } from 'node:path';
 import { it } from 'vitest';
 import { decodeDiagWav } from '../../src/audio/diag';
-import type { Tuning } from '../../src/audio/PitchDetector';
 import { noteName } from '../../src/music/theory';
 import { matchEvents, replay } from '../helpers/diagReplay';
+import { checkGolden, POLY, reportHeader, requireData, TUNE } from './harness';
+import type { ClipResult } from './stats';
 
-const REC = process.env.PHONE_REC;
-const TUNE = process.env.TUNE ? (JSON.parse(process.env.TUNE) as Partial<Tuning>) : undefined;
+const REC = process.env.PHONE_REC ?? process.env.PIANOPLE_DIAG_DIR ?? join(homedir(), 'data', 'pianople-diag');
+/** `PHONE_LATENCY=0.08` — ustawiona kompensacja zamiast zapisanej (s); `PHONE_STAMP=0` — podpowiedź bez znacznika czasu. */
+const LATENCY = process.env.PHONE_LATENCY ? Number(process.env.PHONE_LATENCY) : undefined;
+const STAMP = process.env.PHONE_STAMP !== '0';
 const DEBUG = !!process.env.PHONE_DEBUG;
 const SPAN = process.env.PHONE_SPAN?.split(',').map(Number);
 
@@ -26,6 +32,7 @@ const nm = (m: number) => `${noteName(m, { system: 'pl', octave: true })}(${m})`
 const ms = (s: number) => `${Math.round(s * 1000)}`;
 
 function files(p: string): string[] {
+  if (!existsSync(p)) return [];
   if (statSync(p).isDirectory()) return readdirSync(p).filter((f) => f.endsWith('.wav')).sort().map((f) => join(p, f));
   return [p];
 }
@@ -35,7 +42,7 @@ function pct(p: number, v: number[]): number {
   return s.length ? s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))] : NaN;
 }
 
-function report(path: string) {
+function report(path: string, results: ClipResult[]) {
   const { sampleRate, samples, meta } = decodeDiagWav(new Uint8Array(readFileSync(path)));
   const ctx = meta.context as Record<string, unknown>;
   const settings = (ctx.settings ?? {}) as Record<string, unknown>;
@@ -74,7 +81,7 @@ function report(path: string) {
     }
   }
 
-  const loop = replay(meta, samples, true, TUNE);
+  const loop = replay(meta, samples, true, { tuning: TUNE, latency: LATENCY, stamp: STAMP, detector: POLY ? { maxPolyphony: POLY } : undefined });
   const notes = meta.marks.filter((m) => m.kind === 'note');
   const clicks = meta.marks.filter((m) => m.kind === 'synth' && m.data?.kind === 'click').map((m) => Number(m.data!.when));
   const synthNotes = meta.marks.filter((m) => m.kind === 'synth' && m.data?.kind !== 'click');
@@ -90,6 +97,8 @@ function report(path: string) {
     const liveWrong = liveNotes.filter((m) => m.data!.kind === 'wrong');
     const liveHits = liveNotes.filter((m) => m.data!.kind === 'hit').length;
     const st = x.engine.stats;
+    const hitsArr = x.engine.notes.map((n) => (x.engine.marks.get(n.id)?.state === 'hit' ? '1' : '0')).join('');
+    results.push({ name: `${basename(path, '.wav')}#${i + 1}`, hits: st.hits, total: st.total, wrong: st.wrong, hitsArr });
     log(`\n  ćwiczenie ${i + 1}: ${d.song} takty ${d.from}–${d.to}, ${d.mode === 'wait' ? 'czekaj na mnie' : 'w tempie'} ×${d.tempo}, ręce ${d.hands}${d.auto ? ' (pokaz)' : ''}`);
     log(`    na żywo: trafione ${liveHits}/${st.total}, błędne ${liveWrong.length}   offline: trafione ${st.hits}/${st.total}, błędne ${st.wrong}`);
     const hist = new Map<number, number>();
@@ -127,6 +136,13 @@ function report(path: string) {
   console.log(lines.join('\n'));
 }
 
-it.skipIf(!REC)('nagranie diagnostyczne z telefonu', () => {
-  for (const f of files(REC!)) report(f);
+it('nagrania diagnostyczne z telefonu', () => {
+  const list = requireData('phone', files(REC));
+  console.log(`telefon — ${reportHeader('częstotliwość z nagrania')}`);
+  const results: ClipResult[] = [];
+  for (const f of list) report(f, results);
+  if (!results.length) return;
+  const sum = (k: 'hits' | 'total' | 'wrong') => results.reduce((s, r) => s + r[k]!, 0);
+  const notes = checkGolden('phone', 'pętla', results);
+  console.log(`\nrazem (pętla z silnikiem): trafione ${sum('hits')}/${sum('total')}, błędne ${sum('wrong')}\n  ${notes.join('\n  ')}`);
 });

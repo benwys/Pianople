@@ -18,6 +18,8 @@ export class PianoSynth {
   private scheduled = new Set<Voice>();
   /** Podgląd wszystkiego, co gra syntezator (nagranie diagnostyczne: czy mikrofon słyszy aplikację). */
   listener: ((e: Record<string, unknown>) => void) | null = null;
+  /** Strój (Hz): ten sam co pianina po kalibracji — „Posłuchaj” i pokaz brzmią jak instrument ucznia. */
+  private a4 = 440;
 
   constructor(ctx: AudioContext) {
     this.ctx = ctx;
@@ -34,6 +36,15 @@ export class PianoSynth {
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  }
+
+  /** Strój pianina (kliknięcia metronomu mają stałe częstotliwości — detektor je zna). */
+  setA4(a4: number): void {
+    this.a4 = Number.isFinite(a4) && a4 >= 400 && a4 <= 480 ? a4 : 440;
+  }
+
+  get tuning(): number {
+    return this.a4;
   }
 
   private wave(midi: number): PeriodicWave {
@@ -56,7 +67,7 @@ export class PianoSynth {
 
   private voice(midi: number, when: number, vel: number, dur: number | null): Voice {
     const ctx = this.ctx;
-    const f0 = 440 * Math.pow(2, (midi - 69) / 12);
+    const f0 = this.a4 * Math.pow(2, (midi - 69) / 12);
     const tau = Math.max(0.5, Math.min(6, 2.6 * Math.pow(2, (60 - midi) / 22)));
     const peak = 0.22 * (0.35 + 0.65 * vel);
 

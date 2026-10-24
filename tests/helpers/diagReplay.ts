@@ -1,6 +1,7 @@
 /** Odtwarzanie nagrania diagnostycznego (src/audio/diag.ts) przez detektor i silnik ćwiczeń — jak worker i aplikacja. */
 import type { DiagMark, DiagMeta } from '../../src/audio/diag';
-import { PitchDetector, type DetectorEvent, type DetectorFrame, type Tuning } from '../../src/audio/PitchDetector';
+import { DetectorHost } from '../../src/audio/detectorHost';
+import type { DetectorEvent, DetectorFrame, DetectorOptions, Tuning } from '../../src/audio/PitchDetector';
 import { ExerciseEngine, type PlayMode } from '../../src/engine/ExerciseEngine';
 import type { HandSelection, NoteEvent, Song } from '../../src/music/types';
 
@@ -64,23 +65,61 @@ export interface Replay {
   clicks: { when: number; delay: number | null }[];
 }
 
+export interface ReplayOptions {
+  /** Progi zamiast zapisanych w nagraniu. */
+  tuning?: Partial<Tuning>;
+  /** Bez kliknięć metronomu. */
+  noClicks?: boolean;
+  /** Ustawiona kompensacja opóźnienia zamiast zapisanej (s). */
+  latency?: number;
+  /** W pętli: podpowiedź ze znacznikiem czasu z wątku głównego (jak aplikacja); false — bez (czas ostatniej ramki). */
+  stamp?: boolean;
+  /** Dodatkowe ustawienia detektora (np. polifonia z `POLY`). */
+  detector?: Partial<DetectorOptions>;
+}
+
 /**
- * Przepuszcza próbki przez detektor paczkami jak worker. `loop` — podpowiedzi z silnika ćwiczeń (jak aplikacja),
- * inaczej dokładnie te zapisane na żywo. Kliknięcia metronomu dostaje jak w aplikacji (`noClicks` — bez nich).
+ * Przepuszcza próbki przez `DetectorHost` (ten sam kod co worker) paczkami po 512, z wiadomościami w kolejności
+ * z nagrania. `loop` — podpowiedzi z silnika ćwiczeń (jak aplikacja), inaczej dokładnie te zapisane na żywo.
+ * Kliknięcia metronomu dostaje jak w aplikacji. Progi — zapisane w nagraniu, chyba że podane.
  */
-export function replay(meta: DiagMeta, samples: Float32Array, loop: boolean, tuning?: Partial<Tuning>, noClicks = false): Replay {
+export function replay(meta: DiagMeta, samples: Float32Array, loop: boolean, tuningOrOpts?: Partial<Tuning> | ReplayOptions, noClicks = false): Replay {
+  const opts: ReplayOptions =
+    tuningOrOpts && ['tuning', 'noClicks', 'latency', 'stamp', 'detector'].some((k) => k in tuningOrOpts)
+      ? (tuningOrOpts as ReplayOptions)
+      : { tuning: tuningOrOpts as Partial<Tuning> | undefined, noClicks };
   const sr = meta.sampleRate;
   const out: Replay = { events: [], frames: [], engines: [], clicks: [] };
   const allRuns = runs(meta, Infinity);
-  let det: PitchDetector | null = null;
-  let latency = meta.init.latency;
-  const resets = [{ sample: 0, init: meta.init }, ...(meta.resets ?? [])];
+  let active: Replay['engines'][number] | null = null;
+  const host = new DetectorHost(
+    (m) => {
+      if (m.type === 'click') out.clicks.push({ when: m.when, delay: m.delay });
+    },
+    {
+      debug: true,
+      // nagrania sprzed stosowania zmierzonego opóźnienia w workerze (bez odcisku progów) przesuwały czasy o ustawienie
+      followLatency: loop || meta.init.tuningHash !== undefined,
+      detector: opts.detector,
+      onFrame: (t, f, events) => {
+        out.frames.push({ t, f });
+        for (const e of events) {
+          out.events.push({ ...e, frame: t });
+          if (loop && active && e.type === 'on' && !active.engine.done) {
+            const fb = active.engine.noteOn(e.midi, e.time);
+            if (fb.kind === 'wrong') active.wrong.push({ midi: e.midi, time: e.time, why: e.why });
+          }
+        }
+      },
+    },
+  );
+  const resets = [{ sample: 0, init: meta.init, kind: 'init' as const }, ...(meta.resets ?? [])];
   let ri = 0;
   let ei = 0;
   let ci = 0;
   let bi = 0;
   let base = meta.bases[0]?.base ?? 0;
-  let active: Replay['engines'][number] | null = null;
+  let segStart = 0;
   let runIdx = 0;
   let pauseIdx = 0;
   // kliknięcia metronomu trafiają do workera w chwili zaplanowania (wpis z wątku głównego)
@@ -89,24 +128,29 @@ export function replay(meta: DiagMeta, samples: Float32Array, loop: boolean, tun
   const step = 512;
   for (let s = 0; s < samples.length; s += step) {
     while (ri < resets.length && resets[ri].sample <= s) {
-      const init = resets[ri++].init;
-      det = new PitchDetector({ sampleRate: sr, a4: init.a4, sensitivity: init.sensitivity, debug: true, tuning, clickDelay: init.latency });
-      latency = init.latency;
+      const r = resets[ri++];
+      const init = r.init;
+      const tuning = opts.tuning ?? init.tuning ?? {};
+      const freePlay = init.freePlay ?? false;
+      if (r.kind === 'reset') {
+        host.handle({ type: 'config', a4: init.a4, sensitivity: init.sensitivity, tuning, freePlay });
+        host.handle({ type: 'reset' });
+      } else host.handle({ type: 'init', sampleRate: sr, a4: init.a4, sensitivity: init.sensitivity, latency: opts.latency ?? init.latency, tuning, freePlay });
+      segStart = r.sample;
     }
     while (ci < meta.configs.length && meta.configs[ci].sample <= s) {
       const c = meta.configs[ci++];
-      if (c.a4 !== undefined) det!.setA4(c.a4);
-      if (c.sensitivity !== undefined) det!.setSensitivity(c.sensitivity);
-      if (c.latency !== undefined) {
-        latency = c.latency;
-        det!.setClickDelay(c.latency);
-      }
+      const latency = opts.latency === undefined ? c.latency : undefined;
+      if (c.a4 !== undefined || c.sensitivity !== undefined || latency !== undefined) host.handle({ type: 'config', a4: c.a4, sensitivity: c.sensitivity, latency });
+      if (c.load !== undefined) host.setLoad(c.load);
+      if (c.freePlay !== undefined) host.handle({ type: 'config', freePlay: c.freePlay });
     }
     while (bi < meta.bases.length && meta.bases[bi].sample <= s) base = meta.bases[bi++].base;
-    const now = base + (s + step) / sr;
+    const time = base + (s - segStart) / sr;
+    const now = time + step / sr;
     while (ki < clicks.length && clicks[ki].t <= now) {
       const d = clicks[ki++].data!;
-      if (!noClicks) det!.addClick(Number(d.when) - base, Number(d.freq ?? (d.accent ? 1760 : 1175)));
+      if (!opts.noClicks) host.handle({ type: 'click', when: Number(d.when), freq: Number(d.freq ?? (d.accent ? 1760 : 1175)) });
     }
     if (loop) {
       while (runIdx < allRuns.length && allRuns[runIdx].mark.t <= now) {
@@ -116,6 +160,7 @@ export function replay(meta: DiagMeta, samples: Float32Array, loop: boolean, tun
         out.engines.push(active);
       }
       if (active && now > active.run.end) active = null;
+      const at = opts.stamp === false ? undefined : now;
       if (active) {
         const p = active.run.pauses;
         while (pauseIdx < p.length && p[pauseIdx].t <= now) {
@@ -124,30 +169,26 @@ export function replay(meta: DiagMeta, samples: Float32Array, loop: boolean, tun
           else active.engine.resume(x.t);
         }
         active.engine.update(now);
-        if (!active.engine.paused) det!.setExpected(active.engine.expectedAt(now), active.engine.strikesAt(now));
-        else det!.setExpected([], []);
-      } else det!.setExpected([], []);
+        if (!active.engine.paused) host.handle({ type: 'expected', midis: active.engine.expectedAt(now), strikes: active.engine.strikesAt(now), at, timed: active.run.mark.data?.mode === 'tempo' });
+        else host.handle({ type: 'expected', midis: [], strikes: [], at });
+      } else host.handle({ type: 'expected', midis: [], strikes: [], at });
     } else {
-      while (ei < meta.expected.length && meta.expected[ei].sample <= s) {
+      // podpowiedź z nagrania obowiązuje od swojej próbki — także w środku paczki (worker stosuje ją w chwili, w której
+      // dociera dźwięk zagrany w czasie podpowiedzi)
+      const end = Math.min(samples.length, s + step);
+      let from = s;
+      while (ei < meta.expected.length && meta.expected[ei].sample < end) {
         const x = meta.expected[ei++];
-        det!.setExpected(x.midis, x.strikes);
-      }
-    }
-    const frames = det!.process(samples.subarray(s, Math.min(samples.length, s + step)));
-    for (const c of det!.takeClicks()) out.clicks.push({ when: c.at + base, delay: c.delay });
-    const shift = base - latency;
-    for (const f of frames) {
-      const t = f.time + shift;
-      out.frames.push({ t, f });
-      for (const e of f.events) {
-        const ev = { ...e, time: e.time + shift, frame: t };
-        out.events.push(ev);
-        if (loop && active && e.type === 'on' && !active.engine.done) {
-          const fb = active.engine.noteOn(ev.midi, ev.time);
-          if (fb.kind === 'wrong') active.wrong.push({ midi: ev.midi, time: ev.time, why: ev.why });
+        if (x.sample > from) {
+          host.audio(samples.slice(from, x.sample), time + (from - s) / sr);
+          from = x.sample;
         }
+        host.handle({ type: 'expected', midis: x.midis, strikes: x.strikes });
       }
+      if (from < end) host.audio(samples.slice(from, end), time + (from - s) / sr);
+      continue;
     }
+    host.audio(samples.slice(s, Math.min(samples.length, s + step)), time);
   }
   return out;
 }

@@ -594,7 +594,7 @@ export function PlayerView(props: PlayerProps) {
             }
           } else if (!L.starting) {
             e.update(now);
-            audio.setExpected(e.expectedAt(now), e.strikesAt(now));
+            audio.setExpected(e.expectedAt(now), e.strikesAt(now), c.mode === 'tempo');
             const A = autoRef.current;
             if (A.on && audio.synth) {
               // pokaz: syntezator gra nuty, a detektor (pętla zwrotna) je rozpoznaje

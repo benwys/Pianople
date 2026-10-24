@@ -3,17 +3,29 @@ import { describe, it } from 'vitest';
 import { PitchDetector } from '../../src/audio/PitchDetector';
 import { ExerciseEngine } from '../../src/engine/ExerciseEngine';
 import type { NoteEvent, Song } from '../../src/music/types';
+import { checkGolden, detectorOptions, EVAL_SR as SR, reportHeader, requireData } from './harness';
 import { decodeAudio, evalClips, pct, referenceNotes, type RefNote } from './maestro';
+import type { ClipResult } from './stats';
 import { addNoise, VARIANTS } from './variants';
 
 /**
  * Ćwiczenie „w tempie” na prawdziwym fortepianie: nuty z MIDI jako zapis ćwiczenia (1 ćwierćnuta = 1 s),
- * nagranie przez detektor z podpowiedzią z nut → silnik ćwiczeń. Warianty nagrania symulują telefon.
+ * nagranie przez detektor z podpowiedzią z nut → silnik ćwiczeń. Warianty nagrania symulują telefon, a odchyłki
+ * grającego od nut — człowieka (TIMING). Wynik porównywany ze złotymi liczbami (tests/eval/harness.ts).
+ *
+ * Trafienie liczy się „w czasie”: zdarzenie najwyżej `EARLY` s przed prawdziwym uderzeniem (z nagrania). Silnik
+ * zalicza nutę do 0,3 s przed czasem z nut, więc zdarzenie sprzed uderzenia — alikwot innego dźwięku albo
+ * wybrzmiewanie poprzedniego uderzenia tej samej nuty — też by się zaliczyło; takie są osobno jako przedwczesne
+ * (błąd detektora, którego aplikacja nie widzi).
+ *
+ *   TIMING=50 — odchyłki grającego od nut: σ w ms (domyślnie 50; 0 — gra idealnie z nutami)
  */
-const SR = 44100;
 
 /** Nuty-widma: w zapisie, ale nie w nagraniu — co 7. nuta dostaje towarzysza (oktawa, kwinta, półton, losowa). */
 export const PHANTOMS = [12, 7, 1, 5] as const;
+const PHANTOM_NAMES: Record<number, string> = { 12: 'oktawa', 7: 'kwinta', 1: 'półton', 5: 'inna' };
+/** Najwyższy dźwięk, który detektor rozpoznaje — wyżej nuta-widmo nie sprawdza niczego. */
+const TOP = new PitchDetector({ sampleRate: SR }).settings.maxMidi;
 
 function withPhantoms(ref: RefNote[]): { notes: RefNote[]; phantom: Map<number, number> } {
   const notes = ref.slice();
@@ -23,23 +35,55 @@ function withPhantoms(ref: RefNote[]): { notes: RefNote[]; phantom: Map<number, 
     const kind = PHANTOMS[(i / 7) % PHANTOMS.length | 0];
     const midi = n.midi + (kind === 5 ? 3 + ((i * 7) % 5) : kind);
     const busy = ref.some((m) => m.midi === midi && m.start - 0.6 < n.start && m.end + 0.3 > n.start);
-    if (busy || midi > 105) return;
+    if (busy || midi > TOP) return;
     phantom.set(notes.length, kind);
     notes.push({ ...n, midi });
   });
   return { notes, phantom };
 }
 
-function songFrom(ref: RefNote[]): Song {
+/** Zdarzenie wcześniejsze niż tyle sekund przed uderzeniem to nie ten klawisz. */
+const EARLY = 0.1;
+const TIMING = Number(process.env.TIMING ?? 50) / 1000;
+
+/**
+ * Odchyłki grającego od nut (s, dodatnie — zagrał przed czasem z nut): proces AR(1) po kolejnych chwilach uderzeń
+ * (człowiek przyspiesza i zwalnia płynnie), akord razem z rozrzutem kilku ms. Stałe ziarno z nazwy fragmentu.
+ */
+export function playerTiming(ref: RefNote[], sigma: number, name: string): number[] {
+  const out = new Array<number>(ref.length).fill(0);
+  if (!sigma) return out;
+  let seed = 1;
+  for (const ch of name) seed = (seed * 31 + ch.charCodeAt(0)) % 2147483647;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+  const order = ref.map((_, i) => i).sort((a, b) => ref[a].start - ref[b].start);
+  const rho = 0.7;
+  let d = 0;
+  let last = -Infinity;
+  for (const i of order) {
+    if (ref[i].start - last > 0.03) {
+      d = rho * d + Math.sqrt(1 - rho * rho) * sigma * gauss();
+      last = ref[i].start;
+    }
+    out[i] = d + 0.008 * gauss();
+  }
+  return out;
+}
+
+/** Zapis ćwiczenia z nut nagrania; `shift` — odchyłka grającego per nuta (nuta w zapisie o tyle później). */
+function songFrom(ref: RefNote[], shift: number[]): Song {
   const notes: NoteEvent[] = ref.map((n, id) => ({
     id,
     midi: n.midi,
-    start: n.start,
+    start: n.start + shift[id],
     dur: Math.max(0.05, n.end - n.start),
     hand: n.midi >= 60 ? 'R' : 'L',
     voice: 0,
     spelling: { letter: 0, acc: 0, octave: 4 } as never,
   }));
+  // silnik zakłada nuty w kolejności czasu — nuty-widma dopisane na końcu nie trafiałyby do podpowiedzi
+  notes.sort((a, b) => a.start - b.start || a.midi - b.midi);
   const end = Math.max(...notes.map((n) => n.start + n.dur));
   return {
     id: 'eval', title: 'eval', composer: '', level: 5, category: 'klasyka', bpm: 60, timeSig: [4, 4], keySig: 0, keyName: 'C-dur',
@@ -61,13 +105,14 @@ function classify(ref: RefNote[], midi: number, t: number): string {
   return 'inne';
 }
 
-export function practice(sig: Float32Array, real: RefNote[], detune = 0) {
+export function practice(sig: Float32Array, real: RefNote[], detune = 0, name = '') {
   const { notes: ref, phantom } = withPhantoms(real);
-  const song = songFrom(ref);
+  const shift = playerTiming(ref, TIMING, name);
+  const song = songFrom(ref, shift);
   const engine = new ExerciseEngine(song, { hands: 'both', mode: 'tempo', tempo: 1, countIn: false });
   // startTime = 0 → czas nagrania (s) = takt (ćwierćnuty)
   engine.start(song.notes[0].start - 0.25);
-  const det = new PitchDetector({ sampleRate: SR, a4: 440 * Math.pow(2, detune / 1200), debug: !!process.env.DIAG, tuning: process.env.TUNE ? JSON.parse(process.env.TUNE) : undefined, maxPolyphony: process.env.POLY ? Number(process.env.POLY) : undefined });
+  const det = new PitchDetector({ sampleRate: SR, a4: 440 * Math.pow(2, detune / 1200), debug: !!process.env.DIAG, ...detectorOptions() });
   const seen: { t: number; m: number[] }[] = [];
   const rej: { t: number; m: number; why: string }[] = [];
   const onsetsDbg: number[] = [];
@@ -96,14 +141,33 @@ export function practice(sig: Float32Array, real: RefNote[], detune = 0) {
     engine.update(now);
   }
   engine.update(sig.length / SR + 3);
-  const r0 = engine.result();
   let ph = 0;
   let phHit = 0;
   for (const [id] of phantom) {
     ph++;
     if (engine.marks.get(id)!.state === 'hit') phHit++;
   }
-  const r = { ...r0, hits: r0.hits - phHit, total: r0.total - ph };
+  // błąd czasu względem prawdziwego uderzenia: silnik mierzy od czasu z nut, a grający był o `shift` wcześniej
+  const played = song.notes.filter((n) => !phantom.has(n.id));
+  const errOf = (n: NoteEvent) => {
+    const m = engine.marks.get(n.id)!;
+    return m.state === 'hit' ? (m.error ?? 0) + shift[n.id] : null;
+  };
+  const onTime = played.map((n) => {
+    const e = errOf(n);
+    return e !== null && e >= -EARLY;
+  });
+  const appHits = played.filter((n) => errOf(n) !== null).length;
+  const hits = onTime.filter(Boolean).length;
+  const precise = played.filter((n) => Math.abs(errOf(n) ?? 1) <= 0.05).length;
+  const hitsArr = onTime.map((h) => (h ? '1' : '0')).join('');
+  const phKind: Record<string, [number, number]> = {};
+  for (const [id, kind] of phantom) {
+    const k = PHANTOM_NAMES[kind];
+    phKind[k] ??= [0, 0];
+    phKind[k][1]++;
+    if (engine.marks.get(id)!.state === 'hit') phKind[k][0]++;
+  }
   if (process.env.DIAG === '3') {
     const miss: Record<string, [number, number]> = {};
     const add = (k: string, hit: boolean) => {
@@ -145,32 +209,52 @@ export function practice(sig: Float32Array, real: RefNote[], detune = 0) {
     miss['transjenty fałszywe'] = [spurious, onsetsDbg.length];
     console.log(Object.entries(miss).sort().map(([k, [m, t]]) => `${k}: ${m}/${t} (${Math.round((m / t) * 100)}%)`).join('\n'));
   }
-  return { hits: r.hits, total: r.total, wrong, accuracy: r.accuracy, kinds, ph, phHit };
+  return { hits, total: played.length, early: appHits - hits, appHits, precise, wrong, kinds, ph, phHit, hitsArr, phKind };
 }
 
 describe('ćwiczenie w tempie na nagraniach MAESTRO (detektor z nutami + silnik)', () => {
-  const clips = evalClips().filter((c) => !process.env.CLIPS || process.env.CLIPS.split(',').includes(c.name));
+  const clips = requireData('maestro', evalClips());
+  console.log(`ćwiczenie w tempie — ${reportHeader()}, odchyłki grającego σ ${Math.round(TIMING * 1000)} ms`);
   for (const [variant, cfg] of Object.entries(VARIANTS).filter(([v]) => !process.env.VARIANT || v === process.env.VARIANT)) {
     it(variant, () => {
       const rows: string[] = [];
+      const results: ClipResult[] = [];
+      const kinds: Record<string, [number, number]> = {};
       let H = 0;
       let T = 0;
       let W = 0;
+      let E = 0;
+      let A = 0;
+      let X = 0;
       let P = 0;
       let PH = 0;
       for (const clip of clips) {
         const raw = decodeAudio(clip.audio, SR, { filter: cfg.filter });
         const sig = cfg.snr !== undefined ? addNoise(raw, cfg.snr) : raw;
-        const r = practice(sig, referenceNotes(clip), cfg.detune ?? 0);
+        const r = practice(sig, referenceNotes(clip), cfg.detune ?? 0, clip.name);
         H += r.hits;
         T += r.total;
         W += r.wrong;
+        E += r.early;
+        A += r.appHits;
+        X += r.precise;
         P += r.ph;
         PH += r.phHit;
-        rows.push(`  ${clip.name.padEnd(13)} trafione ${pct(r.hits / r.total)} (${r.hits}/${r.total}) błędne ${r.wrong} (${pct(r.wrong / r.total)})`);
+        results.push({ name: clip.name, hits: r.hits, total: r.total, wrong: r.wrong, early: r.early, appHits: r.appHits, precise: r.precise, ph: r.ph, phHit: r.phHit, hitsArr: r.hitsArr });
+        for (const [k, [h, n]] of Object.entries(r.phKind)) {
+          kinds[k] ??= [0, 0];
+          kinds[k][0] += h;
+          kinds[k][1] += n;
+        }
+        rows.push(`  ${clip.name.padEnd(13)} trafione ${pct(r.hits / r.total)} (${r.hits}/${r.total}) przedwczesne ${r.early} błędne ${r.wrong} (${pct(r.wrong / r.total)})`);
         if (process.env.DIAG) rows.push('     ' + Object.entries(r.kinds).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', '));
       }
-      console.log(`${variant}: trafione ${pct(H / T)}, błędne ${pct(W / T)}, zaliczone widma ${pct(PH / P)} (${PH}/${P})\n${rows.join('\n')}`);
+      const byKind = Object.entries(kinds).map(([k, [h, n]]) => `${k} ${h}/${n}`).join(', ');
+      const notes = checkGolden('practice', variant, results);
+      console.log(
+        `${variant}: trafione w czasie ${pct(H / T)} (w tym ±50 ms: ${pct(X / T)}), przedwczesne ${pct(E / T)} (aplikacja zaliczyłaby ${pct(A / T)}), ` +
+          `błędne ${pct(W / T)}, zaliczone widma ${pct(PH / P)} (${PH}/${P}: ${byKind})\n${rows.join('\n')}\n  ${notes.join('\n  ')}`,
+      );
     });
   }
 });

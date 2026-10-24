@@ -107,6 +107,22 @@ describe('artefakty detektora w trybie „w tempie” (pomiary na nagraniach for
     const e = engine('R');
     expect(e.noteOn(72, 0.25).kind).toBe('wrong');
   });
+
+  it('na pedale trafiona nuta brzmi dalej po zapisanej długości — jej powtórne wykrycie i alikwot nie są błędami', () => {
+    const play = (R: string) => {
+      const e = new ExerciseEngine(parseSong({ ...def, R, L: 'C3w | C3w |' }).song, {
+        hands: 'R',
+        mode: 'tempo',
+        tempo: 1,
+        countIn: false,
+      });
+      e.start(0);
+      expect(e.noteOn(60, 0.25).kind).toBe('hit');
+      return [e.noteOn(60, 2.6).kind, e.noteOn(79, 3.6).kind]; // C4 jeszcze raz, G5 = duodecyma C4
+    };
+    expect(play('P C4q D4q E4q F4q | * G4w |')).toEqual(['ignored', 'ignored']);
+    expect(play('C4q D4q E4q F4q | G4w |')).toEqual(['wrong', 'wrong']);
+  });
 });
 
 /**

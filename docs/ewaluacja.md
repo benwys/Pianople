@@ -177,6 +177,48 @@ Detektor liczy się o ok. 3% dłużej (34× szybciej niż czas rzeczywisty na la
 kliknięcia 80 ms po zaplanowaniu — wszystkie nuty trafione z prawdziwym czasem (±30 ms), żadnego G4 pod akordem
 na końcu, opóźnienie zmierzone co do 6 ms także przy złym ustawieniu.
 
+### Przegląd D1–D32 (23–24.10.2026)
+
+Zmiany z przeglądu (`docs/rozwoj.md`, „Stan po wdrożeniu”) przyjmowane tylko po A/B na **zbiorze walidacyjnym** MAESTRO
+(osobne fragmenty niż w tabelach wyżej, 3 warunki: czyste, szum SNR 20 dB, telefon + pogłos + szum 20 dB), z jitterem
+gracza (AR(1), 50 ms), nutami-widmami (co 7. nuta dopisana o oktawę, kwintę, półton albo 3–7 półtonów wyżej, niezagrana)
+i niezagranymi powtórzeniami (ta sama nuta 0,35–0,55 s po zagranej), oraz na nagraniach z telefonu (iPhone 14, FP-10,
+22.10). Miara zbiorcza J = trafienia na czas − zaliczone ponad 100 ms przed uderzeniem − błędy − zaliczone widma −
+zaliczone powtórzenia.
+
+| | przed przeglądem | po |
+| --- | --- | --- |
+| ćwiczenie: J | 15 898 | 20 170 |
+| trafienia na czas | 21 418 | 24 512 |
+| zaliczone za wcześnie | 3 785 | 2 618 |
+| błędy | 118 | 83 |
+| zaliczone widma (z 3633) | 804 | 906 |
+| zaliczone niezagrane powtórzenia (z 2559) | 813 | 735 |
+| wolna gra: F1 | 33,1 % | 35,0 % |
+| telefon w tempie: zaliczone / za wcześnie / błędy | 846 / 505 / 237 | 883 / 393 / 224 |
+| telefon „czekaj”: zaliczone / błędy | 232 / 19 | 224 / 28 |
+
+Wkład zmian, mierzony po kolei (J ćwiczenia, chyba że napisano inaczej):
+
+| Zmiana | Efekt |
+| --- | --- |
+| D12: nadwyżka ponad trend wybrzmiewania, bez ścieżki „puszczenie” | J +83; telefon: odpadły zaliczenia „puszczenie+klik” bez ataku w widmie |
+| D13: rodzice z siłą szczytową | wolna gra F1 33,1 → 28,6 %; z trybem gry swobodnej (bez reguły rodzica we wsparciu) → 32,9 % |
+| D14: pedał w `scoreExplains` (CC 64 z MIDI) | błędy −9; pedał w podpowiedziach: J −16 (wycofany) |
+| D22: dowód z wzmocnienia wspólnych alikwotów | J +559; zaliczone oktawy-widma 368 → 295 z 786, za wcześnie −13 % |
+| D17: słabe piki dla nut do uderzenia | J +1202, trafienia na czas +2034, telefon +32 zaliczeń, −17 błędów; widma +236, powtórzenia +83 |
+| D8, D9, D24 (czułość transjentów, ponowny pomiar opóźnienia, maska tylko słyszanych kliknięć) | ćwiczenie bez zmian (bez kliknięć), telefon ±2; 1468 z 1469 kliknięć dalej usłyszanych |
+| dwie skale progu ostrego zegara | wolna gra F1 32,9 → 35,0 %; w ćwiczeniu J −11…−31 — więc tylko w trybie gry swobodnej |
+| odrzucone | D21: okno średnie poniżej C4 J −113, okno zapisane w torze J −252; D23: podłoga wchłaniająca stałe tony J −30…−149; ochrona 2.–3. alikwotu nut z nut J −88 bez dowodu, 0 z dowodem |
+
+Oktawa czy pojedynczy dźwięk (MAESTRO, okno 170 ms 90 ms po uderzeniu): średnie wzmocnienie alikwotów 2, 4, …, 10
+dolnej nuty względem średniej geometrycznej sąsiadów — pojedynczy dźwięk mediana −0,02 (log2), oktawa uderzona razem
++0,87; AUC 0,83 (1231 oktaw, 4584 pojedynczych dźwięków, podobnie w każdej oktawie od C2 do C6).
+
+Trafienia w ćwiczeniu według oktaw (czyste nagranie, przed D17): A0–B0 0/13, C1–B1 36 %, C2–B2 78 %, C3–B3 74,5 %,
+C4–B4 85 %, C5–B5 88 %, C6–B6 83 %, C7–C8 77 %. Wolna gra (czyste, recall): oktawa uderzona razem z niższą nutą 16,8 %
+(1933 nut), powtórka brzmiącej nuty 23,4 % (3853), alikwot brzmiącej 35,5 %, reszta 35,3 %.
+
 ## Nagranie z telefonu
 
 Prawdziwy telefon przy prawdziwym pianinie zachowuje się inaczej niż symulacja, więc aplikacja nagrywa materiał do

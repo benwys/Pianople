@@ -83,6 +83,11 @@ export function FreePlay() {
   rangeRef.current = { lo, hi: lo + octaves * 12 };
 
   useEffect(() => {
+    audio.setFreePlay(true);
+    return () => audio.setFreePlay(false);
+  }, []);
+
+  useEffect(() => {
     input.start();
     return input.subscribe((e) => {
       const now = audio.now();

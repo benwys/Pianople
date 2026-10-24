@@ -3,6 +3,7 @@ import { describe, it } from 'vitest';
 import { candidates, FEATURES, keepProbability, posteriorToNotes, type NoteParams, type Posteriorgram } from '../../src/audio/transcribe/notes';
 import { TUNED_NOTE_PARAMS } from '../../src/audio/transcribe/params';
 import { loadPost } from './cache';
+import { requireData } from './harness';
 import { evalClips, pct, referenceNotes, scoreNotes, VAL_DIR, type EvalClip } from './maestro';
 
 /**
@@ -30,7 +31,8 @@ const loaded = (clips: EvalClip[]) => clips.map((clip) => ({ clip, post: loadPos
 
 describe('posteriorgram → nuty (Basic Pitch + reguły fortepianowe)', () => {
   const val = loaded(evalClips(VAL_DIR));
-  const test = loaded(evalClips());
+  // posteriorgramy liczy tests/eval/cache.eval.ts — bez nich nie ma czego oceniać
+  const test = requireData('maestro', loaded(evalClips()));
   const show = (label: string, params: Partial<NoteParams>) => {
     const a = evaluate(val, params);
     const b = evaluate(test, params);

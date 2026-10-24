@@ -1,13 +1,14 @@
 /// <reference types="node" />
 /**
  * Ewaluacja transkrypcji na prawdziwych nagraniach fortepianu (MAESTRO v3, CC BY-NC-SA 4.0 — pliki nie są
- * w repozytorium; `scripts/fetch-eval-audio.sh` pobiera fragmenty do katalogu z PIANOPLE_EVAL_DIR).
+ * w repozytorium; `scripts/eval/fetch-maestro.sh` pobiera fragmenty do katalogu z PIANOPLE_EVAL_DIR).
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { parseMidi } from '../../src/music/midifile';
+import type { PedalMark } from '../../src/music/marks';
+import { parseMidi, type ParsedMidi } from '../../src/music/midifile';
 
 export interface RefNote {
   midi: number;
@@ -60,11 +61,10 @@ export function decodeAudio(path: string, sampleRate: number, opts: { filter?: s
   return new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength >> 2).slice();
 }
 
-/** Nuty z pliku MIDI w sekundach (mapa tempa), przycięte do fragmentu [offset, offset+duration). */
-export function referenceNotes(clip: EvalClip): RefNote[] {
-  const parsed = parseMidi(new Uint8Array(readFileSync(clip.midi)));
+/** Tick pliku MIDI → sekundy (mapa tempa). */
+function seconds(parsed: ParsedMidi): (tick: number) => number {
   const tempos = parsed.tempos;
-  const toSec = (tick: number) => {
+  return (tick) => {
     let sec = 0;
     for (let i = 0; i < tempos.length; i++) {
       const t0 = tempos[i].tick;
@@ -74,6 +74,12 @@ export function referenceNotes(clip: EvalClip): RefNote[] {
     }
     return sec;
   };
+}
+
+/** Nuty z pliku MIDI w sekundach (mapa tempa), przycięte do fragmentu [offset, offset+duration). */
+export function referenceNotes(clip: EvalClip): RefNote[] {
+  const parsed = parseMidi(new Uint8Array(readFileSync(clip.midi)));
+  const toSec = seconds(parsed);
   const out: RefNote[] = [];
   for (const tr of parsed.tracks) {
     for (const n of tr.notes) {
@@ -83,6 +89,33 @@ export function referenceNotes(clip: EvalClip): RefNote[] {
     }
   }
   return out.sort((a, b) => a.start - b.start || a.midi - b.midi);
+}
+
+/**
+ * Pedał prawy z pliku MIDI jako znaczniki `Song.pedal` w sekundach fragmentu (utwór ewaluacji ma 60 BPM: ćwierćnuta =
+ * sekunda). Pedał wciśnięty przed początkiem fragmentu — znacznik w chwili 0.
+ */
+export function referencePedal(clip: EvalClip): PedalMark[] {
+  const parsed = parseMidi(new Uint8Array(readFileSync(clip.midi)));
+  const toSec = seconds(parsed);
+  const changes = parsed.tracks.flatMap((t) => t.pedal ?? []).sort((a, b) => a.tick - b.tick);
+  // zmiany w tej samej chwili fragmentu (wszystkie sprzed jego początku to chwila 0) — liczy się ostatnia
+  const states: { at: number; down: boolean }[] = [];
+  for (const c of changes) {
+    const at = Math.max(0, toSec(c.tick) - clip.offset);
+    if (at >= clip.duration) break;
+    const last = states[states.length - 1];
+    if (last && last.at === at) last.down = c.down;
+    else states.push({ at, down: c.down });
+  }
+  const out: PedalMark[] = [];
+  let down = false;
+  for (const st of states) {
+    if (st.down === down) continue;
+    down = st.down;
+    out.push({ beat: st.at, kind: down ? 'down' : 'up' });
+  }
+  return out;
 }
 
 export interface Score {

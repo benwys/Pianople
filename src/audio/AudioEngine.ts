@@ -1,6 +1,7 @@
 import workletUrl from './mic-processor.js?url';
-import { latencyFromClicks, type LatencyEstimate } from './calibration';
+import type { LatencyEstimate } from './calibration';
 import type { DiagCapture, DiagMark } from './diag';
+import type { Tuning } from './PitchDetector';
 import { PianoSynth } from './Synth';
 import type { FrameMessage, FromWorker, ToWorker } from './protocol';
 
@@ -13,6 +14,16 @@ export interface AnalysisConfig {
   a4: number;
   sensitivity: number;
   latencyMs: number;
+  /** Progi detektora różne od domyślnych (strojenie na nagraniach; zwykle puste). */
+  tuning?: Partial<Tuning>;
+}
+
+/** Spóźnienie analizy i obciążenie workera (co ~1 s). */
+export interface DetectorStats {
+  lagMs: number;
+  loadPct: number;
+  /** 1 — tryb oszczędny (długie okno co drugą ramkę). */
+  level: number;
 }
 
 type Listener = (f: FrameMessage) => void;
@@ -27,13 +38,15 @@ const Ctx: typeof AudioContext | undefined =
   typeof window !== 'undefined' ? window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext : undefined;
 
 /** Wpisy dziennika stanu zapamiętywane zawsze (ostatnie 200), nie tylko podczas nagrania diagnostycznego. */
-const HEALTH = new Set(['mic', 'ctx', 'track', 'vis', 'page', 'device', 'stall', 'recover', 'error']);
+const HEALTH = new Set(['mic', 'ctx', 'track', 'vis', 'page', 'device', 'stall', 'recover', 'error', 'lag']);
 /** Bez ramek z workera tak długo (przy widocznej stronie i działającym kontekście) = strumień stanął. */
 const STALL_MS = 2500;
 const RESUME_TIMEOUT_MS = 1500;
 const MAX_MARKS = 30000;
-/** Ile ostatnich kliknięć metronomu bierzemy do pomiaru opóźnienia. */
-const CLICKS_KEPT = 12;
+/** Tak długo wyciszona ścieżka mikrofonu (iOS po połączeniu, Siri, zmianie trasy) = jedna próba odzyskania. */
+const MUTED_MS = 5000;
+/** Tyle ponownych uruchomień workera w minucie — potem błąd zamiast pętli. */
+const MAX_WORKER_RESTARTS = 3;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const round = (t: number) => Math.round(t * 10000) / 10000;
@@ -63,12 +76,27 @@ class AudioEngine {
   private listeners = new Set<Listener>();
   private stateListeners = new Set<StateListener>();
   private clickListeners = new Set<(c: ClickHeard) => void>();
-  /** Ostatnie pomiary kliknięć z prawdziwego mikrofonu (od podłączenia strumienia). */
-  private clickDelays: (number | null)[] = [];
+  /** Pewny pomiar opóźnienia z kliknięć (liczy go worker — ten sam stosuje do czasów zdarzeń). */
+  private latencyEstimate: LatencyEstimate | null = null;
+  /** Kompensacja, którą worker stosuje teraz (s). */
+  appliedLatency = 0;
+  /** Ostatnie statystyki workera. */
+  stats: DetectorStats | null = null;
+  private lastLagMark = 0;
+  /** Ostatnia podpowiedź z nut — wraca do nowego workera. */
+  private expectedMsg: Extract<ToWorker, { type: 'expected' }> | null = null;
+  /** Numer uruchomienia mikrofonu: `stopMic` albo nowe uruchomienie w trakcie `await` unieważnia poprzednie. */
+  private session = 0;
+  private workerRestarts: number[] = [];
+  /** Od kiedy ścieżka mikrofonu jest wyciszona (performance.now) i czy była już próba odzyskania. */
+  private mutedSince: number | null = null;
+  private mutedRecovered = false;
   private clockListeners = new Set<(delta: number) => void>();
   /** Czas porzuconego kontekstu — nowy zaczyna od zera, słuchacze dostają różnicę. */
   private droppedAt: number | null = null;
   private lastExpected = '';
+  /** Gra swobodna — zostaje dla kolejnych workerów. */
+  private freePlay = false;
   private config: AnalysisConfig = { a4: 440, sensitivity: 0.5, latencyMs: 40 };
   private lastFrameWall = 0;
   /** Od tej chwili liczymy brak ramek (podłączenie, powrót na stronę, wznowienie kontekstu). */
@@ -102,6 +130,7 @@ class AudioEngine {
     const ctx = new Ctx!({ latencyHint: 'interactive' });
     this.ctx = ctx;
     this.synth = new PianoSynth(ctx);
+    this.synth.setA4(this.config.a4);
     this.synth.listener = (e) => {
       if (this.diagMarks) this.mark('synth', e);
       // detektor wie o kliknięciach metronomu: nie bierze ich za uderzenia i mierzy, kiedy mikrofon je słyszy
@@ -173,18 +202,29 @@ class AudioEngine {
     return () => this.clickListeners.delete(l);
   }
 
-  /** Opóźnienie głośnik → mikrofon zmierzone na ostatnich kliknięciach metronomu albo null (za mało, niespójne). */
+  /**
+   * Opóźnienie głośnik → mikrofon zmierzone na ostatnich kliknięciach metronomu albo null (za mało, niespójne).
+   * Liczy je worker (`latencyFromClicks` na ostatnich 12 kliknięciach) i od razu stosuje do czasów zdarzeń.
+   */
   get measuredLatency(): LatencyEstimate | null {
-    return latencyFromClicks(this.clickDelays);
+    // tryb pokazowy: detektor słucha syntezatora bez głośnika — to nie jest opóźnienie mikrofonu
+    return this.loopback ? null : this.latencyEstimate;
   }
 
   private onClick(c: ClickHeard): void {
-    // tryb pokazowy: detektor słucha syntezatora bez głośnika — to nie jest opóźnienie mikrofonu
     if (this.loopback) return;
     this.mark('heard', { when: round(c.when), delay: c.delay === null ? null : round(c.delay) });
-    this.clickDelays.push(c.delay);
-    if (this.clickDelays.length > CLICKS_KEPT) this.clickDelays.shift();
     for (const l of this.clickListeners) l(c);
+  }
+
+  private onStats(st: DetectorStats): void {
+    const prev = this.stats;
+    this.stats = st;
+    const wall = performance.now();
+    if (st.level !== (prev?.level ?? 0) || (st.lagMs >= 300 && wall - this.lastLagMark > 10000)) {
+      this.lastLagMark = wall;
+      this.mark('lag', { ...st });
+    }
   }
 
   private notify(): void {
@@ -211,14 +251,32 @@ class AudioEngine {
 
   configure(c: Partial<AnalysisConfig>): void {
     this.config = { ...this.config, ...c };
-    this.post({ type: 'config', a4: this.config.a4, sensitivity: this.config.sensitivity, latency: this.config.latencyMs / 1000 });
+    this.synth?.setA4(this.config.a4);
+    this.post({ type: 'config', a4: this.config.a4, sensitivity: this.config.sensitivity, latency: this.config.latencyMs / 1000, tuning: this.config.tuning ?? {} });
   }
 
-  setExpected(midis: number[], strikes: number[] = midis): void {
+  /**
+   * Podpowiedź z nut; znacznik czasu (zegar AudioContext) mówi workerowi, od kiedy obowiązuje. `timed` — dotyczy chwili
+   * z nut (tryb w tempie): worker zastosuje ją, gdy dotrze dźwięk zagrany w tej chwili.
+   */
+  setExpected(midis: number[], strikes: number[] = midis, timed = false): void {
     const key = midis.slice().sort((a, b) => a - b).join(',') + '|' + strikes.slice().sort((a, b) => a - b).join(',');
     if (key === this.lastExpected) return;
     this.lastExpected = key;
-    this.post({ type: 'expected', midis, strikes });
+    this.expectedMsg = { type: 'expected', midis, strikes, ...(this.ctx ? { at: this.ctx.currentTime } : {}), ...(timed ? { timed } : {}) };
+    this.post(this.expectedMsg);
+  }
+
+  /** Gra swobodna, bez nut (ekran wolnej gry): detektor nie odbiera wsparcia dźwiękom na alikwotach brzmiących. */
+  setFreePlay(on: boolean): void {
+    if (on === this.freePlay) return;
+    this.freePlay = on;
+    this.post({ type: 'config', freePlay: on });
+  }
+
+  /** Nowy strumień dla detektora (np. kolejny krok kalibracji): zapomina, co usłyszał; ustawienia zostają. */
+  resetDetector(): void {
+    this.post({ type: 'reset' });
   }
 
   private post(m: ToWorker, transfer: Transferable[] = []): void {
@@ -227,26 +285,42 @@ class AudioEngine {
 
   async startMic(config?: Partial<AnalysisConfig>): Promise<void> {
     if (config) this.config = { ...this.config, ...config };
+    this.synth?.setA4(this.config.a4);
     if (this.micState === 'paused') return this.recover('start');
     if ((this.micState === 'on' || this.micState === 'starting') && !this.loopback) return;
     if (!window.isSecureContext) return this.setState('insecure', 'Mikrofon wymaga HTTPS albo localhost.');
     if (!navigator.mediaDevices?.getUserMedia || !Ctx) return this.setState('unsupported', 'Ta przeglądarka nie udostępnia mikrofonu.');
+    const session = ++this.session;
     this.setState('starting');
+    let stream: MediaStream | null = null;
     try {
       const ctx = await this.ensure();
-      const stream = await navigator.mediaDevices.getUserMedia({
+      if (session !== this.session) return;
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
       });
+      // `stopMic` (albo nowe uruchomienie) w trakcie pytania o zgodę: ten strumień nie jest już potrzebny
+      if (session !== this.session) {
+        stopTracks(stream);
+        return;
+      }
       this.detach();
       this.stream = stream;
       this.loopback = false;
       this.watchTrack(stream);
       this.source = ctx.createMediaStreamSource(stream);
-      await this.attach(this.source);
+      if (!(await this.attach(this.source, session))) return;
       this.setState(ctx.state === 'running' ? 'on' : 'paused');
       if (ctx.state !== 'running') this.armGesture();
       this.startWatchdog();
     } catch (e) {
+      if (session !== this.session) {
+        if (stream && stream !== this.stream) stopTracks(stream);
+        return;
+      }
+      // błąd po przypisaniu strumienia (np. w `attach`) — mikrofon nie może zostać włączony bez detektora
+      this.detach();
+      if (stream) stopTracks(stream);
       const name = (e as DOMException)?.name;
       this.mark('error', { where: 'startMic', name, message: String((e as Error)?.message ?? e) });
       if (name === 'NotAllowedError' || name === 'SecurityError') this.setState('denied', 'Brak zgody na użycie mikrofonu.');
@@ -259,16 +333,20 @@ class AudioEngine {
   /** Demo bez pianina: detektor analizuje dźwięk z syntezatora. */
   async startLoopback(config?: Partial<AnalysisConfig>): Promise<void> {
     if (config) this.config = { ...this.config, ...config };
+    this.synth?.setA4(this.config.a4);
+    const session = ++this.session;
     await this.ensure();
+    if (session !== this.session) return;
     this.detach();
     this.loopback = true;
     this.source = this.synth!.output;
-    await this.attach(this.source);
+    if (!(await this.attach(this.source, session))) return;
     this.stopWatchdog();
     this.setState('on');
   }
 
   stopMic(): void {
+    this.session++;
     this.detach();
     this.loopback = false;
     this.stopWatchdog();
@@ -295,8 +373,10 @@ class AudioEngine {
         this.setState('on');
         return;
       }
-      // pełny restart: nowy kontekst, gdy stary nie wstaje, i zawsze nowy strumień
+      // pełny restart: nowy kontekst, gdy stary nie wstaje, i zawsze nowy strumień; worker, z którego nie płyną
+      // ramki, mógł się zawiesić — też nowy
       this.detach();
+      if (!flowing && ctxOk && streamOk) this.killWorker();
       if (!ctxOk || this.recoveries.length > 2) this.dropContext();
       this.micState = 'off';
       if (wasLoopback) await this.startLoopback();
@@ -317,6 +397,7 @@ class AudioEngine {
     if (!track) return;
     const s = track.getSettings?.() ?? {};
     this.mark('track', { event: 'start', label: track.label, sampleRate: s.sampleRate, channelCount: s.channelCount, muted: track.muted });
+    this.mutedSince = null;
     track.onmute = () => {
       if (this.stream !== stream) return;
       this.mark('track', { event: 'mute' });
@@ -419,7 +500,20 @@ class AudioEngine {
       if (why !== 'watchdog') void this.resume(ctx).then((ok) => ok && this.check('resumed'));
       return;
     }
-    if (track.muted) return;
+    if (track.muted) {
+      // iOS po przerwaniu (połączenie, Siri, zmiana trasy) nie zawsze wysyła `unmute`: po kilku sekundach wyciszenia
+      // przy widocznej stronie jedna próba z nowym strumieniem, potem czekamy na dotknięcie
+      this.mutedSince ??= wall;
+      if (wall - this.mutedSince < MUTED_MS) return;
+      if (this.mutedRecovered || tooMany) this.waitForGesture();
+      else {
+        this.mutedRecovered = true;
+        void this.recover(`${why}:muted`);
+      }
+      return;
+    }
+    this.mutedSince = null;
+    this.mutedRecovered = false;
     if (wall - Math.max(this.lastFrameWall, this.stallBase) > STALL_MS) {
       this.mark('stall', { why, sinceFrameMs: Math.round(wall - this.lastFrameWall) });
       if (tooMany) this.waitForGesture();
@@ -433,6 +527,7 @@ class AudioEngine {
     if (this.worker) return this.worker;
     const w = new Worker(new URL('./detector.worker.ts', import.meta.url), { type: 'module' });
     w.onmessage = (e: MessageEvent<FromWorker>) => {
+      if (this.worker !== w) return;
       const m = e.data;
       if (m.type === 'frame') {
         this.lastFrame = m;
@@ -442,72 +537,139 @@ class AudioEngine {
         this.onDiag(m.capture, m.samples);
       } else if (m.type === 'click') {
         this.onClick(m);
+      } else if (m.type === 'latency') {
+        this.latencyEstimate = m.estimate;
+        this.appliedLatency = m.applied;
+      } else if (m.type === 'stats') {
+        this.onStats(m);
       } else if (m.type === 'error') {
-        this.mark('error', { where: 'worker', message: m.message });
+        this.mark('error', { where: 'worker', message: m.message, ...(m.fatal ? { fatal: true } : {}) });
         console.error('Detektor:', m.message);
+        if (m.fatal) this.restartWorker('fatal');
       }
     };
-    w.onerror = (e) => this.mark('error', { where: 'worker', message: e.message });
+    // nieobsłużony wyjątek w workerze: dalej by „słuchał”, ale nie wysłał już żadnej nuty
+    w.onerror = (e) => {
+      if (this.worker !== w) return;
+      e.preventDefault?.();
+      this.mark('error', { where: 'worker', message: e.message });
+      this.restartWorker('onerror');
+    };
     this.worker = w;
     return w;
   }
 
-  private async attach(node: AudioNode): Promise<void> {
-    const ctx = this.ctx!;
+  private killWorker(): void {
+    const w = this.worker;
+    this.worker = null;
+    w?.terminate();
+    // nagranie diagnostyczne ginie razem z workerem
+    if (this.diagState === 'recording') {
+      this.mark('diag', { event: 'lost' });
+      this.diagMarks = null;
+      this.diagState = this.pendingCapture ? 'ready' : 'off';
+      for (const done of this.diagWaiters.splice(0)) done(this.pendingCapture);
+      this.notify();
+    }
+  }
+
+  /**
+   * Nowy worker na tym samym strumieniu (worklet dostaje nowy port, ScriptProcessor wysyła do nowego workera): ustawienia
+   * i podpowiedź z nut wracają. Zbyt wiele restartów w minucie — błąd zamiast pętli.
+   */
+  private restartWorker(reason: string): void {
+    const now = performance.now();
+    this.workerRestarts = this.workerRestarts.filter((t) => now - t < 60000);
+    this.killWorker();
+    if (this.workerRestarts.length >= MAX_WORKER_RESTARTS) {
+      this.mark('error', { where: 'worker', gaveUp: reason });
+      this.session++;
+      this.detach();
+      this.stopWatchdog();
+      this.setState('error', 'Detektor dźwięku przestał działać. Odśwież stronę.');
+      return;
+    }
+    this.workerRestarts.push(now);
+    this.mark('recover', { reason: `worker:${reason}` });
+    if (this.capture && this.ctx) {
+      this.connectWorker(this.ctx, this.capture);
+      this.stallBase = performance.now();
+    }
+  }
+
+  /** Wysyła workerowi ustawienia i źródło próbek (port workletu albo wiadomości ze ScriptProcessora). */
+  private connectWorker(ctx: AudioContext, capture: AudioNode): void {
     const worker = this.ensureWorker();
-    this.lastExpected = '';
-    this.clickDelays = [];
-    const init = {
-      type: 'init' as const,
+    this.latencyEstimate = null;
+    const init: Extract<ToWorker, { type: 'init' }> = {
+      type: 'init',
       sampleRate: ctx.sampleRate,
       a4: this.config.a4,
       sensitivity: this.config.sensitivity,
       latency: this.loopback ? 0 : this.config.latencyMs / 1000,
+      tuning: this.config.tuning ?? {},
+      ...(this.freePlay ? { freePlay: true } : {}),
     };
-    this.sink = ctx.createGain();
-    this.sink.gain.value = 0;
-    this.sink.connect(ctx.destination);
-    if (ctx.audioWorklet) {
-      await ctx.audioWorklet.addModule(workletUrl);
-      const capture = new AudioWorkletNode(ctx, 'mic-capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+    if (typeof AudioWorkletNode !== 'undefined' && capture instanceof AudioWorkletNode) {
       const ch = new MessageChannel();
       capture.port.postMessage({ port: ch.port1 }, [ch.port1]);
       worker.postMessage({ ...init, port: ch.port2 }, [ch.port2]);
-      capture.onprocessorerror = () => {
+    } else worker.postMessage(init);
+    // ekran wciąż czeka na te same dźwięki (bez znacznika czasu — mógł być z poprzedniego zegara)
+    const exp = this.expectedMsg;
+    if (exp) worker.postMessage({ type: 'expected', midis: exp.midis, strikes: exp.strikes } satisfies ToWorker);
+  }
+
+  /** Podłącza `node` do detektora; false — w trakcie uruchomienie zostało unieważnione (`session`). */
+  private async attach(node: AudioNode, session: number): Promise<boolean> {
+    const ctx = this.ctx!;
+    if (ctx.audioWorklet) await ctx.audioWorklet.addModule(workletUrl);
+    if (session !== this.session || this.ctx !== ctx) return false;
+    const sink = ctx.createGain();
+    sink.gain.value = 0;
+    sink.connect(ctx.destination);
+    this.sink = sink;
+    let capture: AudioNode;
+    if (ctx.audioWorklet) {
+      const node = new AudioWorkletNode(ctx, 'mic-capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+      node.onprocessorerror = () => {
         this.mark('error', { where: 'worklet' });
         void this.recover('worklet-error');
       };
-      this.capture = capture;
+      capture = node;
     } else {
-      worker.postMessage(init);
       const sp = ctx.createScriptProcessor(1024, 1, 1);
       sp.onaudioprocess = (e) => {
         const data = new Float32Array(e.inputBuffer.getChannelData(0));
-        this.post({ type: 'audio', samples: data, time: e.playbackTime ?? ctx.currentTime }, [data.buffer]);
+        // czas przechwycenia pierwszej próbki (nie `playbackTime` — to czas wyjścia, który leży w przyszłości)
+        this.post({ type: 'audio', samples: data, time: ctx.currentTime - data.length / ctx.sampleRate }, [data.buffer]);
       };
-      this.capture = sp;
+      capture = sp;
     }
-    node.connect(this.capture);
-    this.capture.connect(this.sink);
+    this.capture = capture;
+    this.connectWorker(ctx, capture);
+    node.connect(capture);
+    capture.connect(sink);
     this.stallBase = performance.now();
+    return true;
   }
 
   private detach(): void {
-    // stary węzeł przestaje przetwarzać (inaczej żyłby do zamknięcia kontekstu)
-    if (typeof AudioWorkletNode !== 'undefined' && this.capture instanceof AudioWorkletNode) this.capture.port.postMessage({ stop: true });
-    try {
-      if (this.source && this.capture) this.source.disconnect(this.capture);
-    } catch {
-      /* nic */
-    }
-    this.capture?.disconnect();
-    this.sink?.disconnect();
-    if (this.stream) {
-      for (const t of this.stream.getTracks()) {
-        t.onended = t.onmute = t.onunmute = null;
-        t.stop();
+    // każdy krok osobno: błąd jednego nie może zostawić włączonego mikrofonu
+    const step = (f: () => void) => {
+      try {
+        f();
+      } catch {
+        /* nic */
       }
-    }
+    };
+    const capture = this.capture;
+    // stary węzeł przestaje przetwarzać (inaczej żyłby do zamknięcia kontekstu)
+    if (typeof AudioWorkletNode !== 'undefined' && capture instanceof AudioWorkletNode) step(() => capture.port.postMessage({ stop: true }));
+    if (this.source && capture) step(() => this.source!.disconnect(capture));
+    if (capture) step(() => capture.disconnect());
+    if (this.sink) step(() => this.sink!.disconnect());
+    if (this.stream) stopTracks(this.stream);
     this.stream = null;
     this.source = null;
     this.capture = null;
@@ -611,6 +773,18 @@ class AudioEngine {
     this.diagWaiters.shift()?.(capture);
   }
 
+}
+
+/** Zatrzymuje ścieżki strumienia (każdą osobno — błąd jednej nie zostawia włączonego mikrofonu). */
+function stopTracks(stream: MediaStream): void {
+  for (const t of stream.getTracks()) {
+    try {
+      t.onended = t.onmute = t.onunmute = null;
+      t.stop();
+    } catch {
+      /* nic */
+    }
+  }
 }
 
 export const audio = new AudioEngine();

@@ -152,6 +152,27 @@ describe('parser MIDI', () => {
     expect(parseMidi(smf(0, 480, [track(events)]), { includeDrums: true }).tracks[0].notes.map((n) => n.midi)).toEqual([36, 60]);
   });
 
+  it('czyta zmiany pedału prawego (CC 64), także półpłynnego, z running status', () => {
+    const cc = (delta: number, value: number) => event(delta, 0xb0, 64, value);
+    const parsed = oneTrack([
+      noteOn(0, 60),
+      cc(10, 127),
+      event(100, 64, 100), // running status: dalej CC 64 — bez zmiany stanu
+      event(100, 64, 20),
+      cc(5, 0),
+      event(0, 0xb0, 7, 90), // głośność kanału — nie pedał
+      cc(100, 70),
+      noteOff(200, 60),
+      endOfTrack(),
+    ]);
+    expect(parsed.tracks[0].pedal).toEqual([
+      { tick: 10, down: true },
+      { tick: 210, down: false },
+      { tick: 315, down: true },
+    ]);
+    expect(oneTrack([noteOn(0, 60), noteOff(480, 60), endOfTrack()]).tracks[0].pedal).toBeUndefined();
+  });
+
   it('rzuca polskie błędy dla śmieci, formatu 2, SMPTE i obciętego pliku', () => {
     expect(() => parseMidi(new Uint8Array([1, 2, 3]))).toThrow(/MIDI/);
     expect(() => parseMidi(new Uint8Array([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96]))).toThrow(/MIDI/);

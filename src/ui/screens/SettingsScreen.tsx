@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { audio } from '../../audio/AudioEngine';
-import { estimateA4, median } from '../../audio/calibration';
+import { estimateA4, TUNING_MIN_NOTES, TUNING_SPREAD_WARN, type TuningSample } from '../../audio/calibration';
 import { input } from '../../input/InputHub';
 import { noteName, type NamingSystem } from '../../music/theory';
 import { go } from '../../router';
@@ -457,7 +457,7 @@ function MicTest({ naming }: { naming: NamingSystem }) {
   );
 }
 
-/** Strój A4: 5 s nasłuchu, mediana centów i automatyczne dopasowanie. */
+/** Strój A4: 8 s nasłuchu, mediana każdego dźwięku, potem mediana dźwięków i automatyczne dopasowanie. */
 function Tuning({ a4, onApply }: { a4: number; onApply: (a4: number) => void }) {
   const mic = useMicState();
   const [busy, setBusy] = useState(false);
@@ -480,10 +480,10 @@ function Tuning({ a4, onApply }: { a4: number; onApply: (a4: number) => void }) 
     }
     if (timerRef.current) return;
     setBusy(true);
-    setInfo('Zagraj i przytrzymaj kilka pojedynczych dźwięków ze środka klawiatury…');
-    const samples: number[] = [];
+    setInfo(`Zagraj po kolei co najmniej ${TUNING_MIN_NOTES} różne dźwięki ze środka klawiatury, każdy przytrzymaj chwilę…`);
+    const samples: TuningSample[] = [];
     offRef.current = audio.onFrame((f) => {
-      if (f.pitch && f.active.length === 1 && Math.abs(f.pitch.cents) < 60) samples.push(f.pitch.cents);
+      if (f.pitch && f.active.length === 1 && f.active[0] === f.pitch.midi && Math.abs(f.pitch.cents) < 60) samples.push({ midi: f.pitch.midi, cents: f.pitch.cents });
     });
     timerRef.current = setTimeout(() => {
       offRef.current?.();
@@ -492,13 +492,14 @@ function Tuning({ a4, onApply }: { a4: number; onApply: (a4: number) => void }) 
       setBusy(false);
       const next = estimateA4(samples, a4);
       if (next === null) {
-        setInfo('Za mało danych — spróbuj jeszcze raz, grając głośniej.');
+        setInfo(`Za mało danych — zagraj co najmniej ${TUNING_MIN_NOTES} różne dźwięki, każdy dłużej i głośniej.`);
         return;
       }
-      const med = median(samples);
-      onApply(next);
-      setInfo(`Pianino jest strojone o ${med > 0 ? '+' : ''}${med.toFixed(0)} centów względem A4 = ${a4} Hz. Ustawiono A4 = ${next} Hz.`);
-    }, 5000);
+      const med = next.cents;
+      onApply(next.a4);
+      const uneven = next.spread >= TUNING_SPREAD_WARN ? ` Strój jest nierówny (rozrzut ${Math.round(next.spread)} centów) — to jego środek.` : '';
+      setInfo(`Pianino jest strojone o ${med > 0 ? '+' : ''}${med.toFixed(0)} centów względem A4 = ${a4} Hz (${next.notes.length} dźwięków). Ustawiono A4 = ${next.a4} Hz.${uneven}`);
+    }, 8000);
   };
 
   return (
