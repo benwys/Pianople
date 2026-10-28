@@ -19,6 +19,8 @@ export interface RenderOptions {
   tail?: number;
   /** Idealnie harmoniczne alikwoty (jak syntezator Web Audio). */
   harmonic?: boolean;
+  /** Mnożnik nieharmoniczności strun (1 — typowe pianino; małe pianino ok. 2, fortepian koncertowy ok. 0,5). */
+  inharmonicity?: number;
 }
 
 function rng(seed: number) {
@@ -42,7 +44,7 @@ export function render(notes: SynthNote[], o: RenderOptions = {}): Float32Array 
   for (const n of notes) {
     const f0 = 440 * Math.pow(2, (n.midi - 69 + detune / 100) / 12);
     const vel = n.vel ?? 0.7;
-    const B = o.harmonic ? 0 : n.midi >= 48 ? 0.00018 * Math.pow(2, (n.midi - 48) / 13) : 0.00018 * Math.pow(2, (48 - n.midi) / 28);
+    const B = o.harmonic ? 0 : (o.inharmonicity ?? 1) * (n.midi >= 48 ? 0.00018 * Math.pow(2, (n.midi - 48) / 13) : 0.00018 * Math.pow(2, (48 - n.midi) / 28));
     const tau1 = Math.max(0.5, Math.min(9, 3.2 * Math.pow(261.6 / f0, 0.65)));
     const i0 = Math.floor(n.start * sr);
     const iOff = Math.floor((n.start + n.dur) * sr);

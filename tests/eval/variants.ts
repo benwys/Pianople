@@ -7,7 +7,8 @@ export const VARIANTS: Record<string, { filter?: string; snr?: number; detune?: 
   'szum SNR 20 dB': { snr: 20 },
   'szum SNR 12 dB': { snr: 12 },
   'telefon+pogłos+szum 20 dB': { filter: 'aecho=0.8:0.7:40|75|130:0.35|0.25|0.15,highpass=f=180,lowpass=f=7000', snr: 20 },
-  'rozstrojone +30c': { filter: 'asetrate=44100*1.0175,aresample=44100,atempo=0.98280', detune: 30 },
+  // asetrate zakłada 44,1 kHz — źródło 48 kHz (część nagrań walidacyjnych) bez pierwszego aresample wychodziło o 117 c niżej
+  'rozstrojone +30c': { filter: 'aresample=44100,asetrate=44100*1.0175,aresample=44100,atempo=0.98280', detune: 30 },
 };
 
 /** Szum tła (różowy, jak wentylator albo ulica za oknem) o zadanym stosunku sygnału do szumu (dB, RMS). */

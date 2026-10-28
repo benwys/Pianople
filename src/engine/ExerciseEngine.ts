@@ -1,3 +1,4 @@
+import { playbackNotes } from '../music/playback';
 import { computeSteps, filterHands } from '../music/song';
 import type { HandSelection, NoteEvent, Song, Step } from '../music/types';
 
@@ -57,6 +58,14 @@ export interface EngineOptions {
 }
 
 const WINDOW = { perfect: 0.08, good: 0.16, ok: 0.3 };
+/**
+ * Z jakim wyprzedzeniem przed czasem z nut dźwięk trafia do podpowiedzi dla detektora (s). Dźwięk „do uderzenia” ma
+ * obniżone progi, więc długi horyzont pozwala alikwotom innych dźwięków albo wybrzmiewaniu poprzedniego uderzenia tej
+ * samej nuty zaliczyć ją, zanim padła (ewaluacja: przy 0,35 s co szóste zaliczenie wypadało ponad 100 ms przed
+ * uderzeniem). Wcześniejsze uderzenie dalej jest rozpoznawane, tylko bez obniżonych progów; za nutą okno zostaje długie,
+ * bo detektor rozpoznaje dźwięk z opóźnieniem.
+ */
+const HINT_LEAD = { strike: 0.06, expected: 0.1 };
 /** Alikwoty 2.–8. w półtonach nad tonem podstawowym (7. ≈ 33,7). */
 const PARTIALS = [12, 19, 24, 28, 31, 34, 36];
 /** W trybie czekania: jak długo po trafieniu dźwięk może jeszcze wybrzmiewać alikwotami (s). */
@@ -117,6 +126,8 @@ export class ExerciseEngine {
   private finishedAt = 0;
   private pausedAt = Number.NaN;
   private readonly otherHand: NoteEvent[];
+  /** Jak długo nuta brzmi (ćwierćnuty): zapisana długość przedłużona pedałem, jak gra ją syntezator. */
+  private readonly sounding = new Map<number, number>();
 
   constructor(song: Song, opts: EngineOptions) {
     this.song = song;
@@ -127,6 +138,8 @@ export class ExerciseEngine {
     this.bpm = song.bpm * opts.tempo;
     this.countInBeats = opts.mode === 'tempo' && opts.countIn ? song.barLength : 0;
     for (const n of this.notes) this.marks.set(n.id, { state: 'pending' });
+    const played = playbackNotes(song, this.notes);
+    this.notes.forEach((n, i) => this.sounding.set(n.id, played[i].dur));
     this.stepDoneAt = new Array(this.steps.length).fill(Number.NaN);
     this.stepStartedAt = new Array(this.steps.length).fill(Number.NaN);
     this.stats = { total: this.notes.length, hits: 0, missed: 0, wrong: 0, perfect: 0, good: 0, ok: 0, streak: 0, bestStreak: 0 };
@@ -208,12 +221,19 @@ export class ExerciseEngine {
     }
     const beat = this.timeToBeat(now);
     const span = 0.4 / this.secondsPerBeat;
+    const lead = HINT_LEAD.expected / this.secondsPerBeat;
     const out = new Set<number>();
     for (const n of this.notes) {
-      if (n.start > beat + span) break;
+      if (n.start > beat + lead) break;
+      // zapisana długość, nie przedłużona pedałem: dłuższe podpowiedzi „brzmi” obniżają progi dźwiękom, które już
+      // wybrzmiewają, i więcej tracimy na trafieniach niż zyskujemy (ewaluacja z pedałem z MIDI) — pedał tylko w `scoreExplains`
       if (n.start + n.dur > beat - span) out.add(n.midi);
     }
     return [...out];
+  }
+
+  private soundingBeats(n: NoteEvent): number {
+    return this.sounding.get(n.id) ?? n.dur;
   }
 
   /** Dźwięki, które według nut mają być uderzone właśnie teraz (a nie tylko brzmieć). */
@@ -221,9 +241,10 @@ export class ExerciseEngine {
     if (this.opts.mode === 'wait') return [...this.pending];
     const beat = this.timeToBeat(now);
     const span = 0.35 / this.secondsPerBeat;
+    const lead = HINT_LEAD.strike / this.secondsPerBeat;
     const out = new Set<number>();
     for (const n of this.notes) {
-      if (n.start > beat + span) break;
+      if (n.start > beat + lead) break;
       if (n.start >= beat - span && this.marks.get(n.id)?.state === 'pending') out.add(n.midi);
     }
     return [...out];
@@ -337,7 +358,7 @@ export class ExerciseEngine {
       if (!related(midi, n.midi)) continue;
       const mark = this.marks.get(n.id)!;
       // alikwoty wybrzmiewają dłużej niż zapisana nuta (pedał, rezonans strun)
-      const len = n.dur * this.secondsPerBeat;
+      const len = this.soundingBeats(n) * this.secondsPerBeat;
       const end = start + (d === 0 ? Math.max(0.6, len) : Math.max(1.5, len + 0.5));
       if (d === 0 && mark.state === 'pending' && start > time) return true;
       if (mark.state === 'hit' && mark.time !== undefined && time > mark.time && time < end) return true;

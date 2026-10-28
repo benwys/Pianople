@@ -6,6 +6,7 @@ import { notesToParsedMidi } from '../../src/audio/transcribe/rhythm';
 import { midiToSongDef } from '../../src/music/midiToSong';
 import { parseSong } from '../../src/music/song';
 import { loadPost } from './cache';
+import { requireData } from './harness';
 import { evalClips, pct, referenceNotes, scoreNotes, SYNTH_DIR } from './maestro';
 
 /**
@@ -17,7 +18,7 @@ describe('nagrania renderowane próbkami fortepianu (MP3)', () => {
   it('transkrypcja', () => {
     const groups: Record<string, { tp: number; ref: number; est: number; tpBP: number; estBP: number }> = {};
     const rows: string[] = [];
-    for (const clip of evalClips(SYNTH_DIR)) {
+    for (const clip of requireData('synth', evalClips(SYNTH_DIR))) {
       const post = loadPost(clip);
       if (!post) continue;
       const ref = referenceNotes(clip);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { audio } from '../../audio/AudioEngine';
-import { estimateA4, median } from '../../audio/calibration';
+import { estimateA4, TUNING_MIN_NOTES, TUNING_SPREAD_WARN, type TuningSample } from '../../audio/calibration';
 import { input } from '../../input/InputHub';
 import { noteName, type NamingSystem } from '../../music/theory';
 import { go } from '../../router';
@@ -10,6 +10,7 @@ import { resetProgress } from '../../store/progress';
 import { settingsStore, type Settings } from '../../store/settings';
 import { formatBytes, storageInfo, type StorageInfo } from '../../store/storage';
 import { useStore } from '../../store/store';
+import { AUTO_DIAG_AVAILABLE } from '../autoDiag';
 import { openDiagnostics } from '../DiagHost';
 import { Icon, type IconName } from '../Icons';
 import { Group, Knob, Mascot, Seg, Sheet, Stepper, Switch, Tabs, Toggle, TopBar } from '../kit';
@@ -42,6 +43,7 @@ const KEY_ROWS: { label: string; keys: string[]; black: number[] }[] = [
 
 export function SettingsScreen() {
   const s = useStore(settingsStore);
+  const autoDiag = AUTO_DIAG_AVAILABLE && s.autoDiag;
   const mic = useMicState();
   const [demo, setDemo] = useState(audio.loopback);
   const [tab, setTab] = useState<TabId>('mikrofon');
@@ -123,7 +125,10 @@ export function SettingsScreen() {
 
               <MicTest naming={s.naming} />
 
-              <p className="se-hint se-wide">Wskaźnik pokazuje poziom z ostatniej chwili. Dźwięk jest analizowany lokalnie; wysyłasz go tylko sam, jako nagranie diagnostyczne.</p>
+              <p className="se-hint se-wide">
+                Wskaźnik pokazuje poziom z ostatniej chwili. Dźwięk jest analizowany lokalnie;{' '}
+                {autoDiag ? 'nagrania ćwiczeń trafiają na serwer aplikacji, dopóki włączone jest „Nagrywaj ćwiczenia”.' : 'wysyłasz go tylko sam, jako nagranie diagnostyczne.'}
+              </p>
 
               <div className="row se-cal-row enter" style={{ ['--i' as string]: 2 }}>
                 <button className="btn primary se-cal" onClick={() => go('/kalibracja')}>
@@ -133,6 +138,16 @@ export function SettingsScreen() {
                   <span className="led rec" aria-hidden="true" /> Diagnostyka
                 </button>
               </div>
+
+              {AUTO_DIAG_AVAILABLE && (
+                <div className="set-row enter" style={{ ['--i' as string]: 3 }}>
+                  <div className="lbl">
+                    <span>Nagrywaj ćwiczenia</span>
+                    <small className="se-desc">Każde ćwiczenie z mikrofonem wysyła się samo jako nagranie diagnostyczne</small>
+                  </div>
+                  <Switch on={s.autoDiag} onChange={(v) => set({ autoDiag: v })} label="Nagrywaj ćwiczenia" />
+                </div>
+              )}
             </Group>
 
             <Group label="Strojenie" className="se-group se-tuning-group">
@@ -343,7 +358,7 @@ export function SettingsScreen() {
             <Group label="Prywatność i instalacja" className="se-group se-privacy-group">
               <div className="well se-privacy">
                 <p className="se-privacy-text">
-                  Wszystko zostaje na tym urządzeniu. Dźwięk z mikrofonu jest analizowany lokalnie i nie jest wysyłany, chyba że sam wyślesz nagranie diagnostyczne. Aplikację możesz
+                  Wszystko zostaje na tym urządzeniu. Dźwięk z mikrofonu jest analizowany lokalnie i nie jest wysyłany, {autoDiag ? 'poza nagraniami ćwiczeń (Mikrofon → „Nagrywaj ćwiczenia”).' : 'chyba że sam wyślesz nagranie diagnostyczne.'} Aplikację możesz
                   zainstalować z menu przeglądarki („Dodaj do ekranu głównego”) i używać offline.
                 </p>
                 <p className="se-privacy-text se-privacy-more se-wide">
@@ -442,7 +457,7 @@ function MicTest({ naming }: { naming: NamingSystem }) {
   );
 }
 
-/** Strój A4: 5 s nasłuchu, mediana centów i automatyczne dopasowanie. */
+/** Strój A4: 8 s nasłuchu, mediana każdego dźwięku, potem mediana dźwięków i automatyczne dopasowanie. */
 function Tuning({ a4, onApply }: { a4: number; onApply: (a4: number) => void }) {
   const mic = useMicState();
   const [busy, setBusy] = useState(false);
@@ -465,10 +480,10 @@ function Tuning({ a4, onApply }: { a4: number; onApply: (a4: number) => void }) 
     }
     if (timerRef.current) return;
     setBusy(true);
-    setInfo('Zagraj i przytrzymaj kilka pojedynczych dźwięków ze środka klawiatury…');
-    const samples: number[] = [];
+    setInfo(`Zagraj po kolei co najmniej ${TUNING_MIN_NOTES} różne dźwięki ze środka klawiatury, każdy przytrzymaj chwilę…`);
+    const samples: TuningSample[] = [];
     offRef.current = audio.onFrame((f) => {
-      if (f.pitch && f.active.length === 1 && Math.abs(f.pitch.cents) < 60) samples.push(f.pitch.cents);
+      if (f.pitch && f.active.length === 1 && f.active[0] === f.pitch.midi && Math.abs(f.pitch.cents) < 60) samples.push({ midi: f.pitch.midi, cents: f.pitch.cents });
     });
     timerRef.current = setTimeout(() => {
       offRef.current?.();
@@ -477,13 +492,14 @@ function Tuning({ a4, onApply }: { a4: number; onApply: (a4: number) => void }) 
       setBusy(false);
       const next = estimateA4(samples, a4);
       if (next === null) {
-        setInfo('Za mało danych — spróbuj jeszcze raz, grając głośniej.');
+        setInfo(`Za mało danych — zagraj co najmniej ${TUNING_MIN_NOTES} różne dźwięki, każdy dłużej i głośniej.`);
         return;
       }
-      const med = median(samples);
-      onApply(next);
-      setInfo(`Pianino jest strojone o ${med > 0 ? '+' : ''}${med.toFixed(0)} centów względem A4 = ${a4} Hz. Ustawiono A4 = ${next} Hz.`);
-    }, 5000);
+      const med = next.cents;
+      onApply(next.a4);
+      const uneven = next.spread >= TUNING_SPREAD_WARN ? ` Strój jest nierówny (rozrzut ${Math.round(next.spread)} centów) — to jego środek.` : '';
+      setInfo(`Pianino jest strojone o ${med > 0 ? '+' : ''}${med.toFixed(0)} centów względem A4 = ${a4} Hz (${next.notes.length} dźwięków). Ustawiono A4 = ${next.a4} Hz.${uneven}`);
+    }, 8000);
   };
 
   return (

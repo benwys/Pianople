@@ -30,7 +30,7 @@ AudioWorklet  src/audio/mic-processor.js — paczki 512 próbek {samples, time},
 Web Worker  src/audio/detector.worker.ts
    ├── PitchDetector (src/audio/PitchDetector.ts): dwa okna widma (≈85/170 ms), sumowanie harmonicznych
    │     z modelem nieharmoniczności, śledzenie onset/offset; progi niższe dla dźwięków z `expected`/`strikes`
-   └── DiagRecorder (src/audio/diag.ts) — na żądanie: WAV z blokiem „pnpl”
+   └── DiagRecorder (src/audio/diag.ts) — na żądanie albo samo przy ćwiczeniu (src/ui/autoDiag.ts): WAV z blokiem „pnpl”
    │ FromWorker: `frame` (co ~30 ms i przy każdym zdarzeniu), `ready`, `error`, `diag`
    ▼
 AudioEngine  src/audio/AudioEngine.ts — stan mikrofonu, strażnik napływu ramek (STALL_MS 2500),
@@ -62,25 +62,30 @@ UI  src/ui/PlayerView.tsx (canvas: src/ui/render/*) + src/ui/screens/* + src/sto
 
 | Wiadomość | Kto wysyła | Zawartość |
 | --- | --- | --- |
-| `ToWorker.init` | AudioEngine (`attach`) | `sampleRate`, `a4`, `sensitivity`, `latency`, `port?` (MessagePort workletu) |
+| `ToWorker.init` | AudioEngine (`attach`) | `sampleRate`, `a4`, `sensitivity`, `latency`, `tuning?` (progi różne od domyślnych), `freePlay?`, `port?` (MessagePort workletu) |
 | `ToWorker.audio` | AudioEngine (tylko zapasowy ScriptProcessor) | `samples: Float32Array`, `time` |
-| `ToWorker.expected` | AudioEngine (`setExpected`) | `midis[]`, `strikes[]` — podpowiedzi score-informed |
-| `ToWorker.config` | AudioEngine (`configure`) | zmiana `a4`/`sensitivity`/`latency` bez restartu |
-| `ToWorker.reset` | AudioEngine | wyczyszczenie stanu śledzenia |
+| `ToWorker.expected` | AudioEngine (`setExpected`) | `midis[]`, `strikes[]` — podpowiedzi score-informed; `at` (zegar AudioContext), `timed` — dla chwili z nut: worker stosuje ją, gdy dociera dźwięk zagrany w tej chwili |
+| `ToWorker.config` | AudioEngine (`configure`, `setFreePlay`) | zmiana `a4`/`sensitivity`/`latency`/`freePlay` bez restartu; inne `tuning` — nowy detektor |
+| `ToWorker.reset` | AudioEngine (`resetDetector`, kroki kalibracji) | nowy strumień: detektor zapomina, co usłyszał; ustawienia i podpowiedź zostają |
 | `ToWorker.diag-start` / `diag-stop` | AudioEngine | nagranie diagnostyczne (`maxSeconds`); start tworzy świeży detektor |
 | `ToWorker.click` | AudioEngine (słuchacz `PianoSynth.click`) | `when` (zegar AudioContext), `freq` — kliknięcie metronomu, zanim zabrzmi |
 | `FromWorker.frame` | worker | `time` (zegar AudioContext, po kompensacji `latency`), `active[]`, `levelDb`, `events[]`, `pitch` |
 | `FromWorker.ready` / `error` | worker | po `init` / przy błędzie |
 | `FromWorker.diag` | worker | `capture` (meta) + `samples: Int16Array` — resztę meta dopisuje wątek główny |
 | `FromWorker.click` | worker | `when`, `delay` — po ilu sekundach mikrofon usłyszał kliknięcie (`null` — nie usłyszał) |
+| `FromWorker.latency` | worker | pewny pomiar opóźnienia z kliknięć (albo `null`) i kompensacja, którą worker właśnie stosuje |
+| `FromWorker.stats` | worker | co ~1 s: spóźnienie analizy (ms), obciążenie (%), tryb oszczędny |
 
 ### Kliknięcia metronomu i opóźnienie
 
 Mikrofon telefonu słyszy jego głośnik. `AudioEngine` przekazuje każde zaplanowane kliknięcie do workera
 (`ToWorker.click`), a `PitchDetector.addClick()` pilnuje, żeby kliknięcie nie było uderzeniem ani dźwiękiem: transjenty
 w oknie jego przyjścia są oznaczone, a alikwoty (fala prostokątna 1175/1760 Hz — nieparzyste wielokrotności) pomijane
-w widmie. Przy okazji detektor mierzy przyjście (ostry transjent ze skokiem w prążku kliknięcia; mediana ostatnich
-9 pomiarów) i zwraca je jako `FromWorker.click`. `AudioEngine.measuredLatency` (`latencyFromClicks`
+w widmie. Przy okazji detektor mierzy przyjście (ostry transjent ze skokiem w prążku kliknięcia, bez podobnego skoku
+w prążku podwojonej częstotliwości — fala prostokątna nie ma parzystych harmonicznych, struna ma; mediana ostatnich
+9 pomiarów z 15 s) i zwraca je jako `FromWorker.click`. Po 2 niesłyszanych kliknięciach z rzędu (słuchawki, wyciszony
+głośnik) maska i flaga transjentu przestają działać, a zmierzone opóźnienie jest szukane od nowa szerokim oknem
+(Bluetooth, inne wyjście) — 3 zgodne pomiary zastępują stare. `AudioEngine.measuredLatency` (`latencyFromClicks`
 w `src/audio/calibration.ts`) liczy z ostatnich 12 kliknięć opóźnienie głośnik → mikrofon — dokładnie tę kompensację,
 której potrzebuje `latency`. `App.tsx` przestawia ustawienie, gdy pomiar jest pewny (≥ 8 zgodnych kliknięć) i różni się
 o ≥ 20 ms; kreator kalibracji mierzy to samo w kroku „Rytm”.
@@ -96,8 +101,14 @@ o ≥ 20 ms; kreator kalibracji mierzy to samo w kroku „Rytm”.
 | Gry | `src/ui/screens/NoteQuizScreen.tsx:324`, `src/ui/screens/EarTrainingScreen.tsx:359` |
 | Kalibracja | `src/ui/screens/CalibrationScreen.tsx:575` (akord) |
 
-Kontrakt silnika (`src/engine/ExerciseEngine.ts:177`, `:195`): `expectedAt(now)` = dźwięki, które mają brzmieć;
+Kontrakt silnika (`src/engine/ExerciseEngine.ts`): `expectedAt(now)` = dźwięki, które mają brzmieć;
 `strikesAt(now)` = dźwięki, które mają być uderzone właśnie teraz (w trybie czekania = `pending` bieżącego kroku).
+Dla dźwięków „do uderzenia” detektor przyjmuje też słabe piki w oknach ich 3 pierwszych alikwotów (`weakSnr`).
+
+Ekran wolnej gry ustawia `audio.setFreePlay(true)` (przy wyjściu `false`): bez nut detektor liczy wsparcie kandydata
+także z pików na alikwotach brzmiących dźwięków (oktawa do brzmiącej nuty jest równie prawdopodobna jak jej alikwot)
+i bierze próg ostrego zegara transjentów z dwóch skal czasu. Tryb przechodzi do nowego workera i do nagrania
+diagnostycznego (`DiagInit.freePlay`, `DiagConfig.freePlay`), więc odtworzenie offline go powtarza.
 
 ### Zdarzenia wejścia (`src/input/InputHub.ts`)
 

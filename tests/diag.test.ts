@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decodeDiagWav, DiagRecorder, encodeDiagWav, type DiagCapture, type DiagMark } from '../src/audio/diag';
-import { PitchDetector, type DetectorEvent } from '../src/audio/PitchDetector';
+import { DetectorHost } from '../src/audio/detectorHost';
+import { resolveTuning, tuningHash, type DetectorEvent } from '../src/audio/PitchDetector';
 import { getSongDef } from '../src/data/songs';
 import { ExerciseEngine } from '../src/engine/ExerciseEngine';
 import { parseSong } from '../src/music/song';
@@ -80,13 +81,27 @@ describe('odtworzenie nagrania daje to samo, co działo się na żywo', () => {
   const { sr, data } = loadWav(new URL('./fixtures/menuet-g-salamander.wav', import.meta.url));
   const song = parseSong(getSongDef('menuet-g')!).song;
 
-  it('detektor i silnik ćwiczeń', () => {
+  it('detektor i silnik ćwiczeń (worker z restartem strumienia i własnymi progami)', () => {
     const t0 = 3.2;
     const latency = 0.04;
-    const det = new PitchDetector({ sampleRate: sr });
-    const rec = new DiagRecorder(sr, 60, { a4: 440, sensitivity: 0.5, latency }, { midis: [], strikes: [] });
     const marks: DiagMark[] = [];
+    const liveEvents: DetectorEvent[] = [];
+    let capture: DiagCapture | null = null;
     const engine = new ExerciseEngine(song, { hands: 'both', mode: 'tempo', tempo: 1, countIn: true });
+    // wątek główny: zdarzenia z ramek workera idą do silnika ćwiczeń, gotowe nagranie wraca wiadomością
+    const host = new DetectorHost((m) => {
+      if (m.type === 'diag') capture = { meta: { ...m.capture, marks, context: {} }, samples: m.samples };
+      if (m.type !== 'frame') return;
+      for (const e of m.events) {
+        liveEvents.push(e);
+        if (e.type === 'on') {
+          const fb = engine.noteOn(e.midi, e.time);
+          marks.push({ t: m.time, wall: 0, kind: 'note', data: { midi: e.midi, time: e.time, kind: fb.kind } });
+        }
+      }
+    });
+    host.handle({ type: 'init', sampleRate: sr, a4: 440, sensitivity: 0.5, latency, tuning: { riseNew: 0.45 } });
+    host.handle({ type: 'diag-start', maxSeconds: 60 });
     engine.start(t0 + 0.1);
     marks.push({
       t: t0 + 0.1,
@@ -98,7 +113,6 @@ describe('odtworzenie nagrania daje to samo, co działo się na żywo', () => {
         notes: song.notes.map((n) => [n.id, n.midi, n.start, n.dur, n.hand, n.voice]),
       },
     });
-    const liveEvents: DetectorEvent[] = [];
     let lastKey = '';
     let consumed = 0;
     for (let i = 0; i + 512 <= data.length; i += 512) {
@@ -109,29 +123,20 @@ describe('odtworzenie nagrania daje to samo, co działo się na żywo', () => {
       const key = `${[...exp].sort()}|${[...str].sort()}`;
       if (key !== lastKey) {
         lastKey = key;
-        det.setExpected(exp, str);
-        rec.expected(exp, str);
+        host.handle({ type: 'expected', midis: exp, strikes: str, at: now, timed: true });
       }
-      const chunk = data.subarray(i, i + 512);
-      rec.push(chunk, t0);
-      for (const f of det.process(chunk)) {
-        const shift = t0 - latency;
-        const events = f.events.map((e) => ({ ...e, time: e.time + shift }));
-        rec.frame(f.time + shift, events, f.levelDb);
-        for (const e of events) {
-          liveEvents.push(e);
-          if (e.type === 'on') {
-            const fb = engine.noteOn(e.midi, e.time);
-            marks.push({ t: now, wall: 0, kind: 'note', data: { midi: e.midi, time: e.time, kind: fb.kind } });
-          }
-        }
-      }
+      // w połowie: nowy strumień w tym samym nagraniu (jak krok kalibracji)
+      if (i === 512 * 900) host.handle({ type: 'reset' });
+      host.audio(data.slice(i, i + 512), t0 + i / sr);
       consumed += 512;
     }
-    const { meta, samples } = rec.finish();
-    const bytes = encodeDiagWav({ meta: { ...meta, marks, context: {} }, samples });
+    host.handle({ type: 'diag-stop' });
+    const bytes = encodeDiagWav(capture!);
     const d = decodeDiagWav(bytes);
     expect(consumed).toBe(d.samples.length);
+    expect(d.meta.init.tuning).toEqual({ riseNew: 0.45 });
+    expect(d.meta.init.tuningHash).toBe(tuningHash(resolveTuning({ riseNew: 0.45 })));
+    expect(d.meta.resets.map((r) => [r.sample, r.kind])).toEqual([[512 * 900, 'reset']]);
 
     const faithful = replay(d.meta, d.samples, false);
     const liveOn = liveEvents.filter((e) => e.type === 'on');
@@ -145,5 +150,33 @@ describe('odtworzenie nagrania daje to samo, co działo się na żywo', () => {
     const st = loop.engines[0].engine.stats;
     expect(st.hits).toBe(engine.stats.hits);
     expect(st.wrong).toBe(engine.stats.wrong);
+  });
+
+  it('gra swobodna: tryb z init i jego zmiana w trakcie wracają przy odtworzeniu', () => {
+    const t0 = 1.5;
+    const live: DetectorEvent[] = [];
+    let capture: DiagCapture | null = null;
+    const host = new DetectorHost((m) => {
+      if (m.type === 'diag') capture = { meta: { ...m.capture, marks: [], context: {} }, samples: m.samples };
+      if (m.type === 'frame') live.push(...m.events);
+    });
+    host.handle({ type: 'init', sampleRate: sr, a4: 440, sensitivity: 0.5, latency: 0.04, freePlay: true });
+    host.handle({ type: 'diag-start', maxSeconds: 60 });
+    const half = 512 * Math.floor(data.length / 1024);
+    for (let i = 0; i + 512 <= data.length; i += 512) {
+      if (i === half) host.handle({ type: 'config', freePlay: false });
+      host.audio(data.slice(i, i + 512), t0 + i / sr);
+    }
+    host.handle({ type: 'diag-stop' });
+    const d = decodeDiagWav(encodeDiagWav(capture!));
+    expect(d.meta.init.freePlay).toBe(true);
+    const ons = (events: DetectorEvent[]) => events.filter((e) => e.type === 'on');
+    const faithful = ons(replay(d.meta, d.samples, false).events);
+    expect(faithful.length).toBe(ons(live).length);
+    expect(matchEvents(ons(live), faithful)).toBe(faithful.length);
+    // bez trybu z nagrania wynik byłby inny — test sprawdza, że odtworzenie go stosuje
+    const plain = ons(replay({ ...d.meta, init: { ...d.meta.init, freePlay: undefined }, resets: [], configs: [] }, d.samples, false).events);
+    expect(plain.length).toBeGreaterThan(20);
+    expect(matchEvents(ons(live), plain)).toBeLessThan(faithful.length);
   });
 });

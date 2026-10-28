@@ -3,15 +3,21 @@
  * z blokiem RIFF „pnpl” (JSON). Czyste funkcje — używa ich worker detektora, aplikacja i odtwarzanie offline
  * (tests/eval/phone.eval.ts).
  */
-import type { DetectorEvent } from './PitchDetector';
+import type { DetectorEvent, Tuning } from './PitchDetector';
 
 export const DIAG_VERSION = 1;
 
 export interface DiagInit {
   a4: number;
   sensitivity: number;
-  /** Kompensacja opóźnienia w workerze (s). */
+  /** Ustawiona kompensacja opóźnienia (s); worker stosuje zmierzoną, gdy pomiar kliknięć jest pewny. */
   latency: number;
+  /** Progi różne od domyślnych — odtworzenie offline używa tych samych. */
+  tuning?: Partial<Tuning>;
+  /** Odcisk pełnych progów detektora (inny niż w odtwarzającym = inne progi domyślne, zdarzenia mogą się różnić). */
+  tuningHash?: string;
+  /** Gra swobodna (`PitchDetector.setFreePlay`); brak — nie. */
+  freePlay?: boolean;
 }
 
 /** Podpowiedź z nut, którą worker dostał tuż przed próbką `sample` nagrania. */
@@ -26,6 +32,9 @@ export interface DiagConfig {
   a4?: number;
   sensitivity?: number;
   latency?: number;
+  /** Tryb oszczędny detektora (worker nie nadążał) — od tej próbki. */
+  load?: number;
+  freePlay?: boolean;
 }
 
 /** Zegar workera: od próbki `sample` czas próbki n = base + n / sampleRate (zegar AudioContext). */
@@ -48,10 +57,15 @@ export interface DiagMark {
   data?: Record<string, unknown>;
 }
 
-/** Od próbki `sample` działa nowy detektor (mikrofon uruchomiony ponownie w trakcie nagrania). */
+/**
+ * Od próbki `sample` działa nowy detektor: `init` — mikrofon uruchomiony ponownie (podpowiedź i pomiar kliknięć od
+ * nowa), `reset` — ten sam strumień od nowa (krok kalibracji, nowe progi, błąd analizy, nadrabianie zaległości);
+ * brak — starsze nagrania (`init`).
+ */
 export interface DiagReset {
   sample: number;
   init: DiagInit;
+  kind?: 'init' | 'reset';
 }
 
 export interface DiagMeta {
@@ -65,6 +79,8 @@ export interface DiagMeta {
   events: DiagEvent[];
   /** Poziom sygnału co ~50 ms: [czas ramki, dBFS]. */
   levels: [number, number][];
+  /** Co ~1 s: [czas ramki, spóźnienie analizy (ms), obciążenie workera (%)]. */
+  stats?: [number, number, number][];
   marks: DiagMark[];
   context: Record<string, unknown>;
   /** Nagranie urwał limit długości. */
@@ -99,6 +115,7 @@ export class DiagRecorder {
       configs: [],
       events: [],
       levels: [],
+      stats: [],
       truncated: false,
     };
   }
@@ -137,20 +154,33 @@ export class DiagRecorder {
     return true;
   }
 
-  /** Worker utworzył nowy detektor (ponowne uruchomienie mikrofonu) — nagranie trwa dalej. */
-  reset(init: DiagInit): void {
+  /**
+   * Worker utworzył nowy detektor — nagranie trwa dalej. `init`: ponowne uruchomienie mikrofonu (podpowiedź pusta),
+   * `reset`: ten sam strumień od nowa (podpowiedź zostaje — dopisuje ją worker).
+   */
+  reset(init: DiagInit, kind: 'init' | 'reset' = 'init'): void {
     if (this.done) return;
-    this.meta.resets.push({ sample: this.length, init: { ...init } });
-    this.expected([], []);
+    const list = this.meta.resets;
+    // kilka restartów między paczkami — liczy się ostatni
+    if (list.length && list[list.length - 1].sample === this.length) list.pop();
+    list.push({ sample: this.length, init: { ...init }, kind });
+    if (kind === 'init') this.expected([], []);
   }
 
-  expected(midis: number[], strikes: number[]): void {
+  /** Spóźnienie analizy i obciążenie workera (co ~1 s). */
+  stats(time: number, lagMs: number, loadPct: number): void {
+    if (this.done) return;
+    this.meta.stats!.push([round(time), Math.round(lagMs), Math.round(loadPct)]);
+  }
+
+  /** Podpowiedź z nut; `ahead` — ile ostatnich nagranych próbek leży już za chwilą, od której obowiązuje. */
+  expected(midis: number[], strikes: number[], ahead = 0): void {
     if (this.done) return;
     const list = this.meta.expected;
-    const prev = list[list.length - 1];
-    // kilka zmian między paczkami — liczy się ostatnia
-    if (prev && prev.sample === this.length) list.pop();
-    list.push({ sample: this.length, midis: [...midis], strikes: [...strikes] });
+    const sample = Math.max(0, this.length - ahead);
+    // kilka zmian w tej samej chwili — liczy się ostatnia
+    while (list.length && list[list.length - 1].sample >= sample) list.pop();
+    list.push({ sample, midis: [...midis], strikes: [...strikes] });
   }
 
   config(c: Omit<DiagConfig, 'sample'>): void {

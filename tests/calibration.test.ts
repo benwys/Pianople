@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { centsFrom, checkChord, estimateA4, estimateLatency, latencyFromClicks, median, percentile, recommendSensitivity } from '../src/audio/calibration';
+import {
+  centsFrom,
+  checkChord,
+  estimateA4,
+  estimateLatency,
+  latencyFromClicks,
+  median,
+  percentile,
+  recommendSensitivity,
+  tuningByNote,
+  TUNING_MIN_FRAMES,
+  type TuningSample,
+} from '../src/audio/calibration';
 
 describe('percentile / median', () => {
   it('interpoluje wartości i obsługuje krańce zakresu', () => {
@@ -54,21 +66,46 @@ describe('recommendSensitivity', () => {
 });
 
 describe('estimateA4', () => {
-  it('wymaga co najmniej 15 skończonych próbek', () => {
-    expect(estimateA4(Array(14).fill(0), 440)).toBeNull();
-    expect(estimateA4([...Array(14).fill(0), NaN], 440)).toBeNull();
-    expect(estimateA4([...Array(14).fill(0), 0], 440)).toBe(440);
+  const note = (midi: number, cents: number, frames = TUNING_MIN_FRAMES): TuningSample[] => Array.from({ length: frames }, () => ({ midi, cents }));
+
+  it('wymaga co najmniej trzech dźwięków z wystarczającą liczbą ramek', () => {
+    expect(estimateA4([...note(60, 0), ...note(67, 0)], 440)).toBeNull();
+    // długo trzymany jeden dźwięk to wciąż jeden dźwięk
+    expect(estimateA4(note(60, 20, 400), 440)).toBeNull();
+    // za krótki trzeci dźwięk i ramki bez liczby nie wystarczają
+    expect(estimateA4([...note(60, 0), ...note(67, 0), ...note(72, 0, TUNING_MIN_FRAMES - 1), { midi: 72, cents: NaN }], 440)).toBeNull();
+    expect(estimateA4([...note(60, 0), ...note(67, 0), ...note(72, 0)], 440)?.a4).toBe(440);
   });
 
-  it('liczy medianę centów i zaokrągla do 0,1 Hz', () => {
-    expect(estimateA4(Array(15).fill(0), 440)).toBe(440);
-    expect(estimateA4(Array(15).fill(20), 440)).toBe(445.1);
-    expect(estimateA4(Array(15).fill(-20), 440)).toBe(434.9);
+  it('każdy dźwięk waży tyle samo: mediana median, nie wszystkich ramek', () => {
+    // 300 ramek C4 o +30 c nie przeważa dwóch krótszych dźwięków o +10 c
+    const r = estimateA4([...note(60, 30, 300), ...note(67, 10), ...note(72, 10)], 440);
+    expect(r?.cents).toBe(10);
+    expect(r?.notes.map((n) => [n.midi, n.cents, n.frames])).toEqual([
+      [60, 30, 300],
+      [67, 10, TUNING_MIN_FRAMES],
+      [72, 10, TUNING_MIN_FRAMES],
+    ]);
+    expect(r?.spread).toBe(20);
+  });
+
+  it('mediana dźwięku odrzuca pojedyncze ramki z innym wynikiem', () => {
+    const samples = [...note(60, 12), ...note(67, 12), ...note(72, 12), { midi: 60, cents: -60 }, { midi: 67, cents: 65 }];
+    expect(estimateA4(samples, 440)?.cents).toBe(12);
+    expect(tuningByNote(samples).map((n) => n.cents)).toEqual([12, 12, 12]);
+  });
+
+  it('liczy A4 z mediany i zaokrągla do 0,1 Hz', () => {
+    const three = (c: number) => [...note(60, c), ...note(67, c), ...note(72, c)];
+    expect(estimateA4(three(20), 440)?.a4).toBe(445.1);
+    expect(estimateA4(three(-20), 440)?.a4).toBe(434.9);
+    expect(estimateA4(three(0), 442)?.a4).toBe(442);
   });
 
   it('ogranicza A4 do 415–466 Hz', () => {
-    expect(estimateA4(Array(15).fill(200), 440)).toBe(466);
-    expect(estimateA4(Array(15).fill(-200), 440)).toBe(415);
+    const three = (c: number) => [...note(60, c), ...note(67, c), ...note(72, c)];
+    expect(estimateA4(three(200), 440)?.a4).toBe(466);
+    expect(estimateA4(three(-200), 440)?.a4).toBe(415);
   });
 });
 

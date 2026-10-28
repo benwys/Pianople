@@ -4,8 +4,9 @@ export class RealFFT {
   private readonly m: number;
   private readonly re: Float64Array;
   private readonly im: Float64Array;
-  private readonly cosT: Float64Array;
-  private readonly sinT: Float64Array;
+  /** Czynniki obrotu każdego etapu (rozmiar ≥ 4) ułożone po kolei: dla etapu o rozmiarze `size` — `size / 2` wartości. */
+  private readonly twC: Float64Array;
+  private readonly twS: Float64Array;
   private readonly wr: Float64Array;
   private readonly wi: Float64Array;
   private readonly rev: Uint32Array;
@@ -17,11 +18,23 @@ export class RealFFT {
     this.m = m;
     this.re = new Float64Array(m);
     this.im = new Float64Array(m);
-    this.cosT = new Float64Array(m >> 1);
-    this.sinT = new Float64Array(m >> 1);
+    const cosT = new Float64Array(m >> 1);
+    const sinT = new Float64Array(m >> 1);
     for (let k = 0; k < m >> 1; k++) {
-      this.cosT[k] = Math.cos((2 * Math.PI * k) / m);
-      this.sinT[k] = Math.sin((2 * Math.PI * k) / m);
+      cosT[k] = Math.cos((2 * Math.PI * k) / m);
+      sinT[k] = Math.sin((2 * Math.PI * k) / m);
+    }
+    this.twC = new Float64Array(Math.max(1, m));
+    this.twS = new Float64Array(Math.max(1, m));
+    let o = 0;
+    for (let size = 4; size <= m; size <<= 1) {
+      const half = size >> 1;
+      const step = m / size;
+      for (let j = 0; j < half; j++) {
+        this.twC[o + j] = cosT[j * step];
+        this.twS[o + j] = sinT[j * step];
+      }
+      o += half;
     }
     this.wr = new Float64Array(m + 1);
     this.wi = new Float64Array(m + 1);
@@ -38,23 +51,33 @@ export class RealFFT {
     }
   }
 
-  /** Zwraca widmo amplitudowe |X[k]| dla k = 0..N/2 (wejście już okienkowane). */
-  magnitude(input: ArrayLike<number>, out: Float64Array): void {
-    const { m, re, im, rev, cosT, sinT, wr, wi } = this;
+  /** Zwraca widmo amplitudowe |X[k]| dla k = 0..min(N/2, maxBin) (wejście już okienkowane). */
+  magnitude(input: ArrayLike<number>, out: Float64Array, maxBin = this.m): void {
+    const { m, re, im, rev, twC, twS, wr, wi } = this;
     for (let i = 0; i < m; i++) {
       const j = rev[i];
       re[j] = input[2 * i];
       im[j] = input[2 * i + 1];
     }
-    for (let size = 2; size <= m; size <<= 1) {
+    // etap 2: obrót o 0 (cos 1, sin 0) — te same wartości bez mnożeń
+    for (let a = 0; a < m; a += 2) {
+      const b = a + 1;
+      const tr = re[b];
+      const ti = im[b];
+      re[b] = re[a] - tr;
+      im[b] = im[a] - ti;
+      re[a] += tr;
+      im[a] += ti;
+    }
+    let o = 0;
+    for (let size = 4; size <= m; size <<= 1) {
       const half = size >> 1;
-      const step = m / size;
       for (let i = 0; i < m; i += size) {
-        for (let j = 0, k = 0; j < half; j++, k += step) {
+        for (let j = 0; j < half; j++) {
           const a = i + j;
           const b = a + half;
-          const c = cosT[k];
-          const s = sinT[k];
+          const c = twC[o + j];
+          const s = twS[o + j];
           const tr = re[b] * c + im[b] * s;
           const ti = im[b] * c - re[b] * s;
           re[b] = re[a] - tr;
@@ -63,8 +86,10 @@ export class RealFFT {
           im[a] += ti;
         }
       }
+      o += half;
     }
-    for (let k = 0; k <= m; k++) {
+    const last = Math.min(m, maxBin);
+    for (let k = 0; k <= last; k++) {
       const k1 = k === m ? 0 : k;
       const k2 = (m - k) % m;
       const zr = re[k1];

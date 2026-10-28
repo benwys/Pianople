@@ -24,6 +24,7 @@ import { goUp } from '../../router';
 import { recordPractice } from '../../store/progress';
 import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
+import { useAutoDiag } from '../autoDiag';
 import { Icon, type IconName } from '../Icons';
 import { Mascot, Seg, TopBar, type Mood } from '../kit';
 import { MicChip } from '../MicChip';
@@ -278,6 +279,7 @@ export function EarTrainingScreen() {
   const [session, setSession] = useState<Session | null>(null);
   const [phase, setPhase] = useState<Phase>('setup');
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  useAutoDiag('ear-training');
   const [summary, setSummary] = useState<SummaryState | null>(null);
   const [hints, setHints] = useState(0);
   const [attempts, setAttempts] = useState(0);

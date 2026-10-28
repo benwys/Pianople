@@ -13,6 +13,8 @@ export interface MidiNote {
 export interface MidiTrack {
   name: string;
   notes: MidiNote[];
+  /** Pedał prawy (CC 64): zmiany stanu w tickach, rosnąco; brak — ścieżka go nie używa. */
+  pedal?: { tick: number; down: boolean }[];
 }
 
 export interface TempoEvent {
@@ -132,6 +134,7 @@ export function parseMidi(bytes: Uint8Array, options: ParseMidiOptions = {}): Pa
     let running: number | null = null;
     let name = '';
     const notes: MidiNote[] = [];
+    const pedal: { tick: number; down: boolean }[] = [];
     const active = new Map<number, MidiNote>();
 
     const closeNote = (channel: number, midi: number, at: number) => {
@@ -215,12 +218,16 @@ export function parseMidi(bytes: Uint8Array, options: ParseMidiOptions = {}): Pa
         active.set((channel << 8) | d1, { midi: d1, start: tick, end: tick, velocity: d2, channel });
       } else if (command === 0x90 || command === 0x80) {
         closeNote(channel, d1, tick);
+      } else if (command === 0xb0 && d1 === 64) {
+        // pedał półpłynny (MAESTRO: 0–127) — wciśnięty od połowy, jak w syntezatorach; zapisujemy tylko zmiany
+        const down = d2 >= 64;
+        if ((pedal[pedal.length - 1]?.down ?? false) !== down) pedal.push({ tick, down });
       }
     }
 
     for (const note of active.values()) notes.push({ ...note, end: Math.max(tick, note.start + 1) });
     notes.sort((a, b) => a.start - b.start || a.midi - b.midi || a.channel - b.channel);
-    tracks.push({ name, notes });
+    tracks.push(pedal.length ? { name, notes, pedal } : { name, notes });
   };
 
   let pos = 8 + headerLen;

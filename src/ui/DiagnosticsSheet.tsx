@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { audio } from '../audio/AudioEngine';
-import { diagFileName, encodeDiagWav, type DiagCapture } from '../audio/diag';
-import { settingsStore } from '../store/settings';
+import type { DiagCapture } from '../audio/diag';
 import { clock } from './DiagHost';
+import { diagContext, diagFile, uploadDiag } from './diagSend';
 import { plural } from './format';
 import { Icon } from './Icons';
 import { Sheet } from './kit';
@@ -55,13 +55,7 @@ export default function DiagnosticsSheet({ onClose }: { onClose: () => void }) {
   }, [diag]);
 
   const start = () => {
-    const s = settingsStore.get();
-    const ok = audio.startDiagnostics(MAX_SECONDS, {
-      appVersion: __APP_VERSION__,
-      route: location.hash,
-      settings: { sensitivity: s.sensitivity, a4: s.a4, latencyMs: s.latencyMs, metronome: s.metronome, metronomeVolume: s.metronomeVolume, synthForMidi: s.synthForMidi },
-      screen: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio },
-    });
+    const ok = audio.startDiagnostics(MAX_SECONDS, diagContext());
     if (!ok) {
       toast('Najpierw włącz mikrofon.');
       return;
@@ -73,6 +67,8 @@ export default function DiagnosticsSheet({ onClose }: { onClose: () => void }) {
   };
 
   const stop = async () => {
+    // automatyczne nagranie zatrzymane tutaj zostaje w oknie do wysłania albo zapisu, jak ręczne
+    audio.diagAuto = false;
     setStopping(true);
     const c = await audio.stopDiagnostics();
     setStopping(false);
@@ -86,14 +82,9 @@ export default function DiagnosticsSheet({ onClose }: { onClose: () => void }) {
     setSending({ state: 'idle' });
   };
 
-  const file = () => {
-    const name = diagFileName(new Date(String(capture!.meta.context.startedAt ?? Date.now())));
-    return new File([encodeDiagWav(capture!) as BlobPart], name, { type: 'audio/wav' });
-  };
-
   const save = async () => {
     if (!capture) return;
-    const f = file();
+    const f = diagFile(capture);
     const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
     if (nav.canShare?.({ files: [f] })) {
       try {
@@ -116,32 +107,15 @@ export default function DiagnosticsSheet({ onClose }: { onClose: () => void }) {
 
   const send = () => {
     if (!capture) return;
-    const f = file();
     setSending({ state: 'sending', progress: 0 });
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', new URL('diag/upload', location.href).href);
-    xhr.setRequestHeader('Content-Type', 'audio/wav');
-    xhr.setRequestHeader('X-Pianople-Name', f.name);
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) setSending({ state: 'sending', progress: e.loaded / e.total });
-    };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        let name = f.name;
-        try {
-          name = (JSON.parse(xhr.responseText) as { name?: string }).name ?? name;
-        } catch {
-          /* odpowiedź bez JSON-a */
-        }
+    uploadDiag(diagFile(capture), (progress) => setSending({ state: 'sending', progress })).then(
+      (name) => {
         setSending({ state: 'sent', name });
         audio.markCaptureSent();
         toast('Wysłano nagranie diagnostyczne.');
-      } else {
-        setSending({ state: 'failed', why: xhr.status === 404 || xhr.status === 405 ? 'Serwer nie przyjmuje nagrań — zapisz plik.' : `Błąd serwera (${xhr.status}).` });
-      }
-    };
-    xhr.onerror = () => setSending({ state: 'failed', why: 'Brak połączenia z serwerem — zapisz plik.' });
-    xhr.send(f);
+      },
+      (e: Error) => setSending({ state: 'failed', why: e.message }),
+    );
   };
 
   const size = capture ? capture.samples.length * 2 + 4096 : 0;
@@ -153,7 +127,7 @@ export default function DiagnosticsSheet({ onClose }: { onClose: () => void }) {
         <>
           <div className="dg-live">
             <span className="lcd dg-time">
-              {clock(secs)} / {clock(MAX_SECONDS)}
+              {clock(secs)} / {clock(audio.diagMaxSeconds)}
             </span>
             <span className="dg-meter" aria-hidden="true">
               <i ref={meter} />
@@ -162,7 +136,11 @@ export default function DiagnosticsSheet({ onClose }: { onClose: () => void }) {
               Usłyszane dźwięki: <b>{heard}</b>
             </span>
           </div>
-          <p className="dg-text">Zagraj teraz lekcję albo utwór, w którym pojawiają się błędy. Okno możesz zamknąć — nagrywanie trwa, a kropka REC w rogu je przywraca.</p>
+          <p className="dg-text">
+            {audio.diagAuto
+              ? 'Ćwiczenie nagrywa się samo i po wyjściu z niego trafi na serwer. „Zakończ” zatrzyma je tutaj do wysłania albo zapisu, „Przerwij” — bez nagrywania do końca ćwiczenia. Wyłączysz to w Ustawieniach → Mikrofon.'
+              : 'Zagraj teraz lekcję albo utwór, w którym pojawiają się błędy. Okno możesz zamknąć — nagrywanie trwa, a kropka REC w rogu je przywraca.'}
+          </p>
           <div className="row dg-actions">
             <button className="btn primary" onClick={() => void stop()} disabled={stopping}>
               <Icon name="check" /> Zakończ
