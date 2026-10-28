@@ -8,6 +8,8 @@ import '@fontsource/sometype-mono/latin-600.css';
 import '@fontsource/sometype-mono/latin-ext-600.css';
 import '@fontsource-variable/doto/index.css';
 import { audio } from './audio/AudioEngine';
+import { loadPacks, setPacks } from './data/packs';
+import { SONG_MAP } from './data/songs';
 import { consumeBackupNotice } from './store/backup';
 import { allowsUpdatePrompt, startUpdateWatch } from './pwa/update';
 import { onStoreProblem, type StoreProblem } from './store/schema';
@@ -43,6 +45,19 @@ void document.fonts?.load('16px Tiny5').catch(() => undefined);
 if (import.meta.env.DEV) Object.assign(window, { __input: input, __audio: audio });
 const s = settingsStore.get();
 audio.configure({ a4: s.a4, sensitivity: s.sensitivity, latencyMs: s.latencyMs });
+
+// Prywatne pakiety utworów z serwera (packs/index.json, docs/pakiety.md) — biblioteka działa bez nich, dochodzą po wczytaniu.
+void loadPacks(document.baseURI, new Set(SONG_MAP.keys()), (url) => fetch(url, { cache: 'no-cache' }))
+  .then(({ songs, packs, warnings }) => {
+    setPacks({ status: 'ready', songs, packs });
+    if (!warnings.length) return;
+    console.warn(`Pakiety utworów:\n${warnings.join('\n')}`);
+    setTimeout(() => toast(`Pakiety utworów: ${warnings[0]}${warnings.length > 1 ? ` (i ${warnings.length - 1} więcej w konsoli)` : ''}`, 8000), 900);
+  })
+  .catch((e) => {
+    console.error('Pakiety utworów:', e);
+    setPacks({ status: 'ready', songs: [], packs: [] });
+  });
 
 // komunikat po wczytaniu kopii (strona przeładowała się zaraz po imporcie)
 const backupNotice = consumeBackupNotice();

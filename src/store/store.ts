@@ -111,6 +111,6 @@ export function persistentStore<T extends object>(schema: StoreSchema<T>, storag
   };
 }
 
-export function useStore<T>(store: Store<T>): T {
+export function useStore<T>(store: Pick<Store<T>, 'get' | 'subscribe'>): T {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }

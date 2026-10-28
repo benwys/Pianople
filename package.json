@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "preview:phone": "vite preview --mode phone",
     "deploy": "bash scripts/deploy.sh",
+    "deploy:packs": "bash scripts/deploy-packs.sh",
     "test": "vitest run",
     "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",

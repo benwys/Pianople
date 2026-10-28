@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { STAGES } from '../../data/curriculum';
+import { packsStore } from '../../data/packs';
 import { difficultyOf, getSongDef, LEVELS } from '../../data/songs';
 import { barRange } from '../../music/bars';
 import { buildSong } from '../../music/song';
@@ -19,6 +20,7 @@ import './plan.css';
 export function SongScreen({ id }: { id: string }) {
   const settings = useStore(settingsStore);
   useStore(plansStore);
+  const packs = useStore(packsStore);
   const def = getSongDef(id);
   const song = useMemo(() => (def ? buildSong(def) : null), [def]);
   const plan = useMemo(() => (song ? buildStepPlan(song) : null), [song]);
@@ -27,11 +29,14 @@ export function SongScreen({ id }: { id: string }) {
       <div className="screen">
         <TopBar title="Utwór" onBack={() => goUp('/biblioteka')} />
         <div className="body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Empty mood="sad" title="Nie znaleziono utworu">
-            <button className="btn primary" style={{ marginTop: '0.6rem' }} onClick={() => go('/biblioteka')}>
-              Biblioteka
-            </button>
-          </Empty>
+          {/* utwór z pakietu może jeszcze dojść z serwera */}
+          {packs.status === 'ready' && (
+            <Empty mood="sad" title="Nie znaleziono utworu">
+              <button className="btn primary" style={{ marginTop: '0.6rem' }} onClick={() => go('/biblioteka')}>
+                Biblioteka
+              </button>
+            </Empty>
+          )}
         </div>
       </div>
     );

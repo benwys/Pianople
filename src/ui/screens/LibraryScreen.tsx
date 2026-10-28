@@ -12,6 +12,7 @@ import {
   type LibSort,
   type LibStatus,
 } from '../../data/libraryQuery';
+import { packsStore } from '../../data/packs';
 import { difficultyOf, LEVELS, SONGS } from '../../data/songs';
 import { removeUserSong, userSongsStore } from '../../data/userSongs';
 import { buildSong } from '../../music/song';
@@ -27,7 +28,7 @@ import { chunk, Empty, Pager, PagerNav, Seg, Sheet, TopBar, useFitGrid } from '.
 import { LEVEL_COLORS } from '../theme';
 import './library.css';
 
-const CATEGORIES: LibCategory[] = ['wszystkie', 'dziecięce', 'ludowe', 'klasyka', 'świąteczne', 'okolicznościowe', 'własne'];
+const CATEGORIES: LibCategory[] = ['wszystkie', 'dziecięce', 'ludowe', 'klasyka', 'świąteczne', 'okolicznościowe', 'prywatne', 'własne'];
 
 const CATEGORY_LABELS: Record<LibCategory, string> = {
   wszystkie: 'Wszystkie kategorie',
@@ -36,6 +37,7 @@ const CATEGORY_LABELS: Record<LibCategory, string> = {
   klasyka: 'Klasyka',
   świąteczne: 'Świąteczne',
   okolicznościowe: 'Okolicznościowe',
+  prywatne: 'Prywatne',
   własne: 'Własne',
   ćwiczenie: 'Ćwiczenia',
 };
@@ -170,6 +172,7 @@ function withCount(label: string, n: number | undefined): string {
 export function LibraryScreen() {
   const p = useStore(progressStore);
   const userLibrary = useStore(userSongsStore);
+  const packLibrary = useStore(packsStore);
   const prefs = useStore(prefsStore);
   const [filters, setFiltersState] = useState<LibFilters>(() => ({
     query: session.query,
@@ -205,10 +208,16 @@ export function LibraryScreen() {
 
   const builtIn = useMemo(() => SONGS.map((d) => ({ song: buildSong(d), difficulty: difficultyOf(d.id) })), []);
   const own = useMemo(() => userLibrary.songs.map((d) => ({ song: buildSong(d), difficulty: difficultyOf(d.id) })), [userLibrary.songs]);
+  const packed = useMemo(() => packLibrary.songs.map((d) => ({ song: buildSong(d), difficulty: difficultyOf(d.id) })), [packLibrary.songs]);
   const entries = useMemo(() => {
     const rec = songRecords(p);
-    return [...own.map((x) => makeEntry(x.song, true, x.difficulty, rec.get(x.song.id))), ...builtIn.map((x) => makeEntry(x.song, false, x.difficulty, rec.get(x.song.id)))];
-  }, [builtIn, own, p]);
+    return [
+      ...own.map((x) => makeEntry(x.song, true, x.difficulty, rec.get(x.song.id))),
+      ...[...packed, ...builtIn].map((x) => makeEntry(x.song, false, x.difficulty, rec.get(x.song.id))),
+    ];
+  }, [builtIn, packed, own, p]);
+  // kategoria „Prywatne” tylko tam, gdzie serwer ma pakiety
+  const categories = packed.length ? CATEGORIES : CATEGORIES.filter((c) => c !== 'prywatne');
 
   const list = useMemo(() => filterAndSort(entries, filters, prefs.sort), [entries, filters, prefs.sort]);
   const levelCounts = useMemo(() => facetCounts(entries, filters, 'level'), [entries, filters]);
@@ -246,12 +255,16 @@ export function LibraryScreen() {
   };
 
   const ownCount = userLibrary.songs.length;
-  const sub = `${countLabel(SONGS.length)} z domeny publicznej${ownCount ? ` · ${ownCount} ${plural(ownCount, 'własny', 'własne', 'własnych')}` : ''}`;
+  const packCount = packLibrary.songs.length;
+  const sub =
+    `${countLabel(SONGS.length)} z domeny publicznej` +
+    (packCount ? ` · ${packCount} ${plural(packCount, 'prywatny', 'prywatne', 'prywatnych')}` : '') +
+    (ownCount ? ` · ${ownCount} ${plural(ownCount, 'własny', 'własne', 'własnych')}` : '');
   const summary = filters.level !== 0 ? `${LEVELS[filters.level].name}: ${list.length}` : anyActive ? `${list.length} z ${entries.length}` : countLabel(list.length);
 
   const categorySelect = (
     <select className="chip lib-select" value={filters.category} onChange={(e) => setFilters({ category: e.target.value as LibCategory })} aria-label="Kategoria utworów">
-      {CATEGORIES.map((c) => (
+      {categories.map((c) => (
         <option key={c} value={c}>
           {c === 'wszystkie' ? CATEGORY_LABELS[c] : withCount(CATEGORY_LABELS[c], catCounts.get(c))}
         </option>
@@ -417,7 +430,7 @@ export function LibraryScreen() {
           <div className="lib-sheet-row">
             <span className="label">Kategoria</span>
             <div className="lib-chips">
-              {CATEGORIES.map((c) => {
+              {categories.map((c) => {
                 const n = c === 'wszystkie' ? null : (catCounts.get(c) ?? 0);
                 return (
                   <button key={c} className={`chip ${filters.category === c ? 'on' : ''}`} onClick={() => setFilters({ category: c })} disabled={n === 0 && filters.category !== c}>

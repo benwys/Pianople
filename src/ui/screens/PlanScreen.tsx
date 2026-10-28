@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ALL_LESSONS, resolveSongDef } from '../../data/curriculum';
+import { packsStore } from '../../data/packs';
 import { getSongDef } from '../../data/songs';
 import { buildSong } from '../../music/song';
 import { sliceSong } from '../../music/slice';
@@ -296,7 +297,9 @@ function StepPlayer({ id, title, song, plan, n }: { id: string; title: string; s
 }
 
 export function PlanScreen({ id, step }: { id: string; step?: string }) {
-  const resolved = useMemo(() => resolveSong(id), [id]);
+  // utwór z pakietu może dojść z serwera już po wejściu na ekran
+  const packs = useStore(packsStore);
+  const resolved = useMemo(() => resolveSong(id), [id, packs]);
   const song = useMemo(() => (resolved ? buildSong(resolved.def) : null), [resolved]);
   const plan = useMemo(() => (song ? buildStepPlan(song) : null), [song]);
   const n = step === undefined ? 0 : Number(step);
@@ -306,11 +309,13 @@ export function PlanScreen({ id, step }: { id: string; step?: string }) {
       <div className="screen">
         <TopBar title="Plan utworu" onBack={() => goUp('/biblioteka')} />
         <div className="body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Empty mood="sad" title="Nie znaleziono utworu">
-            <button className="btn primary" style={{ marginTop: '0.6rem' }} onClick={() => go('/biblioteka')}>
-              Biblioteka
-            </button>
-          </Empty>
+          {packs.status === 'ready' && (
+            <Empty mood="sad" title="Nie znaleziono utworu">
+              <button className="btn primary" style={{ marginTop: '0.6rem' }} onClick={() => go('/biblioteka')}>
+                Biblioteka
+              </button>
+            </Empty>
+          )}
         </div>
       </div>
     );

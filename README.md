@@ -47,6 +47,9 @@ poda link do włączenia certyfikatów HTTPS w tailnecie):
 ssh -t bw@rp4 'sudo tailscale serve --bg ~/pianople/current'
 ```
 
+Utwory spoza repozytorium (prywatne pakiety w `~/pianople/packs`, wysyłane przez `npm run deploy:packs -- <katalog>`)
+opisuje [docs/pakiety.md](docs/pakiety.md).
+
 Na iPhonie: aplikacja Tailscale połączona z tym samym tailnetem → adres w Safari → Udostępnij → „Do ekranu
 początkowego”. Service worker zapisuje cały build przy pierwszym uruchomieniu, a potem aplikacja startuje od razu
 z pamięci, także bez Tailscale. Nową wersję pobiera w tle (stara zostaje, dopóki nowa nie jest kompletna) i podmienia przy

@@ -132,6 +132,21 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   // wersję sprawdzamy zawsze w sieci — SW nie może zapisać starego version.json w cache
   if (new URL(req.url).pathname.endsWith('/version.json')) return;
+  // prywatne pakiety utworów: najpierw sieć (zmiany widać od razu), cache tylko bez połączenia; usunięty z serwera
+  // pakiet (404) znika też z cache
+  if (new URL(req.url).pathname.includes('/packs/')) {
+    e.respondWith(
+      fetch(req)
+        .then((res) => {
+          const copy = res.clone();
+          if (res.ok) caches.open(CACHE).then((c) => c.put(req, copy));
+          else if (res.status === 404) caches.open(CACHE).then((c) => c.delete(req));
+          return res;
+        })
+        .catch(() => caches.match(req).then((cached) => cached || Response.error())),
+    );
+    return;
+  }
   if (req.mode === 'navigate') {
     // cache-first: start z pamięci od razu, sieć tylko rewaliduje w tle (nowa wersja od następnego uruchomienia)
     const cached = cachedShell().catch(() => undefined);

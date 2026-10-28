@@ -4,6 +4,7 @@ import { CLASSICAL_SONGS } from './library/classical';
 import { CLASSICS2_SONGS } from './library/classics2';
 import { SCHUMANN_SONGS } from './library/schumann';
 import { FOLK_SONGS } from './library/folk';
+import { getPackSongDef } from './packs';
 import { getUserSongDef } from './userSongs';
 
 export const LEVELS: Record<Level, { name: string; hint: string }> = {
@@ -499,9 +500,9 @@ export const SONGS: SongDef[] = [...CORE_SONGS, ...FOLK_SONGS, ...CLASSICAL_SONG
 
 export const SONG_MAP = new Map(SONGS.map((s) => [s.id, s]));
 
-/** Utwór wbudowany albo zaimportowany przez użytkownika („Moje utwory”). */
+/** Utwór wbudowany, z prywatnego pakietu albo zaimportowany przez użytkownika („Moje utwory”). */
 export function getSongDef(id: string): SongDef | undefined {
-  return SONG_MAP.get(id) ?? getUserSongDef(id);
+  return SONG_MAP.get(id) ?? getPackSongDef(id) ?? getUserSongDef(id);
 }
 
 let difficultyCache: Map<string, number> | null = null;
@@ -510,7 +511,7 @@ let levelComplexity: Map<Level, { lo: number; hi: number }> = new Map();
 /**
  * Trudność 1–100 spójna z poziomami: każdy poziom zajmuje swój przedział 20 punktów,
  * a w jego obrębie utwory są rozłożone według złożoności wyliczonej z nut.
- * Dla utworów użytkownika złożoność jest normalizowana względem wbudowanych utworów tego samego poziomu.
+ * Dla utworów użytkownika i z pakietów złożoność jest normalizowana względem wbudowanych utworów tego samego poziomu.
  */
 export function difficultyOf(id: string): number {
   if (!difficultyCache) {
@@ -531,7 +532,7 @@ export function difficultyOf(id: string): number {
   const builtIn = difficultyCache.get(id);
   if (builtIn !== undefined) return builtIn;
 
-  const def = getUserSongDef(id);
+  const def = getPackSongDef(id) ?? getUserSongDef(id);
   if (!def) return 0;
   const complexity = parseSong(def).song.stats.complexity;
   const band = levelComplexity.get(def.level);

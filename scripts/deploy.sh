@@ -13,6 +13,7 @@ release="$(date +%Y%m%d-%H%M%S)-$(git describe --always --dirty)"
 status="$(tar -C dist -cz . | ssh "$host" "set -e
   mkdir -p pianople/releases/$release
   tar -C pianople/releases/$release -xz
+  [ ! -d pianople/packs ] || ln -sfn ../../packs pianople/releases/$release/packs
   ln -sfn releases/$release pianople/current.tmp
   mv -T pianople/current.tmp pianople/current
   ls -1d pianople/releases/* | head -n -$keep | xargs -r rm -rf

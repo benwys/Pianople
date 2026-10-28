@@ -16,7 +16,7 @@ export interface NoteEvent {
   spelling: Spelling;
 }
 
-export type SongCategory = 'dziecięce' | 'ludowe' | 'klasyka' | 'świąteczne' | 'okolicznościowe' | 'ćwiczenie' | 'własne';
+export type SongCategory = 'dziecięce' | 'ludowe' | 'klasyka' | 'świąteczne' | 'okolicznościowe' | 'ćwiczenie' | 'własne' | 'prywatne';
 
 export type Level = 1 | 2 | 3 | 4 | 5;
 
