@@ -409,6 +409,20 @@
   line-height: 1.3;
 }
 
+.nq-feedback-actions {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.nq-feedback-actions .btn {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
 .nq-sources {
   flex: none;
   min-width: 0;

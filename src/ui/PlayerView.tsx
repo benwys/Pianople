@@ -13,13 +13,28 @@ import { settingsStore } from '../store/settings';
 import { useStore } from '../store/store';
 import { Icon, Stars } from './Icons';
 import { Group, Mascot, Seg, Sheet, Stepper, Toggle, type Mood } from './kit';
-import { MicChip } from './MicChip';
+import { toggleMic, useMicState, MicChip } from './MicChip';
 import { ResultsDetails } from './ResultsDetails';
 import { COLORS, drawPiano, hitTest, layoutKeys, type KeyLayout, type Target } from './render/piano';
 import { computeAccidentals, drawStaff, staffClefs } from './render/staff';
 import { useAutoDiag } from './autoDiag';
 import { useWakeLock } from './hooks';
 import { toast } from './toast';
+import { analyzeRun } from '../engine/analysis';
+import { noteName } from '../music/theory';
+import {
+  canRetryMic,
+  eventText,
+  learnedPractice,
+  micHelpText,
+  needsMicHelp,
+  resultVerdict,
+  runChanged,
+  slowerTempo,
+  starOutcome,
+  starsThreshold,
+  type LastEvent,
+} from './playerMeta';
 import './player.css';
 
 export type ViewMode = 'falling' | 'staff';
@@ -109,7 +124,7 @@ function initialPractice(song: Song, mode: PlayMode, lockRange?: boolean): Pract
   const { first, last } = barRange(song);
   if (lockRange) return { from: first, to: last, loop: false, accel: false };
   const saved = practiceStore.get().songs[song.id];
-  return { from: first, to: last, loop: false, accel: (saved?.accel ?? false) && mode === 'tempo' };
+  return { from: first, to: last, loop: false, accel: (saved?.accel ?? false) && mode === 'tempo', ...(saved?.learned ? { learned: true } : {}) };
 }
 
 function passWord(n: number): string {
@@ -130,6 +145,16 @@ export function PlayerView(props: PlayerProps) {
   const [practice, setPractice] = useState<Practice>(() => initialPractice(song, props.initial.mode, props.lockRange));
   const [loopInfo, setLoopInfo] = useState<LoopInfo | null>(null);
   const [passMsg, setPassMsg] = useState<string | null>(null);
+  /** Pasek „ostatnie zdarzenie” nad klawiaturą (znika po 2,6 s). */
+  const [lastEvent, setLastEvent] = useState<LastEvent | null>(null);
+  /** Tryb „czekaj”: silnik czeka >4 s — pokazujemy „Pomiń”; >8 s bez zdarzeń — trwały banner „nie słyszę”. */
+  const [waitStuck, setWaitStuck] = useState(false);
+  const [deaf, setDeaf] = useState(false);
+  const [micBypass, setMicBypass] = useState(false);
+  /** Nazwy dźwięków i stan mikrofonu do podpowiedzi w intro. */
+  const micState = useMicState();
+  const [midiCount, setMidiCount] = useState(() => input.midiInputs.length);
+  const [learnedNotes, setLearnedNotes] = useState(() => practiceStore.get().songs[song.id]?.learned === true);
 
   const barSpan = useMemo(() => barRange(song), [song]);
   const activeSong = useMemo(() => sliceSong(song, practice.from, practice.to), [song, practice.from, practice.to]);
@@ -171,6 +196,13 @@ export function PlayerView(props: PlayerProps) {
   const clickRef = useRef({ next: 0, active: false });
   const hudTick = useRef(0);
   const autoRef = useRef({ on: false, idx: 0, step: -1, stepTime: 0 });
+  /** Ostatnie zdarzenie nutowe (także błędne) — po nim banner „nie słyszę” nie ma sensu. */
+  const lastInputAt = useRef(0);
+  /** Pasek „ostatnie zdarzenie” aktualizujemy w pętli HUD (~8/s), żeby nie przerysowywać ekranu przy każdej nucie. */
+  const lastEventRef = useRef<{ ev: LastEvent; at: number } | null>(null);
+  const shownEventRef = useRef<LastEvent | null>(null);
+  /** „Graj na ekranie” w intro: nie pytaj wtedy o mikrofon przy starcie. */
+  const screenOnly = useRef(false);
 
   const propsRef = useRef(props);
   propsRef.current = props;
@@ -179,6 +211,13 @@ export function PlayerView(props: PlayerProps) {
   practiceRef.current = practice;
   useWakeLock(phase === 'play' || phase === 'listen');
   useAutoDiag(song.id);
+
+  // MIDI podłączone w trakcie intro też ma wyłączyć pomoc mikrofonu
+  useEffect(() => input.onMidiChange(() => setMidiCount(input.midiInputs.length)), []);
+
+  const showEvent = useCallback((ev: LastEvent) => {
+    lastEventRef.current = { ev, at: audio.now() };
+  }, []);
 
   const hasR = song.hands.includes('R');
   const hasL = song.hands.includes('L');
@@ -232,7 +271,14 @@ export function PlayerView(props: PlayerProps) {
       const ac = { a4: s.a4, sensitivity: s.sensitivity, latencyMs: s.latencyMs };
       if (auto && !(audio.micState === 'on' && audio.loopback)) await audio.startLoopback(ac);
       // po pokazie detektor wciąż słucha syntezatora — ćwiczenie wraca do mikrofonu
-      else if (!auto && s.micWanted && (audio.loopback || ['off', 'error', 'paused'].includes(audio.micState))) void audio.startMic(ac);
+      else if (!auto && !screenOnly.current && s.micWanted && (audio.loopback || ['off', 'error', 'paused'].includes(audio.micState))) void audio.startMic(ac);
+
+      lastInputAt.current = audio.now();
+      lastEventRef.current = null;
+      shownEventRef.current = null;
+      setWaitStuck(false);
+      setDeaf(false);
+      setLastEvent(null);
 
       const p = practiceRef.current;
       const bars = normalizeBarRange(song, run?.from ?? p.from, run?.to ?? p.to);
@@ -347,7 +393,14 @@ export function PlayerView(props: PlayerProps) {
     loopRef.current.active = false;
     loopRef.current.waiting = false;
     loopRef.current.starting = false;
+    screenOnly.current = false;
+    lastEventRef.current = null;
+    shownEventRef.current = null;
     setPassMsg(null);
+    setLastEvent(null);
+    setWaitStuck(false);
+    setDeaf(false);
+    setMicBypass(false);
     phaseRef.current = 'intro';
     setPhase('intro');
   }, []);
@@ -383,13 +436,19 @@ export function PlayerView(props: PlayerProps) {
     setResult(r);
     setLoopInfo(L.practiceRun && L.completed > 0 ? { passes: L.completed, best: L.best, tempo: L.tempo } : null);
     setPhase('done');
+    // „czekaj na mnie” zaliczone: zapamiętujemy, żeby następne wejście proponowało grę w tempie
+    if (!auto && !L.practiceRun && r.mode === 'wait' && r.hits > 0 && r.stars >= 1 && !propsRef.current.lockRange) {
+      const { first, last } = barRange(song);
+      practiceStore.set((p) => ({ songs: { ...p.songs, [song.id]: learnedPractice(p.songs[song.id], { from: first, to: last }) } }));
+      setLearnedNotes(true);
+    }
     // „czekaj na mnie” to nauka nut — zalicza tylko gra w tempie, więc tu liczy się sam czas
     if (L.practiceRun || (r.mode === 'wait' && !propsRef.current.waitCounts)) {
       if (!auto) recordPractice(r.seconds, propsRef.current.practiceId);
     } else if (!auto) {
       propsRef.current.onResult?.(r, cfgRef.current);
     }
-  }, []);
+  }, [song]);
 
   const endPractice = useCallback(() => {
     const ph = phaseRef.current;
@@ -431,10 +490,39 @@ export function PlayerView(props: PlayerProps) {
     } else if (phaseRef.current === 'paused') {
       audio.mark('resume');
       e.resume(audio.now());
+      lastInputAt.current = audio.now();
       phaseRef.current = 'play';
       setPhase('play');
     }
   }, []);
+
+  /** „Pomiń” w trybie czekania: nuty bieżącego kroku zostają pominięte (nie są błędem). */
+  const skipStep = useCallback(() => {
+    const e = engineRef.current;
+    if (!e || phaseRef.current !== 'play') return;
+    e.skip(audio.now());
+    lastInputAt.current = audio.now();
+    setWaitStuck(false);
+    setDeaf(false);
+    showEvent({ kind: 'skip' });
+    if (e.done) finish();
+  }, [finish, showEvent]);
+
+  /** Nazwa dźwięku jak w reszcie UI (system `naming`), z pisownią z nuty, gdy jest znana. */
+  const nameNote = useCallback(
+    (midi: number) => {
+      const note = activeSong.notes.find((n) => n.midi === midi) ?? song.notes.find((n) => n.midi === midi);
+      return noteName(midi, { system: settingsStore.get().naming, spelling: note?.spelling, preferFlats: song.keySig < 0, octave: true });
+    },
+    [activeSong, song],
+  );
+
+  /** „Graj na ekranie” z intro: start bez pytania o mikrofon (klawiatura i MIDI dalej działają). */
+  const startOnScreen = useCallback(() => {
+    screenOnly.current = true;
+    setMicBypass(true);
+    void startPlay();
+  }, [startPlay]);
 
   // wejście: mikrofon / MIDI / klawiatura / ekran
   useEffect(() => {
@@ -446,14 +534,20 @@ export function PlayerView(props: PlayerProps) {
       if (ph === 'listen') return;
       const e = engineRef.current;
       if (ph === 'play' && e) {
-        const fb = e.noteOn(ev.midi, ev.time);
+        lastInputAt.current = now;
+        const fb = e.noteOn(ev.midi, ev.time, ev.source);
         audio.mark('note', { midi: ev.midi, time: ev.time, source: ev.source, kind: fb.kind, id: fb.noteId, grade: fb.grade, step: e.stepIndex });
-        if (fb.kind === 'hit') flashes.current.set(ev.midi, { color: COLORS.ok, t: now });
-        else if (fb.kind === 'wrong') flashes.current.set(ev.midi, { color: COLORS.bad, t: now });
+        if (fb.kind === 'hit') {
+          flashes.current.set(ev.midi, { color: COLORS.ok, t: now });
+          showEvent({ kind: 'hit', midi: ev.midi });
+        } else if (fb.kind === 'wrong') {
+          flashes.current.set(ev.midi, { color: COLORS.bad, t: now });
+          showEvent({ kind: 'wrong', midi: ev.midi, expected: fb.expected });
+        }
         if (e.done) finish();
       }
     });
-  }, [finish]);
+  }, [finish, showEvent]);
 
   // skróty klawiaturowe: spacja pauzuje/wznawia, Escape pauzuje
   useEffect(() => {
@@ -556,6 +650,9 @@ export function PlayerView(props: PlayerProps) {
       const kbH = Math.round(Math.max(64, Math.min(h * (c.view === 'staff' ? 0.3 : 0.3), layout.whiteW * 5.2, 200)));
       const kbTop = h - kbH;
       layoutRef.current = { layout, kbTop, kbH };
+      // pasek „ostatnie zdarzenie” i „Pomiń” siadają tuż nad klawiaturą (jej wysokość zmienia się z oknem)
+      const kbVar = `${kbH}px`;
+      if (wrap.style.getPropertyValue('--pl-kb') !== kbVar) wrap.style.setProperty('--pl-kb', kbVar);
 
       let beat = (activeSong.notes[0]?.start ?? 0) - 1;
       const targets = new Map<number, Target>();
@@ -679,6 +776,7 @@ export function PlayerView(props: PlayerProps) {
           barLength: drawSong.barLength,
           pickup: drawSong.pickup,
           totalBeats: drawSong.totalBeats,
+          barOffset: drawSong.barOffset ?? 0,
           accidentals,
           ...clefs,
           minGap,
@@ -700,7 +798,7 @@ export function PlayerView(props: PlayerProps) {
           marks,
           beat,
           ppb,
-          bars: { first: drawSong.pickup > 0 ? drawSong.pickup : 0, len: drawSong.barLength, end: drawSong.totalBeats },
+          bars: { first: drawSong.pickup > 0 ? drawSong.pickup : 0, len: drawSong.barLength, end: drawSong.totalBeats, offset: drawSong.barOffset ?? 0 },
         });
       }
 
@@ -709,6 +807,16 @@ export function PlayerView(props: PlayerProps) {
       if (wall - hudTick.current > 120) {
         hudTick.current = wall;
         if (e) {
+          // tryb „czekaj”: po 4 s można pominąć nutę, po 8 s bez żadnego zdarzenia mówimy, że nie słyszymy
+          const stuck = ph === 'play' ? e.stuckFor(now) : 0;
+          setWaitStuck(stuck > 4);
+          setDeaf(stuck > 8 && now - lastInputAt.current > 8);
+          const pendingEvent = lastEventRef.current;
+          const nextEvent = pendingEvent && now - pendingEvent.at <= 2.6 ? pendingEvent.ev : null;
+          if (nextEvent !== shownEventRef.current) {
+            shownEventRef.current = nextEvent;
+            setLastEvent(nextEvent);
+          }
           const r = e.result();
           let count: number | null = null;
           if (ph === 'play' && c.mode === 'tempo' && !loopRef.current.waiting) {
@@ -763,12 +871,20 @@ export function PlayerView(props: PlayerProps) {
     setCfg(next);
     void startPlay();
   };
+  /** Po porażce: 10% wolniej (nie poniżej 40%) i od razu nowy przebieg. */
+  const slowDown = () => {
+    const next: PlayConfig = { ...cfgRef.current, tempo: slowerTempo(cfgRef.current.tempo) };
+    cfgRef.current = next;
+    setCfg(next);
+    void startPlay();
+  };
   const editable = phase === 'intro' || phase === 'done' || phase === 'paused';
 
   const session = loopRef.current;
   const practiceDone = loopInfo !== null || (session.practiceRun && phase === 'done');
   const resultEngine = resultEngineRef.current;
   const auto = autoRef.current.on;
+  const requiredStars = props.nextMinStars ?? 1;
   const outcome: Outcome = auto
     ? 'demo'
     : loopInfo
@@ -777,15 +893,41 @@ export function PlayerView(props: PlayerProps) {
         ? session.fragment
           ? 'fragment'
           : 'loop'
-        : result?.mode === 'wait' && !props.waitCounts
+        : result?.mode === 'wait' && !props.waitCounts && result.stars >= 1
           ? 'learn'
-          : result && result.stars >= 1
-            ? result.stars === 3
-              ? 'great'
-              : 'pass'
+          : result?.mode === 'wait' && !props.waitCounts
+            ? 'fail'
+          : result
+            ? starOutcome(result.stars, requiredStars)
             : 'fail';
   const counted = outcome === 'great' || outcome === 'pass' || outcome === 'fail';
-  const canNext = counted && !!props.next && !!result && result.stars >= (props.nextMinStars ?? 1);
+  /** Werdykt i rozkład ocen mają sens także po nauce nut (bez gwiazdek), ale nie po pokazie. */
+  const showVerdict = counted || outcome === 'learn';
+  const canNext = counted && !!props.next && !!result && result.stars >= requiredStars;
+  const analysis = useMemo(
+    () => (phase === 'done' && resultEngine ? analyzeRun(resultEngine, { naming: settings.naming }) : null),
+    [phase, result, resultEngine, settings.naming],
+  );
+  const verdict =
+    result && showVerdict
+      ? resultVerdict({
+          mode: result.mode,
+          hits: result.hits,
+          total: result.total,
+          missed: result.missed,
+          wrong: result.wrong,
+          accuracy: result.accuracy,
+          stars: result.stars,
+          requiredStars: counted ? requiredStars : 0,
+          meanMs: analysis?.timing?.meanMs,
+        })
+      : null;
+  const thresholdPct = Math.round(starsThreshold(requiredStars) * 100);
+  const starsWord = requiredStars === 1 ? 'gwiazdki' : 'gwiazdek';
+  /** Etykieta oceny `ok` (±300 ms) — mówi o kierunku tylko wtedy, gdy jest wyraźny. */
+  const okLabel =
+    analysis?.timing && Math.abs(analysis.timing.meanMs) >= 35 ? (analysis.timing.meanMs > 0 ? 'późno' : 'za wcześnie') : 'w oknie';
+  const slowPossible = cfg.tempo > 0.4 + 1e-6;
   const doneText =
     outcome === 'demo' && result
       ? `Syntezator zagrał utwór, a detektor rozpoznał ${result.hits} z ${result.total} dźwięków. Pokaz nie zapisuje wyniku — teraz Twoja kolej!`
@@ -798,9 +940,24 @@ export function PlayerView(props: PlayerProps) {
           : outcome === 'fragment'
             ? 'Fragment nie zapisuje gwiazdek ani postępu utworu — liczy się czas ćwiczeń. Zagraj całość, gdy będziesz gotowy.'
             : outcome === 'fail'
-              ? 'Do zaliczenia potrzeba co najmniej 70% skuteczności. Zwolnij tempo albo przećwicz nuty w trybie „Czekaj na mnie”.'
+              ? props.lockRange
+                ? `Krok planu zalicza ${requiredStars} ${starsWord} (${thresholdPct}% skuteczności). Tempo i tryb ustala plan — powtórz krok albo wróć do planu.`
+                : cfgRef.current.mode === 'tempo'
+                  ? `Do zaliczenia potrzeba ${requiredStars} ${starsWord} (${thresholdPct}% skuteczności). ${
+                      slowPossible
+                        ? 'Spróbuj o 10% wolniej albo przećwicz nuty w trybie „Czekaj na mnie”.'
+                        : 'Tempo jest już najniższe — powtórz spokojniej albo przećwicz nuty w trybie „Czekaj na mnie”.'
+                    }`
+                  : !props.waitCounts
+                    ? 'Zagraj nuty jeszcze raz — od 70% trafionych przejdziesz do gry w tempie. Każda pomyłka i pominięta nuta obniża wynik.'
+                    : `Do zaliczenia potrzeba ${requiredStars} ${starsWord} (${thresholdPct}% skuteczności). Powtórz bez pomyłek — w trybie „Czekaj na mnie” każda pomyłka obniża wynik.`
               : 'Ćwiczenie zaliczone. Idź dalej albo powtórz dla lepszego wyniku.';
   const playing = phase === 'play' || phase === 'paused';
+  const pauseDirty = phase === 'paused' && runChanged(engineRef.current?.opts, cfg);
+  const fail = outcome === 'fail';
+  const learnedAction = learnedNotes && cfg.mode === 'wait' && !props.lockRange;
+  /** W kroku planu tempo i fragment są zablokowane — nie proponuj „zagraj wolniej”, tylko powrót do planu. */
+  const adviceText = props.lockRange && fail ? 'Tempo, ręce i fragment ustala krok planu — powtórz krok albo wróć do planu.' : analysis?.tips[0];
 
   return (
     <div className="player">
@@ -909,6 +1066,34 @@ export function PlayerView(props: PlayerProps) {
             </>
           )}
         </div>
+        {phase === 'play' && lastEvent && (
+          <div className={`pl-event ${lastEvent.kind}`} role="status" aria-live="polite">
+            {eventText(lastEvent, nameNote)}
+          </div>
+        )}
+        {phase === 'play' && waitStuck && !deaf && !lastEvent && (
+          <button className="btn primary big pl-skip" onClick={skipStep}>
+            <Icon name="next" /> Pomiń nutę
+          </button>
+        )}
+        {phase === 'play' && deaf && (
+          <div className="pl-deaf" role="status">
+            <div className="pl-deaf-text">
+              <b>Nie słyszę — sprawdź mikrofon</b>
+              <span>{micState === 'on' || audio.loopback ? 'Zagraj nutę albo pomiń ją, żeby iść dalej.' : micHelpText(micState)}</span>
+            </div>
+            <div className="pl-deaf-actions">
+              {micState !== 'on' && !audio.loopback && canRetryMic(micState) && (
+                <button className="btn sm" onClick={() => void toggleMic()}>
+                  <Icon name="mic" /> Włącz mikrofon
+                </button>
+              )}
+              <button className="btn primary" onClick={skipStep}>
+                <Icon name="next" /> Pomiń
+              </button>
+            </div>
+          </div>
+        )}
         {passMsg && (
           <div className="pl-pass" key={passMsg} role="status">
             {passMsg}
@@ -922,15 +1107,28 @@ export function PlayerView(props: PlayerProps) {
 
         {phase === 'paused' && (
           <Sheet title="Pauza" className="pl-sheet pl-pause" onClose={togglePause} dismissible={false} closeLabel="Wznów">
-            <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled locked={props.lockRange} bpm={song.bpm} waitCounts={props.waitCounts} />
+            <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled={!editable} locked={props.lockRange} bpm={song.bpm} waitCounts={props.waitCounts} />
             {!props.lockRange && (practice.from !== session.from || practice.to !== session.to) && <p className="pl-note">Nowy fragment zadziała po „Od początku”.</p>}
             <div className="pl-actions">
-              <button className="btn primary big" onClick={togglePause}>
-                <Icon name="play" /> Wznów
-              </button>
-              <button className="btn" onClick={() => void startPlay(autoRef.current.on)}>
-                <Icon name="restart" /> Od początku
-              </button>
+              {pauseDirty ? (
+                <>
+                  <button className="btn primary big" onClick={() => void startPlay(autoRef.current.on)}>
+                    <Icon name="restart" /> Zastosuj i zagraj od początku
+                  </button>
+                  <button className="btn" onClick={togglePause}>
+                    <Icon name="play" /> Wznów bez zmian
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button className="btn primary big" onClick={togglePause}>
+                    <Icon name="play" /> Wznów
+                  </button>
+                  <button className="btn" onClick={() => void startPlay(autoRef.current.on)}>
+                    <Icon name="restart" /> Od początku
+                  </button>
+                </>
+              )}
               {session.active && (
                 <button className="btn ghost" onClick={endPractice}>
                   Zakończ pętlę
@@ -956,6 +1154,25 @@ export function PlayerView(props: PlayerProps) {
                   ))}
                 </ul>
               )}
+              {needsMicHelp(micState, midiCount > 0) && !micBypass && (
+                <div className="pl-mic-warn" role="status">
+                  <b>
+                    {micState === 'denied' ? 'Mikrofon zablokowany' : micState === 'insecure' ? 'Mikrofon wymaga HTTPS' : 'Mikrofon nie słucha'}
+                  </b>
+                  <span>{micHelpText(micState)}</span>
+                  <div className="pl-mic-actions">
+                    {canRetryMic(micState) && (
+                      <button className="btn sm" onClick={() => void toggleMic()}>
+                        <Icon name="mic" /> Włącz mikrofon
+                      </button>
+                    )}
+                    <button className="btn sm" onClick={startOnScreen} disabled={!hasPedagogyHands}>
+                      <Icon name="keys" /> Graj na ekranie
+                    </button>
+                  </div>
+                </div>
+              )}
+              {learnedAction && <p className="pl-note ok">Nuty przerobione — zagraj w tempie, żeby zaliczyć{props.next ? ' i przejść dalej' : ''}.</p>}
               {props.introExtra}
             </div>
             <div className="pl-intro-side">
@@ -965,9 +1182,14 @@ export function PlayerView(props: PlayerProps) {
               {!hasPedagogyHands && (
                 <p className="pl-note bad">{isFragment ? 'Ten fragment nie ma nut dla wybranej ręki.' : 'Ten utwór nie ma partii dla wybranej ręki.'}</p>
               )}
-              <div className="pl-actions">
-                <button className="btn primary big pl-start" onClick={() => void startPlay()} disabled={!hasPedagogyHands}>
-                  <Icon name="play" /> Start
+              <div className={`pl-actions ${learnedAction ? 'pl-actions-wrap' : ''}`}>
+                {learnedAction && (
+                  <button className="btn primary big pl-start" onClick={playInTempo} disabled={!hasPedagogyHands}>
+                    <Icon name="metronome" /> Zagraj w tempie
+                  </button>
+                )}
+                <button className={`btn ${learnedAction ? '' : 'primary big'} pl-start`} onClick={() => void startPlay()} disabled={!hasPedagogyHands}>
+                  <Icon name="play" /> {learnedAction ? 'Start (czekaj)' : 'Start'}
                 </button>
                 <button className="btn" onClick={() => void startListen()} title="Posłuchaj, jak to brzmi">
                   <Icon name="listen" /> Posłuchaj
@@ -988,13 +1210,15 @@ export function PlayerView(props: PlayerProps) {
         )}
 
         {phase === 'done' && result && (
-          <Sheet className="pl-sheet pl-done" onClose={stopToIntro} dismissible={false}>
+          <Sheet className={`pl-sheet pl-done ${showVerdict ? 'has-verdict' : ''}`} onClose={stopToIntro} dismissible={false}>
             <div className="pl-done-hero">
               <Mascot mood={DONE_MOOD[outcome]} className="pl-done-mascot" />
               {counted && <Stars n={result.stars} pop />}
             </div>
             <div className="pl-done-main">
               <h2>{DONE_TITLE[outcome]}</h2>
+              {verdict && <p className="pl-verdict">{verdict.text}</p>}
+              {verdict?.short && <p className="pl-short">{verdict.short}</p>}
               <p className="pl-done-text">{doneText}</p>
               <div className="pl-stats">
                 <div className="stat">
@@ -1018,6 +1242,31 @@ export function PlayerView(props: PlayerProps) {
                   <span>{result.mode === 'tempo' ? 'idealnie w czas' : 'najdłuższa seria'}</span>
                 </div>
               </div>
+              {showVerdict && (
+                <div className="pl-breakdown" aria-label="Rozkład ocen">
+                  <div className="stat">
+                    <b>{result.perfect}</b>
+                    <span>idealnie</span>
+                  </div>
+                  <div className="stat">
+                    <b>{result.good}</b>
+                    <span>dobrze</span>
+                  </div>
+                  <div className="stat">
+                    <b>{result.ok}</b>
+                    <span title="Trafienie w oknie ±300 ms">{okLabel}</span>
+                  </div>
+                  <div className="stat">
+                    <b>{result.missed}</b>
+                    <span>pominięte</span>
+                  </div>
+                </div>
+              )}
+              {showVerdict && adviceText && (
+                <p className="pl-advice">
+                  <Icon name="bulb" /> <span>{adviceText}</span>
+                </p>
+              )}
               {loopInfo && (
                 <div className="pl-stats pl-loop">
                   <div className="stat">
@@ -1036,22 +1285,51 @@ export function PlayerView(props: PlayerProps) {
               )}
               {resultEngine && <ResultsDetails engine={resultEngine} result={result} onPracticeBars={props.lockRange ? undefined : practiceBars} />}
               <div className="pl-actions">
-                {canNext && (
+                {fail && props.lockRange && (
+                  <>
+                    <button className="btn primary big" onClick={() => void startPlay()}>
+                      <Icon name="restart" /> Powtórz krok
+                    </button>
+                    <button className="btn" onClick={props.onExit}>
+                      <Icon name="back" /> Wróć do planu
+                    </button>
+                  </>
+                )}
+                {fail && !props.lockRange && (
+                  <>
+                    {cfgRef.current.mode === 'tempo' && slowPossible && (
+                      <button className="btn primary big" onClick={slowDown}>
+                        <Icon name="slow" /> Spróbuj wolniej (−10%)
+                      </button>
+                    )}
+                    <button className={`btn ${cfgRef.current.mode === 'tempo' && slowPossible ? '' : 'primary big'}`} onClick={() => void startPlay()}>
+                      <Icon name="restart" /> {cfgRef.current.mode === 'tempo' ? 'Powtórz w tym tempie' : 'Powtórz'}
+                    </button>
+                    <button className="btn ghost" onClick={stopToIntro}>
+                      <Icon name="sliders" /> {cfgRef.current.mode === 'tempo' ? 'Zmień tempo' : 'Zmień ustawienia'}
+                    </button>
+                  </>
+                )}
+                {!fail && canNext && (
                   <button className="btn primary big" onClick={props.next!.go}>
                     {props.next!.label} <Icon name="next" />
                   </button>
                 )}
-                {outcome === 'learn' && (
+                {!fail && outcome === 'learn' && (
                   <button className="btn primary big" onClick={playInTempo}>
                     <Icon name="metronome" /> Zagraj w tempie
                   </button>
                 )}
-                <button className={`btn ${canNext || outcome === 'learn' ? '' : 'primary big'}`} onClick={() => void startPlay()}>
-                  <Icon name="restart" /> Powtórz
-                </button>
-                <button className="btn ghost" onClick={stopToIntro}>
-                  <Icon name="sliders" /> Ustawienia
-                </button>
+                {!fail && (
+                  <>
+                    <button className={`btn ${canNext || outcome === 'learn' ? '' : 'primary big'}`} onClick={() => void startPlay()}>
+                      <Icon name="restart" /> Powtórz
+                    </button>
+                    <button className="btn ghost" onClick={stopToIntro}>
+                      <Icon name="sliders" /> Ustawienia
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </Sheet>

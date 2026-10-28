@@ -43,6 +43,8 @@ export const INTERVAL_SETS: Record<Level, readonly number[]> = {
 
 export type TriadQuality = 'major' | 'minor' | 'diminished' | 'augmented';
 export type TriadAnswer = TriadQuality | 'unknown';
+/** 0 — postać zasadnicza, 1/2 — pierwszy/drugi przewrót. */
+export type TriadInversion = 0 | 1 | 2;
 
 /** Etykiety przycisków i zarazem nazwy odpowiedzi. */
 export const TRIAD_LABELS: Record<TriadQuality, string> = {
@@ -58,6 +60,12 @@ export const TRIAD_INTERVALS: Record<TriadQuality, readonly number[]> = {
   diminished: [0, 3, 6],
   augmented: [0, 4, 8],
 };
+
+/** Dźwięki trójdźwięku od najniższego w danym przewrocie (pryma przenoszona oktawę w górę). */
+export function rotateTriad(intervals: readonly number[], inversion: TriadInversion): number[] {
+  const out = intervals.map((step, i) => (i < inversion ? step + 12 : step));
+  return [...out.slice(inversion), ...intervals.slice(0, inversion).map((step) => step + 12)];
+}
 
 export const TRIAD_SETS: Record<Level, readonly TriadQuality[]> = {
   1: ['major', 'minor'],
@@ -97,6 +105,8 @@ export interface EarQuestion {
   harmonic?: boolean;
   /** Jakość trójdźwięku (tylko „Dur czy moll?”). */
   quality?: TriadQuality;
+  /** Przewrót trójdźwięku (poziom 2 „Dur czy moll?”). */
+  inversion?: TriadInversion;
   /** Limit prób w „Powtórz dźwięk”. */
   maxAttempts?: number;
 }
@@ -191,7 +201,9 @@ function melodyQuestion(level: Level, rng: Rng): EarQuestion {
 function triadQuestion(level: Level, rng: Rng): EarQuestion {
   const quality = pick(rng, TRIAD_SETS[level]);
   const root = randomInt(rng, 48, 72);
-  const midis = TRIAD_INTERVALS[quality].map((step) => root + step);
+  // Poziom 2 to przewroty: ta sama jakość, ale najniższym dźwiękiem nie jest już pryma.
+  const inversion: TriadInversion = level === 2 ? (rng() < 0.5 ? 1 : 2) : 0;
+  const midis = rotateTriad(TRIAD_INTERVALS[quality], inversion).map((step) => root + step);
   const broken = rng() < 0.5;
   const play = broken
     ? midis.map((midi, i) => ({ midi, at: i * 0.28, dur: 0.75, velocity: 0.7 }))
@@ -205,6 +217,7 @@ function triadQuestion(level: Level, rng: Rng): EarQuestion {
     answer: TRIAD_LABELS[quality],
     reveal: midis,
     quality,
+    inversion,
   };
 }
 
@@ -219,6 +232,14 @@ export type EarSource = 'mic' | 'midi' | 'keyboard' | 'touch';
 
 /** Poniżej C3 telefon najczęściej myli oktawę — tylko tam wybaczamy błąd oktawowy. */
 export const MIC_OCTAVE_FLOOR = 48;
+
+/** Minimalny odstęp między atakami z wejścia; akord i powtórna detekcja mikrofonu nie zjadają prób. */
+export const ONSET_GAP_MS = 150;
+
+/** Czy przyjąć atak: pierwszy zawsze, kolejny dopiero po `gapMs` od poprzedniego. */
+export function acceptOnset(previousMs: number | null, timeMs: number, gapMs = ONSET_GAP_MS): boolean {
+  return previousMs === null || Math.abs(timeMs - previousMs) >= gapMs;
+}
 
 export interface NoteCheck {
   correct: boolean;
@@ -294,14 +315,18 @@ export function scoreMelody(matched: number, total: number, hints = 0): number {
   return hintAdjusted(total > 0 ? matched / total : 0, hints);
 }
 
-/** Ocena jakości trójdźwięku w postaci zasadniczej. */
+/** Ocena jakości trójdźwięku w dowolnym przewrocie (od najniższego dźwięku). */
 export function classifyTriad(midis: readonly number[]): TriadAnswer {
   if (midis.length !== 3) return 'unknown';
   const sorted = [...midis].sort((a, b) => a - b);
   const intervals = [0, sorted[1] - sorted[0], sorted[2] - sorted[0]];
   for (const quality of Object.keys(TRIAD_INTERVALS) as TriadQuality[]) {
     const pattern = TRIAD_INTERVALS[quality];
-    if (pattern.every((step, i) => step === intervals[i])) return quality;
+    for (const inversion of [0, 1, 2] as TriadInversion[]) {
+      const rotated = rotateTriad(pattern, inversion);
+      const relative = rotated.map((step) => step - rotated[0]);
+      if (relative.every((step, i) => step === intervals[i])) return quality;
+    }
   }
   return 'unknown';
 }
@@ -310,6 +335,8 @@ export interface QuestionOutcome {
   score: number;
   correct: boolean;
   hints: number;
+  /** Zaliczona bez podpowiedzi i bez dodatkowych prób. */
+  firstTry?: boolean;
 }
 
 export interface SessionSummary {
@@ -318,6 +345,8 @@ export interface SessionSummary {
   /** Skuteczność 0–1. */
   accuracy: number;
   correct: number;
+  /** Ile pytań zaliczono za pierwszym podejściem (bez podpowiedzi). */
+  firstTry: number;
   total: number;
   hinted: number;
 }
@@ -330,6 +359,7 @@ export function summarizeSession(outcomes: readonly QuestionOutcome[]): SessionS
     points: Math.round(accuracy * 10 * 10) / 10,
     accuracy,
     correct: outcomes.filter((o) => o.correct).length,
+    firstTry: outcomes.filter((o) => o.firstTry).length,
     total,
     hinted: outcomes.filter((o) => o.hints > 0).length,
   };

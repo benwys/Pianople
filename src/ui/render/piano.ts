@@ -107,7 +107,7 @@ export interface PianoFrame {
   marks?: Map<number, NoteMark>;
   beat?: number;
   ppb?: number;
-  bars?: { first: number; len: number; end: number };
+  bars?: { first: number; len: number; end: number; offset?: number };
   targets: Map<number, Target>;
   active: Set<number>;
   /** midi → kolor i czas (s, zegar `now`) ostatniego błysku */
@@ -478,7 +478,7 @@ export function drawPiano(ctx: CanvasRenderingContext2D, f: PianoFrame): void {
     }
     // numery taktów — przy lewej krawędzi, nad linią taktu
     if (f.bars && f.bars.len > 0) {
-      const barInfo = { pickup: f.bars.first, barLength: f.bars.len, totalBeats: f.bars.end };
+      const barInfo = { pickup: f.bars.first, barLength: f.bars.len, totalBeats: f.bars.end, barOffset: f.bars.offset };
       ctx.font = pixelFont(Math.max(10, Math.min(12, layout.whiteW * 0.34)));
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';

@@ -14,6 +14,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const [k, d] of saved) {
     if (d) Object.defineProperty(globalThis, k, d);
     else delete (globalThis as Record<string, unknown>)[k];
@@ -159,5 +160,305 @@ describe('AudioEngine (atrapy przeglądarki)', () => {
     expect(audio.synth?.tuning).toBe(443.5);
     audio.configure({ a4: Number.NaN });
     expect(audio.synth?.tuning).toBe(440);
+  });
+});
+
+function watchdogTick(): void {
+  env.intervals[0]();
+}
+
+function frame(time = audio.now(), active: number[] = [], events: unknown[] = []): void {
+  FakeWorker.all.at(-1)!.emit({ type: 'frame', time, active, levelDb: -60, events, pitch: null });
+}
+
+async function recoverGum(): Promise<FakeStream> {
+  await flush();
+  const stream = new FakeStream();
+  env.gum.at(-1)!.resolve(stream);
+  await flush(30);
+  return stream;
+}
+
+describe('AudioEngine — watchdog i cisza workera', () => {
+  it('2,5 s bez ramek restartuje worker i strumień, potem stan wraca na on', async () => {
+    const s1 = await micOn();
+    const w0 = FakeWorker.all[0];
+    frame(1);
+    env.now += 2400;
+    watchdogTick();
+    await flush();
+    expect(env.gum).toHaveLength(1);
+    expect(w0.terminated).toBe(false);
+
+    env.now += 200;
+    watchdogTick();
+    await flush();
+    expect(w0.terminated).toBe(true);
+    expect(env.gum).toHaveLength(2);
+
+    const s2 = await recoverGum();
+    expect(audio.micState).toBe('on');
+    expect(s1.track.stopped).toBe(true);
+    expect(s2.track.stopped).toBe(false);
+    expect(FakeWorker.all[1].ofType('init')).toHaveLength(1);
+  });
+
+  it('krótka cisza nie restartuje mikrofonu', async () => {
+    await micOn();
+    frame(1);
+    env.now += 2400;
+    frame(2);
+    env.now += 2400;
+    watchdogTick();
+    await flush();
+    expect(env.gum).toHaveLength(1);
+    expect(FakeWorker.all[0].terminated).toBe(false);
+    expect(audio.micState).toBe('on');
+  });
+
+  it('czwarte odzyskanie w minucie czeka na dotknięcie zamiast otwierać mikrofon', async () => {
+    let stream = await micOn();
+    for (let i = 0; i < 4; i++) {
+      stream.track.readyState = 'ended';
+      const p = audio.recover(`limit-${i}`);
+      await flush();
+      expect(env.gum).toHaveLength(i + 2);
+      stream = await recoverGum();
+      await p;
+    }
+    expect(audio.micState).toBe('on');
+
+    stream.track.readyState = 'ended';
+    watchdogTick();
+    await flush();
+    expect(env.gum).toHaveLength(5);
+    expect(audio.micState).toBe('paused');
+    expect(env.listeners.get('pointerdown')).toHaveLength(1);
+  });
+});
+
+describe('AudioEngine — kontekst i gest', () => {
+  it('onstatechange: suspended → paused i gest, running → on bez nowego strumienia', async () => {
+    await micOn();
+    const ctx = env.ctxs[0];
+    ctx.state = 'suspended';
+    ctx.onstatechange!();
+    expect(audio.micState).toBe('paused');
+    expect(env.listeners.get('pointerdown')).toHaveLength(1);
+    expect(env.listeners.get('keydown')).toHaveLength(1);
+
+    ctx.state = 'running';
+    ctx.onstatechange!();
+    expect(audio.micState).toBe('on');
+    expect(env.gum).toHaveLength(1);
+  });
+
+  it('wiszące resume 1,5 s nie zostawia stanu starting', async () => {
+    await audio.ensure();
+    const ctx = env.ctxs[0];
+    ctx.state = 'suspended';
+    ctx.resume = () => new Promise<void>(() => undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const p = audio.startMic();
+    await flush();
+    expect(audio.micState).toBe('starting');
+    expect(env.gum).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(audio.micState).toBe('starting');
+    expect(env.gum).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(env.gum).toHaveLength(1);
+    const stream = new FakeStream();
+    env.gum[0].resolve(stream);
+    await p;
+    expect(audio.micState).toBe('paused');
+    expect(env.listeners.get('pointerdown')).toHaveLength(1);
+  });
+
+  it('gest wznawia mikrofon dokładnie raz i zdejmuje nasłuchy', async () => {
+    await micOn();
+    const ctx = env.ctxs[0];
+    ctx.state = 'suspended';
+    ctx.onstatechange!();
+    const recover = vi.spyOn(audio, 'recover').mockResolvedValue(undefined);
+
+    env.fire('pointerdown', { type: 'pointerdown' });
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(env.listeners.get('pointerdown')).toHaveLength(0);
+    expect(env.listeners.get('keydown')).toHaveLength(0);
+
+    env.fire('pointerdown', { type: 'pointerdown' });
+    expect(recover).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AudioEngine — recover i zegar', () => {
+  it('zdrowy mikrofon nie otwiera nowego strumienia', async () => {
+    const s1 = await micOn();
+    frame(1);
+    await audio.recover('healthy');
+    expect(audio.micState).toBe('on');
+    expect(audio.ctx).toBe(env.ctxs[0]);
+    expect(s1.track.stopped).toBe(false);
+    expect(env.gum).toHaveLength(1);
+    expect(FakeWorker.all[0].terminated).toBe(false);
+  });
+
+  it('zamknięty kontekst: nowy kontekst i przesunięcie zegara', async () => {
+    await micOn();
+    const old = env.ctxs[0];
+    old.currentTime = 120;
+    old.state = 'closed';
+    audio.diagStartedAt = 50;
+    const deltas: number[] = [];
+    audio.onClock((d) => deltas.push(d));
+
+    const p = audio.recover('closed');
+    await flush();
+    expect(env.gum).toHaveLength(2);
+    env.gum.at(-1)!.resolve(new FakeStream());
+    await p;
+    await flush(30);
+
+    expect(env.ctxs).toHaveLength(2);
+    expect(deltas).toEqual([-120]);
+    expect(audio.now()).toBeCloseTo(0, 6);
+    expect(audio.diagStartedAt).toBeCloseTo(-70, 6);
+    expect(audio.micState).toBe('on');
+  });
+
+  it('trzecie odzyskanie w minucie porzuca stary kontekst', async () => {
+    let stream = await micOn();
+    for (let i = 0; i < 3; i++) {
+      stream.track.readyState = 'ended';
+      const p = audio.recover(`drop-${i}`);
+      await flush();
+      stream = await recoverGum();
+      await p;
+    }
+    expect(env.ctxs).toHaveLength(2);
+    expect(env.ctxs[0].state).toBe('closed');
+    expect(env.ctxs[1].currentTime).toBe(0);
+    expect(audio.ctx).toBe(env.ctxs[1]);
+    expect(audio.micState).toBe('on');
+  });
+
+  it('tryb pokazowy wraca do loopback bez getUserMedia', async () => {
+    await audio.startLoopback();
+    expect(FakeWorker.all[0].ofType('init')[0]).toMatchObject({ latency: 0 });
+    expect(env.gum).toHaveLength(0);
+    const node = FakeWorkletNode.all[0];
+    env.now += 5000;
+    node.onprocessorerror!();
+    await flush(50);
+    expect(FakeWorker.all[0].terminated).toBe(true);
+    expect(FakeWorker.all).toHaveLength(2);
+    expect(FakeWorker.all[1].ofType('init')[0]).toMatchObject({ latency: 0 });
+    expect(audio.micState).toBe('on');
+    expect(env.gum).toHaveLength(0);
+  });
+});
+
+describe('AudioEngine — tło i zdarzenia ścieżki', () => {
+  it('w tle watchdog nie otwiera mikrofonu, po powrocie odzyskuje po okresie karencji', async () => {
+    await micOn();
+    frame(1);
+    env.setVisibility('hidden');
+    env.now += 3000;
+    watchdogTick();
+    await flush();
+    expect(env.gum).toHaveLength(1);
+
+    env.setVisibility('visible');
+    env.fire('visibilitychange', { type: 'visibilitychange' });
+    await flush();
+    // powrót daje chwilę na własne ramki, dopiero potem watchdog reaguje
+    expect(env.gum).toHaveLength(1);
+    env.now += 2600;
+    watchdogTick();
+    await flush();
+    expect(env.gum).toHaveLength(2);
+    await recoverGum();
+    expect(audio.micState).toBe('on');
+  });
+
+  it('track.onended: widoczny odzyskuje, ukryty tylko pauzuje', async () => {
+    const s1 = await micOn();
+    env.setVisibility('hidden');
+    s1.track.readyState = 'ended';
+    s1.track.onended!();
+    expect(audio.micState).toBe('paused');
+    expect(env.gum).toHaveLength(1);
+
+    env.setVisibility('visible');
+    s1.track.onended!();
+    await flush();
+    expect(env.gum).toHaveLength(2);
+    await recoverGum();
+    expect(audio.micState).toBe('on');
+  });
+
+  it('onmute/onunmute zmieniają stan tylko dla bieżącego strumienia', async () => {
+    const s1 = await micOn();
+    s1.track.onmute!();
+    expect(audio.micState).toBe('paused');
+    s1.track.onunmute!();
+    expect(audio.micState).toBe('on');
+
+    const oldMute = s1.track.onmute;
+    s1.track.readyState = 'ended';
+    const p = audio.recover('old-track');
+    await flush();
+    const s2 = await recoverGum();
+    await p;
+    expect(audio.micState).toBe('on');
+
+    oldMute!();
+    expect(audio.micState).toBe('on');
+    s2.track.onmute!();
+    expect(audio.micState).toBe('paused');
+  });
+
+  it('pageshow persisted uruchamia check', async () => {
+    await micOn();
+    frame(1);
+    env.now += 3000;
+    env.fire('pageshow', { type: 'pageshow', persisted: true });
+    await flush();
+    expect(env.gum).toHaveLength(2);
+    expect(audio.health.some((m) => m.kind === 'page' && m.data?.event === 'show')).toBe(true);
+    await recoverGum();
+    expect(audio.micState).toBe('on');
+  });
+});
+
+describe('AudioEngine — stopMic i detach', () => {
+  it('ramka workera w drodze po stopMic nie trafia do słuchaczy, worker zostaje (nagranie diagnostyczne)', async () => {
+    await micOn();
+    const w = FakeWorker.all[0];
+    frame(1);
+    const seen: unknown[] = [];
+    audio.onFrame((f) => seen.push(f));
+
+    audio.stopMic();
+    w.emit({ type: 'frame', time: 2, active: [60], levelDb: -20, events: [], pitch: null });
+    expect(w.terminated).toBe(false);
+    expect(audio.lastFrame).toBeNull();
+    expect(seen).toHaveLength(0);
+    expect(audio.micState).toBe('off');
+  });
+
+  it('detach wysyła stop do workletu i rozłącza węzły', async () => {
+    const stream = await micOn();
+    const node = FakeWorkletNode.all[0];
+    frame(1);
+    audio.stopMic();
+    expect(node.messages).toContainEqual({ stop: true });
+    expect(node.connected).toHaveLength(0);
+    expect(stream.track.stopped).toBe(true);
+    expect(audio.lastFrame).toBeNull();
   });
 });

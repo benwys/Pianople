@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { buildDailyPicks, dailyStatus } from '../../../data/dailyPlan';
+import { buildDailyPicks, dailyStatus, type DailyPicks, type DailyStatus } from '../../../data/dailyPlan';
 import { findLesson, STAGES, TRACKS, trackOfStage } from '../../../data/curriculum';
 import { go } from '../../../router';
 import { dailyStore, ensureDailyPlan } from '../../../store/daily';
@@ -59,6 +59,48 @@ export interface StageLesson {
   piece: boolean;
 }
 
+/** Pozycje widoczne na liście planu — cztery, razem z lekcją pokazywaną też na kasecie. */
+export function planItems(plan: DailyPicks, status: DailyStatus): PlanEntry[] {
+  return [
+    {
+      key: 'warmup',
+      icon: 'hand',
+      label: 'Rozgrzewka',
+      title: plan.warmup.title,
+      minutes: plan.warmup.minutes,
+      done: status.warmup,
+      open: () => go(plan.warmup.path),
+    },
+    {
+      key: 'lesson',
+      icon: 'play',
+      label: 'Lekcja',
+      title: plan.lesson.title,
+      minutes: plan.lesson.minutes,
+      done: status.lesson,
+      open: () => go(plan.lesson.path),
+    },
+    {
+      key: 'review',
+      icon: 'loop',
+      label: 'Powtórka',
+      title: plan.review.title,
+      minutes: plan.review.minutes,
+      done: status.review,
+      open: () => go(plan.review.path),
+    },
+    {
+      key: 'game',
+      icon: 'gamepad',
+      label: 'Gra',
+      title: `${plan.game.title} · poz. ${plan.game.level}`,
+      minutes: plan.game.minutes,
+      done: status.game,
+      open: () => go(plan.game.path),
+    },
+  ];
+}
+
 /** Wszystko, co pokazuje Start. */
 export function useHomeData() {
   const p = useStore(progressStore);
@@ -72,7 +114,8 @@ export function useHomeData() {
 
   const now = new Date();
   const today = localDate(now);
-  const plan = daily[today] ?? buildDailyPicks(p, now);
+  const goal = Math.max(1, s.dailyGoalMin);
+  const plan = daily[today] ?? buildDailyPicks(p, now, goal);
   const status = dailyStatus(p, plan, now);
   const plannedToday = p.dailyPlans?.includes(plan.date) ?? false;
 
@@ -97,7 +140,6 @@ export function useHomeData() {
   const totalStars = Object.values(p.lessons).reduce((a, r) => a + r.stars, 0);
   const maxStars = STAGES.reduce((a, st) => a + st.lessons.length * 3, 0);
   const todayMin = ((p.daySeconds ?? {})[today] ?? 0) / 60;
-  const goal = Math.max(1, s.dailyGoalMin);
   const days = streak(p);
   const hour = now.getHours();
   const pino = pinoSays(hour, todayMin, goal, days, started);
@@ -109,19 +151,7 @@ export function useHomeData() {
     locked: !isLessonUnlocked(p, l.id),
     piece: l.kind === 'piece',
   }));
-  const items: PlanEntry[] = [
-    { key: 'warmup', icon: 'hand', label: 'Rozgrzewka', title: plan.warmup.title, minutes: plan.warmup.minutes, done: status.warmup, open: () => go(plan.warmup.path) },
-    { key: 'review', icon: 'loop', label: 'Powtórka', title: plan.review.title, minutes: plan.review.minutes, done: status.review, open: () => go(plan.review.path) },
-    {
-      key: 'game',
-      icon: 'gamepad',
-      label: 'Gra',
-      title: `${plan.game.title} · poz. ${plan.game.level}`,
-      minutes: plan.game.minutes,
-      done: status.game,
-      open: () => go(plan.game.path),
-    },
-  ];
+  const items = planItems(plan, status);
 
   return {
     p,
@@ -142,7 +172,9 @@ export function useHomeData() {
     stageDone: sp.done,
     lessons,
     items,
-    planDone: status.done,
+    // Licznik planu liczy dokładnie te pozycje, które widać na liście (4, w tym lekcja na kasecie).
+    planDone: items.filter((it) => it.done).length,
+    planTotal: items.length,
     planComplete: status.complete,
     week: dailySeries(7, p),
     today,

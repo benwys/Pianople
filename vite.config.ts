@@ -7,6 +7,15 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 // Wersja aplikacji z package.json — „Co nowego” pokazuje się raz po jej zmianie.
 const APP_VERSION = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
+/** Pliki z `<head>` HTML — po nich otwarta aplikacja poznaje, że działa już nowsza wersja (src/pwa/update.ts). */
+export function shellAssets(html: string): string[] {
+  const end = html.indexOf('</head>');
+  const head = end < 0 ? html : html.slice(0, end);
+  const assets = new Set<string>();
+  for (const match of head.matchAll(/(?:src|href)=["']((?:\.{0,2}\/|\/)?assets\/[^"']+)["']/g)) assets.add(match[1]);
+  return [...assets].sort();
+}
+
 // Pliki builda dla service workera (public/sw.js): `eager` zapisuje od razu, więc aplikacja działa offline od pierwszego
 // uruchomienia; `lazy` (import nagrań, ładowany dynamicznie) dopiero przy użyciu, ale też nie jest usuwany jako stary.
 // Bez .woff: każda obsługiwana przeglądarka bierze .woff2.
@@ -23,6 +32,14 @@ const precacheList = (): Plugin => ({
     }
     const source = JSON.stringify({ eager: eager.sort(), lazy: lazy.sort() });
     this.emitFile({ type: 'asset', fileName: 'precache.json', source });
+
+    // version.json jest mały i zawsze pobierany z sieci — otwarta PWA porównuje z nim swoje assety
+    const html = Object.entries(bundle).find(([file]) => file.endsWith('.html'))?.[1];
+    if (!html || html.type !== 'asset') return;
+    const text = typeof html.source === 'string' ? html.source : new TextDecoder().decode(html.source);
+    const assets = shellAssets(text);
+    if (!assets.length) this.error('pianople-precache: index.html nie odwołuje się do plików z assets/');
+    this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: APP_VERSION, assets }) });
   },
 });
 

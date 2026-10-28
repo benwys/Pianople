@@ -142,11 +142,9 @@ export function computeSteps(notes: NoteEvent[]): Step[] {
   const steps: Step[] = [];
   for (const n of notes) {
     const last = steps[steps.length - 1];
-    if (last && Math.abs(last.start - n.start) < EPS) {
-      if (!last.notes.some((x) => x.midi === n.midi)) last.notes.push(n);
-    } else {
-      steps.push({ index: steps.length, start: n.start, notes: [n] });
-    }
+    // ten sam dźwięk w obu rękach/głosach zostaje w kroku dwa razy: to dwie oceniane nuty, ale jedno uderzenie
+    if (last && Math.abs(last.start - n.start) < EPS) last.notes.push(n);
+    else steps.push({ index: steps.length, start: n.start, notes: [n] });
   }
   return steps;
 }

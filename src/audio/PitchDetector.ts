@@ -135,6 +135,28 @@ const CHOSEN = 2;
 const SETTLE = 0.15;
 /** Najwięcej dźwięków wybieranych w ramce, gdy brzmi i ma być uderzonych więcej niż `maxPolyphony` (gęsty akord). */
 const POLY_LIMIT = 10;
+/**
+ * Szereg alikwotów basu bez tonu podstawowego (`bassBelow` w `Tuning`): w strunach basu ton podstawowy jest słaby,
+ * a mikrofon telefonu (filtr ~180 Hz) wycina pierwsze alikwoty — bez tego 75–90 % chybionych nut basu nie było
+ * w ogóle w widmie (ewaluacja MAESTRO).
+ */
+function bassSeries(has: (k: number) => boolean, n: number, T: Tuning, exp = true): boolean {
+  let all = 0;
+  let odd = 0;
+  let prime = false;
+  for (let k = 2; k <= Math.min(10, n); k++) {
+    if (!has(k)) continue;
+    all++;
+    if (k % 2) {
+      odd++;
+      if (k === 5 || k === 7) prime = true;
+    }
+  }
+  // bez nut (gra swobodna) — o jeden alikwot i jeden nieparzysty więcej
+  const more = exp ? 0 : 1;
+  return all >= T.bassPartials + more && odd >= T.bassOdd + more && (prime || T.bassOdd + more === 0);
+}
+
 /** k^0,6 — waga alikwotu k w sumie harmonicznych. */
 const KPOW = Array.from({ length: 64 }, (_, k) => Math.pow(k, 0.6));
 
@@ -193,6 +215,8 @@ export class PitchDetector {
   private recent = new Set<number>();
   /** „Rodzice”: dźwięki brzmiące i niedawno wyłączone z wygasającą siłą szczytową — ich alikwoty mogą jeszcze brzmieć. */
   private parents: Detected[] = [];
+  /** Dźwięki wybrane dotąd w bieżącej ramce. */
+  private chosen: Detected[] = [];
   private rejected: { midi: number; why: string }[] = [];
   private prevOnsetDbg = -1;
   /** Wzrost całego widma policzony w tej ramce: [transjent, długie okno (0/1), ponowne uderzenie (0/1), wynik]. */
@@ -209,7 +233,7 @@ export class PitchDetector {
     this.sampleRate = opts.sampleRate;
     this.a4 = opts.a4 ?? 440;
     this.sensitivity = opts.sensitivity ?? 0.5;
-    this.minMidi = opts.minMidi ?? 28;
+    this.minMidi = opts.minMidi ?? 21;
     this.maxMidi = opts.maxMidi ?? 108;
     this.maxPoly = opts.maxPolyphony ?? 6;
     this.debug = opts.debug ?? false;
@@ -413,12 +437,22 @@ export class PitchDetector {
     // Bez tonu podstawowego akceptujemy tylko oczekiwany albo właśnie śledzony niski dźwięk
     // (mikrofony telefonów mocno tłumią bas) i dźwięk, którego ton podstawowy zasłania maska kliknięcia (D6, A6)
     if (a[1] <= 0) {
-      const relaxed = (exp && model.midi < 48) || (this.recent.has(model.midi) && model.midi < this.lowSplit);
+      const relaxed = (exp && model.midi < this.T.bassRelaxed) || (this.recent.has(model.midi) && model.midi < this.lowSplit);
       const masked = this.specs[m.win].hidden(model.f0) && (a[2] > 0 || a[3] > 0);
-      if (!masked && !(relaxed && a[2] > 0 && a[3] > 0)) return 0;
+      if (!masked && !(relaxed && a[2] > 0 && a[3] > 0) && !((exp || (this.freePlay && this.T.bassFree)) && model.midi < this.T.bassBelow && bassSeries((k) => a[k] > 0 && this.own(model, m, k), m.n, this.T, exp))) return 0;
     }
     if (lowRange && m.present < this.T.lowPresent) return 0;
     return m.sal * (this.T.presentBase + this.T.presentGain * m.present);
+  }
+
+  /**
+   * Czy alikwot `k` dopasowania basu jest jego własny: po odjęciu wybranych w tej ramce dźwięków zostało co najmniej
+   * `bassOwn` amplitudy i nie leży na alikwocie brzmiącego dźwięku (rodzica) — inaczej akord uderzony przed basem
+   * (A3, E4, A4, C♯5) układa się w szereg A2.
+   */
+  private own(model: NoteModel, m: Match, k: number): boolean {
+    const p = this.specs[m.win].peaks[m.idx[k]];
+    return p.r >= p.a * this.T.bassOwn && !(this.T.bassParents && this.explainedByParent(model.midi, p.f, this.chosen));
   }
 
   /**
@@ -431,8 +465,9 @@ export class PitchDetector {
     if (n === 0) return true;
     if (spec.bestIn(model.lo[1], model.hi[1]) >= 0) return false;
     if (spec.hidden(model.f0) && n >= 2 && (spec.bestIn(model.lo[2], model.hi[2]) >= 0 || (n >= 3 && spec.bestIn(model.lo[3], model.hi[3]) >= 0))) return false;
-    const relaxed = (exp && model.midi < 48) || (this.recent.has(model.midi) && model.midi < this.lowSplit);
-    return !(relaxed && n >= 3 && spec.bestIn(model.lo[2], model.hi[2]) >= 0 && spec.bestIn(model.lo[3], model.hi[3]) >= 0);
+    const relaxed = (exp && model.midi < this.T.bassRelaxed) || (this.recent.has(model.midi) && model.midi < this.lowSplit);
+    if (relaxed && n >= 3 && spec.bestIn(model.lo[2], model.hi[2]) >= 0 && spec.bestIn(model.lo[3], model.hi[3]) >= 0) return false;
+    return !((exp || (this.freePlay && this.T.bassFree)) && model.midi < this.T.bassBelow && bassSeries((k) => spec.bestIn(model.lo[k], model.hi[k]) >= 0, n, this.T, exp));
   }
 
   /**
@@ -570,7 +605,10 @@ export class PitchDetector {
           // dźwięk z nut na alikwocie wybranego w tej ramce — niski próg tylko z dowodem (`sharedEvidence`), inaczej jak
           // dla dźwięku spoza nut; wobec rodzica (bez widma z tej ramki) zawsze niski
           const evidence = !d.boost || k > 6 || d.boost[k] >= this.T.sharedEvidence;
-          req = Math.max(req, d.sal * (exp && evidence ? 0.08 : k <= 8 ? 0.42 : 0.3));
+          // w grze swobodnej (bez nut) oktawa albo duodecyma uderzona razem z wybranym ma ten sam dowód we wzmocnieniu
+          // jego alikwotów k, 2k, … — wtedy próg `freeShared` zamiast progu alikwotu
+          const shared = this.freePlay && !!d.boost && k <= 6 && d.boost[k] >= this.T.sharedEvidence;
+          req = Math.max(req, d.sal * (exp && evidence ? 0.08 : shared ? this.T.freeShared : k <= 8 ? 0.42 : 0.3));
           break;
         }
       }
@@ -623,7 +661,7 @@ export class PitchDetector {
       const wt = this.tracks.get(m);
       if (m < this.minMidi || m > this.maxMidi || wt?.on || (wt && time - wt.offTime < T.weakAfterOff)) continue;
       const md = this.models[m - this.minMidi];
-      for (let k = 1; k <= Math.min(md.count, T.weakPartials); k++) (weak ??= []).push(md.lo[k], md.hi[k]);
+      for (let k = 1; k <= Math.min(md.count, m < T.bassBelow ? Math.max(T.weakPartials, T.bassWeak) : T.weakPartials); k++) (weak ??= []).push(md.lo[k], md.hi[k]);
     }
     const snrWeak = snrMin * T.weakSnr;
     sMid.findPeaks(snrMin, this.clicks.bands(time - sMid.n / this.sampleRate, time, sMid.fMax), weak, snrWeak);
@@ -651,6 +689,7 @@ export class PitchDetector {
     for (const m of this.expected) if (m >= this.minMidi && m <= this.maxMidi) this.protect.push(this.models[m - this.minMidi].f0);
 
     const detected: Detected[] = [];
+    this.chosen = detected;
     let firstSal = 0;
     const snrNeeded = T.resSnr - this.sensitivity * T.resSnrSens;
     const scores = this.scores;
@@ -723,6 +762,7 @@ export class PitchDetector {
     }
 
     this.track(time, detected, events);
+    if (this.debug) this.explainMissing(detected, snrNeeded);
 
     const active: number[] = [];
     for (const [midi, tr] of this.tracks) if (tr.on || tr.offPending >= 0) active.push(midi);
@@ -736,6 +776,27 @@ export class PitchDetector {
       this.prevOnsetDbg = this.onsets.any;
     }
     return frame;
+  }
+
+  /**
+   * Diagnostyka: dlaczego dźwięk do uderzenia nie został wybrany w widmie tej ramki — ocena na pełnych pikach (bez
+   * odejmowania): `sel:f0` brak tonu podstawowego, `sel:present` za mało pierwszych alikwotów, `sel:snr` za słaby,
+   * `sel:inne` — przegrał w wyborze (odejmowanie, strażnik harmonicznych, próg względem pierwszego, budżet).
+   */
+  private explainMissing(detected: Detected[], snrNeeded: number): void {
+    for (const m of this.strikes) {
+      if (m < this.minMidi || m > this.maxMidi || detected.some((d) => d.model.midi === m)) continue;
+      for (const s of this.specs) s.resetResidual();
+      const model = this.models[m - this.minMidi];
+      const raw = this.evaluate(model, true, this.mA, this.mB);
+      let why = 'sel:inne';
+      if (raw <= 0) {
+        const spec = this.specs[m < this.lowSplit ? 1 : 0];
+        const mm = this.match(model, spec, this.mC);
+        why = mm.n === 0 ? 'sel:pasmo' : mm.amps[1] <= 0 ? 'sel:f0' : mm.present < this.T.lowPresent ? 'sel:present' : 'sel:zero';
+      } else if (this.mA.resSnr < snrNeeded * this.T.resSnrExp) why = 'sel:snr';
+      this.rejected.push({ midi: m, why });
+    }
   }
 
   private track(time: number, detected: Detected[], events: DetectorEvent[]): void {

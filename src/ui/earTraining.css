@@ -666,6 +666,40 @@
   padding: 0.4rem 0.45rem;
 }
 
+.et-summary-misses {
+  width: 100%;
+  max-width: 36rem;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  overflow: auto;
+  text-align: left;
+}
+
+.et-summary-miss {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.5rem;
+  padding: 0.2rem 0.45rem;
+  border: var(--bw) dashed var(--ink-3);
+  border-radius: var(--r);
+  background: var(--paper-lo);
+  color: var(--ink-2);
+  font-size: 0.72rem;
+  line-height: 1.25;
+}
+
+.et-summary-miss b {
+  color: var(--ink);
+  font-family: var(--f-pixel);
+  font-size: 0.86rem;
+  font-weight: 400;
+}
+
 .et-summary-actions {
   min-width: 0;
   display: flex;

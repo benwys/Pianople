@@ -219,22 +219,66 @@ Trafienia w ćwiczeniu według oktaw (czyste nagranie, przed D17): A0–B0 0/13,
 C4–B4 85 %, C5–B5 88 %, C6–B6 83 %, C7–C8 77 %. Wolna gra (czyste, recall): oktawa uderzona razem z niższą nutą 16,8 %
 (1933 nut), powtórka brzmiącej nuty 23,4 % (3853), alikwot brzmiącej 35,5 %, reszta 35,3 %.
 
+### Bas, silnik ćwiczeń i stały ton tła (28.10.2026)
+
+Porównania stałym narzędziem A/B na zbiorze walidacyjnym (`scripts/eval/ab.sh wynik.jsonl`, raport
+`node tests/eval/abReport.ts a.jsonl b.jsonl`; ok. 30 s na przebieg): 24 fragmenty, 12 198 nut, 1211 nut-widm, 815
+niezagranych powtórzeń, warunki czyste / szum 20 dB / telefon + pogłos + szum 20 dB, jitter grającego 50 ms. Raport podaje
+J, jego składniki, test McNemara, przedział ufności i trafienia według oktaw.
+
+Diagnoza basu (C1–H2, `DIAG=3`): 75–90 % chybionych nut basu nie było w ogóle wybranych w widmie, a powód to brak tonu
+podstawowego (`sel:f0` w `explainMissing`) — przez filtr telefonu prawie zawsze.
+
+| Zmiana | Efekt (J; trafienia na czas) |
+| --- | --- |
+| szereg alikwotów basu bez tonu podstawowego (`bassSeries`: ≥ 3 z alikwotów 2.–10., w tym nieparzysty 5. albo 7.; słabe piki w oknach 12 pierwszych alikwotów; alikwot liczy się, gdy nie tłumaczy go wybrany ani brzmiący dźwięk) | J +161; telefon + pogłos: C1 65 → 97, C2 646 → 737 |
+| zakres od A0 (`minMidi` 21, bez obniżania `fMin`) | J +24 (z `fMin` 24 Hz: J −68 — szum podstawy widma) |
+| szereg dla dźwięków z nut do A3 (`bassBelow` 57), 12 słabych alikwotów | J +77 |
+| 2. i 3. alikwot wystarczają do D♯3 (`bassRelaxed` 52) — C3 z akordu C3+E4 na FP-10 przez iPhone'a | J +37; telefon +8 zaliczeń, −7 błędów |
+| razem bas | J 20 162 → 20 461; telefon + pogłos: C1 65 → 98, C2 646 → 737, C3 1885 → 1960; nagrania z telefonu bez zmian |
+| odrzucone: wzrost basu z mediany alikwotów 2.–8. | J −46…−103 (więcej „za wcześnie”) |
+| gra swobodna: dźwięk na alikwocie k ≤ 6 wybranego z dowodem wzmocnienia (`freeShared` 0,2 zamiast 0,42) | F1 39,7 → 40,1 % (czyste), 23,5 → 23,8 % (szum 20 dB) |
+| silnik ćwiczeń: echo tej samej nuty i alikwot świeżo trafionej nie zaliczają przyszłej nuty, późna nuta poza oknem to pominięcie (nie błąd + pominięcie) | J +1476: za wcześnie −524 / −474 / −421, widma −44 / −41 / −54, powtórzenia −48 / −34 / −35, na czas +33 / −104 / −127; telefon +6 zaliczeń, −8 błędów |
+| zmierzone, bez zmiany: `weakSnr` 0,5 | J +103, ale zaliczone widma +97 — decyzja produktowa (pochwała za niezagrane) |
+
+Zbiór testowy (10 fragmentów, 4256 nut, złote liczby zapisane 28.10, `tests/eval/golden.json`): w każdym z 8 warunków
+trafienia na czas +9…+70 (czyste 3205 → 3275), zaliczone przed uderzeniem −120…−215 (czyste 470 → 255), zaliczone widma
+−3…−16, błędy ±2; wolna gra F1 53,7 → 54,0 % (czyste), 34,0 → 34,3 % (szum 20 dB); nagrania z telefonu +6 zaliczeń,
+−8 błędów. Nowy wariant „brum i wentylator”: 3216 trafień na czas (75,6 %).
+
+Stały ton tła (wariant „brum i wentylator”: harmoniczne 50 Hz od 100 do 400 Hz i ton 370 Hz, 20 dB pod sygnałem): J 7119 →
+6742 na czystym nagraniu, strata prawie wyłącznie w basie (+247 nut „brak w widmie”) — linie brumu podnoszą próg szumu
+w paśmie, w którym leżą alikwoty basu. Ton tła nie włącza się jako dźwięk (minimum mocy wchłania go od pierwszej ramki).
+Podłoga z płaskiej dolnej obwiedni i pomijanie alikwotów na tonie tła w `noteRise` nie dały nic (±10 trafień) —
+wycofane; następna próba: odejmowanie widma tonu tła przed szukaniem pików.
+
 ## Nagranie z telefonu
 
 Prawdziwy telefon przy prawdziwym pianinie zachowuje się inaczej niż symulacja, więc aplikacja nagrywa materiał do
-diagnozy: **Ustawienia → Mikrofon → Diagnostyka → Nagrywaj**, potem zwykła lekcja albo utwór i kropka REC w rogu →
-„Zakończ” → „Wyślij” (albo „Zapisz plik”). Do 2 minut.
+diagnozy automatycznie: domyślnie każde ćwiczenie z prawdziwym mikrofonem (lekcja, utwór, quiz, ćwiczenie słuchu)
+nagrywa się samo i po zakończeniu trafia na serwer autora aplikacji. Przełącznik **„Wysyłaj nagrania ćwiczeń do
+diagnostyki”** jest w onboardingu i w Ustawieniach → Mikrofon (domyślnie włączony); wyłączenie zatrzymuje też
+czekającą wysyłkę. Plik dzieli się co 300 s. Wysyłane są sesje z co najmniej jednym zdarzeniem `on` albo z sygnałem
+powyżej ok. −60 dBFS przez ≥ 1 s — czysta cisza jest pomijana, ale przypadek „detektor nic nie usłyszał, a mikrofon
+zbierał dźwięk” już nie. Nieudana wysyłka zostawia jedno nagranie w pamięci i jest ponawiana przy następnym ćwiczeniu
+albo po powrocie sieci; przy `navigator.onLine === false` automat nie wysyła.
+
+Ręcznie nadal można nagrać do 2 minut: **Ustawienia → Mikrofon → Diagnostyka → Nagrywaj**, potem zwykła lekcja albo
+utwór i kropka REC w rogu → „Zakończ” → „Wyślij” (albo „Zapisz plik”).
 
 Plik (`src/audio/diag.ts`) to WAV PCM 16 bit mono z blokiem RIFF `pnpl` (JSON): ustawienia detektora, każda zmiana
 podpowiedzi z nut z numerem próbki, zegar workera, zdarzenia detektora, poziom co 50 ms, a z wątku głównego — ćwiczenia
 (nuty, tryb, tempo), ocena każdego dźwięku, kliknięcia metronomu i dźwięki syntezatora, stan mikrofonu, kontekstu audio
-i strony (dziennik pomaga przy zanikach mikrofonu). Na czas nagrania worker tworzy świeży detektor i podaje mu próbki
-zaokrąglone do 16 bitów, więc odtworzenie offline daje dokładnie te same zdarzenia (`tests/diag.test.ts`).
+i strony, model urządzenia (`userAgent`) i nazwa mikrofonu (dziennik pomaga przy zanikach mikrofonu). Na czas nagrania
+worker tworzy świeży detektor i podaje mu próbki zaokrąglone do 16 bitów, więc odtworzenie offline daje dokładnie te
+same zdarzenia (`tests/diag.test.ts`).
 
-„Wyślij” robi `POST diag/upload` na serwer aplikacji. Na Raspberry Pi odbiera go `scripts/diag-server.py`
-(127.0.0.1:8787, instalacja i start z crona: `scripts/deploy-diag.sh`; ścieżkę `/diag` w Tailscale Serve trzeba raz dodać
-przez `sudo tailscale serve --bg --set-path /diag http://127.0.0.1:8787`). `scripts/fetch-diag.sh` pobiera nowe
-nagrania do `~/data/pianople-diag`. Lokalnie `npm run dev` i `npm run preview` przekazują `/diag` do tego samego serwera.
+„Wyślij” (automatycznie albo z okna diagnostyki) robi `POST diag/upload` na serwer aplikacji. Na Raspberry Pi odbiera go
+`scripts/diag-server.py` (127.0.0.1:8787, instalacja i start z crona: `scripts/deploy-diag.sh`; ścieżkę `/diag` w Tailscale
+Serve trzeba raz dodać przez `sudo tailscale serve --bg --set-path /diag http://127.0.0.1:8787`). Serwer sprawdza
+nagłówek RIFF/WAVE i blok `pnpl`, ma timeout gniazda 30 s i przycina katalog do 3 GB, usuwając najstarsze nagrania.
+`scripts/fetch-diag.sh` pobiera nowe nagrania do `~/data/pianople-diag`. Lokalnie `npm run dev` i `npm run preview`
+przekazują `/diag` do tego samego serwera.
 
 Odtworzenie i raport:
 

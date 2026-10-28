@@ -426,7 +426,7 @@ const CORE_STAGES: StageDef[] = [
         plan: 'refren prawą ręką w pozycji G → bas G–D lewą → takty 1–8 razem → całość.',
         title: 'Dzwonki sań',
         kind: 'piece',
-        intro: 'Utwór końcowy: refren „Jingle Bells”. Prawa ręka zostaje w pozycji G, lewa gra bas G–D z jedną wycieczką do C.',
+        intro: 'Utwór końcowy: refren „Jingle Bells”. Prawa ręka zostaje w pozycji G, lewa gra bas G–D z wycieczką do C w obu powtórzeniach refrenu.',
         song: 'jingle-bells',
         hands: 'both',
         labels: true,

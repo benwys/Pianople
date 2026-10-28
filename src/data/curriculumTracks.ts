@@ -98,12 +98,12 @@ export const INTERMEDIATE_STAGES: StageDef[] = [
       },
       {
         id: 's13-5',
-        title: 'Druga część: g-moll',
+        title: 'Druga część: g-moll i powrót tematu',
         kind: 'exercise',
         intro:
-          'Druga część zaczyna się od Es: przez chwilę muzyka idzie do g-moll (Fis w trzecim takcie), a potem przez akord C7 wraca do F-dur. Pilnuj znaków przygodnych — Es, Fis i znowu E.',
+          'Druga część (takty 17–32) zaczyna się od Es: w takcie 19 muzyka idzie do g-moll (Fis), a potem przez akord C7 wraca do F-dur. Od taktu 25 wraca temat z początku. Pilnuj znaków przygodnych — Es, Fis i znowu E.',
         tips: ['Znak przygodny działa tylko do końca taktu.', 'Ostatnie osiem taktów utworu to powrót tematu, który już znasz.'],
-        song: excerpt('ex-s13-5', 'Menuet F-dur — druga część', KV2, 17, 24),
+        song: excerpt('ex-s13-5', 'Menuet F-dur — takty 17–32', KV2, 17, 32),
         hands: 'both',
         mode: 'tempo',
         tempo: 0.75,
@@ -112,7 +112,7 @@ export const INTERMEDIATE_STAGES: StageDef[] = [
       },
       {
         id: 's13-final',
-        plan: 'takty 1–8 razem w 75% tempa → druga część (17–24) → całość z powtórzeniem pierwszej części → tempo 100%.',
+        plan: 'takty 1–8 razem w 75% tempa → druga część (17–32) → całość z powtórzeniem pierwszej części → tempo 100%.',
         title: 'Menuet F-dur',
         kind: 'piece',
         intro:
@@ -183,8 +183,8 @@ export const INTERMEDIATE_STAGES: StageDef[] = [
         title: 'Druga część obiema rękami',
         kind: 'exercise',
         intro:
-          'Druga część zaczyna się w B-dur, w czwartym takcie dochodzi do F-dur (E bez bemola), wraca do B-dur, a od dziewiątego taktu zmierza do g-moll. W trzynastym takcie prawa ręka gra gamę g-moll melodyczną — w górę z E i Fis.',
-        tips: ['W taktach 9–11 każdy takt zaczyna się od G4 — kciuk wraca na to samo miejsce.', 'Ostatni takt to G, tonika, na której kończy się cały menuet.'],
+          'Druga część (takty 33–48) zaczyna się w B-dur, w takcie 36 dochodzi do F-dur (E bez bemola), wraca do B-dur, a od taktu 41 zmierza do g-moll. W takcie 45 prawa ręka gra gamę g-moll melodyczną — w górę z E i Fis.',
+        tips: ['W taktach 41–43 każdy takt zaczyna się od G4 — kciuk wraca na to samo miejsce.', 'Ostatni takt to G, tonika, na której kończy się cały menuet.'],
         song: excerpt('ex-s14-5', 'Menuet g-moll — druga część', GMOLL, 33, 48),
         hands: 'both',
         mode: 'tempo',
@@ -337,7 +337,7 @@ export const INTERMEDIATE_STAGES: StageDef[] = [
         title: 'Melodia w lewej ręce',
         kind: 'exercise',
         intro:
-          'W środkowej części ósemki przechodzą do lewej ręki, a prawa gra na przemian figury i długie dwudźwięki C–E. W piątym takcie prawa ręka gra dwa głosy: górny trzyma G i Fis, dolny gra ósemki Es–D–C.',
+          'W środkowej części ósemki przechodzą do lewej ręki, a prawa gra na przemian figury i długie dwudźwięki C–E. W takcie 21 prawa ręka gra dwa głosy: górny trzyma G i Fis, dolny gra ósemki Es–D–C.',
         tips: ['G–H–C–D w lewej ręce graj palcami 5-3-2-1.', 'Es to znak przygodny — po nim muzyka wraca do C-dur.'],
         song: excerpt('ex-s16-4', 'Szczerość — melodia w lewej ręce', CANDEUR, 17, 24),
         hands: 'both',
@@ -395,7 +395,7 @@ export const INTERMEDIATE_STAGES: StageDef[] = [
         title: 'Drugi temat w G-dur',
         kind: 'exercise',
         intro:
-          'Drugi temat jest w G-dur. Lewa ręka gra łamany akord Fis–D–A–D, a prawa skacze o oktawę A4–A5 i biegnie gamą do H5. W trzecim i czwartym takcie melodia sięga C6 i D6 — najwyższych dźwięków utworu.',
+          'Drugi temat jest w G-dur. Lewa ręka gra łamany akord Fis–D–A–D, a prawa skacze o oktawę A4–A5 i biegnie gamą do H5. W taktach 11–12 melodia sięga C6 i D6 — najwyższych dźwięków utworu.',
         tips: ['Łamany akord w lewej ręce: palce 5-1-3-1.', 'Oktawę A4–A5 obejmij kciukiem i piątym palcem.'],
         song: excerpt('ex-s17-3', 'Sonatina — drugi temat', SONATINA, 9, 15),
         hands: 'both',
@@ -409,7 +409,7 @@ export const INTERMEDIATE_STAGES: StageDef[] = [
         title: 'Przetworzenie w c-moll',
         kind: 'exercise',
         intro:
-          'Przetworzenie zaczyna się od tematu na akordzie G7, ale w drugim takcie pojawia się Es — muzyka idzie w stronę c-moll. W piątym i szóstym takcie prawa ręka gra łamane oktawy G5–G4, a lewa schodzi F–D, Es–C i za każdym razem wraca do G3.',
+          'Przetworzenie zaczyna się od tematu na akordzie G7, ale w takcie 32 pojawia się Es — muzyka idzie w stronę c-moll. W taktach 35–36 prawa ręka gra łamane oktawy G5–G4, a lewa schodzi F–D, Es–C i za każdym razem wraca do G3.',
         tips: ['Łamane oktawy graj z luźnym nadgarstkiem: kciuk na G4, piąty palec na G5.', 'Fragment kończy się na G — dominancie, po której wraca temat w C-dur.'],
         song: excerpt('ex-s17-4', 'Sonatina — przetworzenie', SONATINA, 31, 38),
         hands: 'both',
@@ -481,7 +481,7 @@ export const INTERMEDIATE_STAGES: StageDef[] = [
         title: 'Figura w lewej ręce',
         kind: 'exercise',
         intro:
-          'W środkowej części figura przechodzi do lewej ręki: Gis–A–H–A–Gis, a prawa gra nad nią spokojną melodię ćwierćnutami z kropką. W piątym takcie pojawia się Cis.',
+          'W środkowej części figura przechodzi do lewej ręki: Gis–A–H–A–Gis, a prawa gra nad nią spokojną melodię ćwierćnutami z kropką. W takcie 23 pojawia się Cis.',
         tips: ['Gis–A–H–A w lewej ręce graj palcami 3-2-1-2.', 'Prawą rękę gra aplikacja — skup się na równych szesnastkach w basie.'],
         song: excerpt('ex-s18-4', 'Arabeska — figura w lewej ręce', ARABESKA, 19, 26),
         hands: 'L',
@@ -535,7 +535,7 @@ export const CHOPIN_STAGES: StageDef[] = [
         title: 'Prawa ręka: takty 1–8',
         kind: 'exercise',
         intro:
-          'Preludium zaczyna się od przedtaktu E4. Każda fraza ma ten sam rytm mazurka: ósemka z kropką, szesnastka i dwie ćwierćnuty. Melodia leży w górnym głosie akordów — niech będzie najwyraźniejsza.',
+          'Preludium zaczyna się od przedtaktu E4. Każda fraza zaczyna się tym samym rytmem mazurka: ósemka z kropką, szesnastka i dwie ćwierćnuty. Melodia leży w górnym głosie akordów — niech będzie najwyraźniejsza.',
         tips: ['Ósemkę z kropką i szesnastkę graj blisko siebie, z naciskiem na pierwszą.', 'Przedtakt E4 graj spokojnie — to wejście, nie akcent.'],
         song: excerpt('ex-s19-2', 'Preludium A-dur — prawa ręka', PREL_A, 1, 8),
         hands: 'R',
@@ -573,7 +573,7 @@ export const CHOPIN_STAGES: StageDef[] = [
         title: 'Kulminacja i zakończenie',
         kind: 'exercise',
         intro:
-          'Druga połowa preludium. W czwartym takcie fragmentu zabrzmi najmocniejszy akord utworu: Fis7 w lewej ręce i Ais–Cis–E w prawej. Potem harmonia schodzi przez h-moll i E7 do A-dur.',
+          'Druga połowa preludium. W takcie 12 zabrzmi najmocniejszy akord utworu: Fis7 w lewej ręce i Ais–Cis–E w prawej. Potem harmonia schodzi przez h-moll i E7 do A-dur.',
         tips: ['Duży akord przygotuj wcześniej — palce ustaw podczas poprzedniej ćwierćnuty.', 'Ostatni akord A-dur trzymaj przez pełną półnutę.'],
         song: excerpt('ex-s19-5', 'Preludium A-dur — takty 9–16', PREL_A, 9, 16),
         hands: 'both',
@@ -655,7 +655,7 @@ export const CHOPIN_STAGES: StageDef[] = [
         title: 'Kulminacja i koniec',
         kind: 'exercise',
         intro:
-          'Druga połowa zaczyna się jak pierwsza, ale w taktach 4–6 fragmentu melodia nagle przyspiesza i wznosi się aż do C6 — to kulminacja preludium. Potem muzyka cichnie, a akordy H-dur i e-moll zamykają utwór.',
+          'Druga połowa zaczyna się jak pierwsza, ale w taktach 16–18 melodia nagle przyspiesza i wznosi się aż do C6 — to kulminacja preludium. Potem muzyka cichnie, a akordy H-dur i e-moll zamykają utwór.',
         tips: ['W kulminacji nie przyspieszaj lewej ręki — ósemki zostają równe.', 'W ostatnich dwóch taktach lewa ręka schodzi do oktaw H1 i E1 — najniższych dźwięków utworu.'],
         song: excerpt('ex-s20-5', 'Preludium e-moll — takty 13–25', PREL_E, 13, 25),
         hands: 'both',
@@ -738,7 +738,7 @@ export const CHOPIN_STAGES: StageDef[] = [
         kind: 'exercise',
         intro:
           'W drugiej frazie (w nutach piano) bas schodzi chromatycznie oktawami: C–H–B–A–As–G. Prawa ręka gra nad nim akordy z ósemką z kropką na trzecią miarę.',
-        tips: ['Takty 9–12 powtarzają tę frazę jeszcze ciszej, pianissimo.', 'Każdą oktawę basu połącz z akordem prawej ręki — uderzają razem.'],
+        tips: ['Później utwór powtarza tę frazę jeszcze ciszej, pianissimo.', 'Każdą oktawę basu połącz z akordem prawej ręki — uderzają razem.'],
         song: excerpt('ex-s21-5', 'Preludium c-moll — takty 5–8', PREL_C, 5, 8),
         hands: 'both',
         mode: 'tempo',
@@ -959,7 +959,7 @@ export const SCHUMANN_STAGES: StageDef[] = [
     n: 24,
     title: 'Marsz i rytm',
     subtitle: 'Schumann: Marsz żołnierski op. 68 nr 2',
-    goal: 'Marsz w G-dur z rytmem punktowanym, krótkimi dwudźwiękami i środkiem, w którym obie ręce grają unisono. Nauczysz się grać krótko i równo, nie gubiąc pulsu 2/4.',
+    goal: 'Marsz w G-dur z rytmem punktowanym, krótkimi dwudźwiękami i środkiem, w którym obie ręce grają w oktawach. Nauczysz się grać krótko i równo, nie gubiąc pulsu 2/4.',
     color: '#c9d3a0',
     lessons: [
       warmupLesson(
@@ -999,7 +999,7 @@ export const SCHUMANN_STAGES: StageDef[] = [
         kind: 'exercise',
         intro:
           'Środkowa część (takty 17–24) zaczyna się na D, dominancie G-dur: obie ręce w odstępie oktawy grają D–E–Fis i E–D. Potem wracają krótkie dwudźwięki prawej ręki, a lewa odpowiada pojedynczymi dźwiękami i dwudźwiękami z D.',
-        tips: ['W taktach 17–18 zagraj linię D–E–Fis–E–D legato.', 'W unisonie obie ręce muszą uderzać dokładnie razem.'],
+        tips: ['W taktach 17–18 zagraj linię D–E–Fis–E–D legato.', 'W oktawach obie ręce muszą uderzać dokładnie razem.'],
         song: excerpt('ex-s24-4', 'Marsz żołnierski — takty 17–24', MARSZ, 17, 24),
         hands: 'both',
         mode: 'tempo',
@@ -1027,7 +1027,7 @@ export const SCHUMANN_STAGES: StageDef[] = [
         title: 'Marsz żołnierski',
         kind: 'piece',
         intro:
-          'Utwór końcowy etapu: cały Marsz żołnierski op. 68 nr 2 — 48 taktów w metrum 2/4, z rozpisanymi powtórzeniami. Temat z początku wraca kilka razy, a środkowa część zaczyna się od unisona obu rąk D–E–Fis–E–D.',
+          'Utwór końcowy etapu: cały Marsz żołnierski op. 68 nr 2 — 48 taktów w metrum 2/4, z rozpisanymi powtórzeniami. Temat z początku wraca kilka razy, a środkowa część zaczyna się od oktaw obu rąk D–E–Fis–E–D.',
         tips: ['Punktowany rytm graj jednakowo w obu powtórzeniach.', 'W środkowej części nie zwalniaj — puls zostaje ten sam.'],
         song: 'schumann-68-02',
         hands: 'both',
@@ -1176,7 +1176,7 @@ export const SCHUMANN_STAGES: StageDef[] = [
         title: 'Powrót tematu: takty 13–20',
         kind: 'exercise',
         intro:
-          'Takt 13 powtarza motyw z taktu 7, a w takcie 14 lewa ręka schodzi do niskiego B2 i C3, a prawa kończy frazę akordem F-dur. Takty 15–20 powtarzają środek razem z tym zakończeniem; ostatni takt zamyka utwór na F.',
+          'Takt 13 powtarza motyw z pierwszej części utworu, a w takcie 14 lewa ręka schodzi do niskiego B2 i C3, a prawa kończy frazę akordem F-dur. Takty 15–20 powtarzają środek razem z tym zakończeniem; ostatni takt zamyka utwór na F.',
         tips: ['W taktach 14 i 20 bas schodzi do B2 i C3 — przygotuj skok.', 'Kończ frazę spokojnie, bez zwalniania tempa.'],
         song: excerpt('ex-s26-5', 'Wesoły rolnik — takty 13–20', ROLNIK, 13, 20),
         hands: 'both',

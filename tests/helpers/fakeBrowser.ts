@@ -1,6 +1,6 @@
 /**
- * Atrapy przeglądarki dla testów `AudioEngine` w Node: kontekst audio, węzły, worklet, worker, ścieżka mikrofonu,
- * `getUserMedia` z odpowiedzią na żądanie testu. Tylko to, czego używa src/audio/AudioEngine.ts i Synth.ts.
+ * Atrapy przeglądarki dla testów `AudioEngine` i `InputHub` w Node: kontekst audio, węzły, worklet, worker, ścieżka
+ * mikrofonu, `getUserMedia` z odpowiedzią na żądanie testu, `document` ze zdarzeniami i opcjonalna lista MIDI.
  */
 
 type Fn = (...a: unknown[]) => unknown;
@@ -111,6 +111,51 @@ export class FakeWorkletNode {
   }
 }
 
+/** Minimalny `document`: mutowalna widoczność i rejestr nasłuchów (bez DOM). */
+export class FakeDocument {
+  visibilityState: 'visible' | 'hidden' = 'visible';
+  readonly documentElement = { classList: { add: () => undefined }, dataset: {} as Record<string, string> };
+  private readonly listeners = new Map<string, Fn[]>();
+  addEventListener(type: string, f: Fn): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), f]);
+  }
+  removeEventListener(type: string, f: Fn): void {
+    this.listeners.set(type, (this.listeners.get(type) ?? []).filter((g) => g !== f));
+  }
+  listenerCount(type: string): number {
+    return this.listeners.get(type)?.length ?? 0;
+  }
+  fire(type: string, event: unknown = { type }): void {
+    for (const f of [...(this.listeners.get(type) ?? [])]) f(event);
+  }
+}
+
+/** Wejście MIDI z możliwością wysłania wiadomości (atrapa Web MIDI). */
+export class FakeMidiInput {
+  onmidimessage: ((e: { data: Uint8Array; timeStamp: number }) => void) | null = null;
+  constructor(
+    readonly id: string,
+    readonly name: string,
+  ) {}
+  emit(data: number[] | Uint8Array, timeStamp = performance.now()): void {
+    this.onmidimessage?.({ data: new Uint8Array(data), timeStamp });
+  }
+}
+
+/** Lista urządzeń MIDI — `connect`/`disconnect` wołają `onstatechange` jak przeglądarka. */
+export class FakeMidiAccess {
+  readonly inputs = new Map<string, FakeMidiInput>();
+  onstatechange: (() => void) | null = null;
+  connect(input: FakeMidiInput): void {
+    this.inputs.set(input.id, input);
+    this.onstatechange?.();
+  }
+  disconnect(id: string): void {
+    this.inputs.delete(id);
+    this.onstatechange?.();
+  }
+}
+
 export interface FakeEnv {
   ctxs: FakeAudioContext[];
   gum: Deferred<FakeStream>[];
@@ -119,7 +164,15 @@ export interface FakeEnv {
   worklet: boolean;
   /** Callback watchdoga (`setInterval`) i nasłuchy `window`. */
   intervals: Fn[];
+  /** Id przekazane do `clearInterval` (np. żeby sprawdzić, czy watchdog został zatrzymany). */
+  clearedIntervals: number[];
   listeners: Map<string, Fn[]>;
+  doc: FakeDocument;
+  /** Lista MIDI — tylko gdy `installFakeBrowser({ midi: true })`. */
+  midi?: FakeMidiAccess;
+  setVisibility(state: 'visible' | 'hidden'): void;
+  /** Zdarzenie dla `document` i `window` (nasłuchy z `addEventListener`). */
+  fire(type: string, event?: unknown): void;
   now: number;
 }
 
@@ -139,6 +192,8 @@ export class FakeAudioContext {
     this.audioWorklet = env.worklet ? { addModule: () => env.addModule() } : undefined;
   }
   resume() {
+    // przeglądarka odrzuca wznowienie zamkniętego kontekstu — bez tego `recover` uznałby go za zdrowy
+    if (this.state === 'closed') return Promise.reject(new Error('Cannot resume a closed AudioContext'));
     this.state = 'running';
     return Promise.resolve();
   }
@@ -167,14 +222,26 @@ export class FakeAudioContext {
 }
 
 /** Instaluje atrapy jako globalne obiekty; zwraca stan do sterowania w teście. */
-export function installFakeBrowser(opts: { worklet?: boolean } = {}): FakeEnv {
+export function installFakeBrowser(opts: { worklet?: boolean; midi?: boolean } = {}): FakeEnv {
+  const doc = new FakeDocument();
+  const midi = opts.midi ? new FakeMidiAccess() : undefined;
   const env: FakeEnv = {
     ctxs: [],
     gum: [],
     addModule: () => Promise.resolve(),
     worklet: opts.worklet ?? true,
     intervals: [],
+    clearedIntervals: [],
     listeners: new Map(),
+    doc,
+    midi,
+    setVisibility(state) {
+      doc.visibilityState = state;
+    },
+    fire(type, event = { type }) {
+      doc.fire(type, event);
+      for (const f of [...(env.listeners.get(type) ?? [])]) f(event);
+    },
     now: 1000,
   };
   FakeAudioContext.env = env;
@@ -188,11 +255,14 @@ export function installFakeBrowser(opts: { worklet?: boolean } = {}): FakeEnv {
     addEventListener: on,
     removeEventListener: off,
     setInterval: (f: Fn) => env.intervals.push(f),
-    clearInterval: () => undefined,
+    clearInterval: (id: number) => {
+      env.clearedIntervals.push(id);
+      if (id > 0) env.intervals[id - 1] = () => undefined;
+    },
   };
   const define = (k: string, v: unknown) => Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
   define('window', win);
-  define('document', { visibilityState: 'visible', addEventListener: () => undefined });
+  define('document', doc);
   define('navigator', {
     userAgent: 'atrapa',
     mediaDevices: {
@@ -203,6 +273,7 @@ export function installFakeBrowser(opts: { worklet?: boolean } = {}): FakeEnv {
       },
       addEventListener: () => undefined,
     },
+    ...(midi ? { requestMIDIAccess: () => Promise.resolve(midi) } : {}),
   });
   define('Worker', FakeWorker);
   define('AudioWorkletNode', FakeWorkletNode);

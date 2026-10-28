@@ -12,7 +12,8 @@
   --paper-dk: #d6c7a6;
   --ink: #2b1d14;
   --ink-2: #5b4535;
-  --ink-3: #8c7660;
+  /* 5,42:1 na papierze i 6,07:1 na papierze hi — tekst informacyjny czytelny (1.4.3) */
+  --ink-3: #6e5946;
   --pine: #f5c02f;
   --pine-dk: #d4970f;
   --pine-lt: #fbe29b;
@@ -167,6 +168,36 @@ button:disabled {
 
 a {
   color: var(--sea-dk);
+}
+
+/* pierwszy element w DOM — widoczny dopiero po wejściu klawiaturą (2.4.1) */
+.skip-link {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.skip-link:focus-visible {
+  position: fixed;
+  z-index: 200;
+  left: calc(0.6rem + var(--safe-l));
+  top: calc(0.6rem + var(--safe-t));
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip: auto;
+  padding: 0.5rem 0.9rem;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r);
+  background: var(--paper-hi);
+  color: var(--ink);
+  box-shadow: var(--sh) var(--sh) 0 var(--ink);
+  font-family: var(--f-pixel);
+  font-size: 1rem;
+  white-space: nowrap;
 }
 
 h1,
@@ -490,13 +521,13 @@ svg {
 }
 
 .btn.sea {
-  --b-bg: var(--sea);
+  --b-bg: var(--sea-dk);
   --b-fg: var(--paper-hi);
   --b-hl: rgba(255, 255, 255, 0.25);
 }
 
 .btn.leaf {
-  --b-bg: var(--leaf);
+  --b-bg: var(--leaf-dk);
   --b-fg: var(--paper-hi);
   --b-hl: rgba(255, 255, 255, 0.25);
 }
@@ -971,7 +1002,7 @@ svg {
 }
 
 .switch.on .sw-slot::before {
-  color: var(--paper-hi);
+  color: var(--ink);
 }
 
 /* suwak z radełkiem i przednią krawędzią */
@@ -1174,12 +1205,12 @@ button.chip:active {
 }
 
 .tag.leaf {
-  background: var(--leaf);
+  background: var(--leaf-dk);
   color: var(--paper-hi);
 }
 
 .tag.sea {
-  background: var(--sea);
+  background: var(--sea-dk);
   color: var(--paper-hi);
 }
 
@@ -1286,7 +1317,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .stars .off {
-  color: var(--paper-dk);
+  color: var(--ink-3);
 }
 
 .level {
@@ -2107,6 +2138,7 @@ html.has-vt .screen {
   ::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
     transition-duration: 0.01ms !important;
   }
 
@@ -2316,3 +2348,101 @@ html.has-vt .screen {
   margin: 0;
 }
 .kit-m { width: 2.6rem; }
+
+/* Dotyk: każdy podstawowy cel ma co najmniej 44 px (2.5.5). Szyna dostaje ciaśniejsze odstępy i logo,
+   a przy 340 px wysokości (telefon poziomo) układa się w dwie kolumny — inaczej 6×44 px nie mieści się w pionie. */
+@media (pointer: coarse) {
+  :root {
+    --ctl: max(2.55rem, 44px);
+    --ctl-sm: max(2.1rem, 44px);
+  }
+
+  /* panel ustawień quizu rośnie od większych kontrolek — na dotyku wolno go przewinąć zamiast ucinać */
+  .nq-screen .nq-settings-panel {
+    overflow-y: auto;
+  }
+
+  .rail {
+    gap: 0.2rem;
+    padding-top: calc(0.3rem + var(--safe-t));
+    padding-bottom: calc(0.3rem + var(--safe-b));
+  }
+
+  .rail-logo {
+    min-height: 44px;
+    padding: 0.25rem 0;
+  }
+
+  .rail-nav {
+    gap: 0;
+  }
+
+  .rail-item {
+    min-height: 44px;
+  }
+
+  .switch {
+    min-height: 44px;
+  }
+
+  /* litery quizu mają wysokość wpisaną w noteQuiz.css — podnosimy sam cel, nie ruszając tamtego arkusza */
+  .nq-letter {
+    min-height: 44px;
+  }
+
+  /* kropka zostaje mała, ale przycisk ma pełny cel 44×44 */
+  .pager-dots button {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: transparent;
+    transform: none;
+  }
+
+  .pager-dots button::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0.7rem;
+    height: 0.7rem;
+    border: var(--bw) solid var(--ink);
+    background: var(--paper-hi);
+    transform: translate(-50%, -50%);
+    transition:
+      background-color 0.2s,
+      transform 0.2s var(--spring);
+  }
+
+  .pager-dots button.on {
+    background: transparent;
+    transform: none;
+  }
+
+  .pager-dots button.on::before {
+    background: var(--ink);
+    transform: translate(-50%, -50%) scale(1.2);
+  }
+
+  .pager-scrub {
+    height: 44px;
+  }
+}
+
+@media (pointer: coarse) and (max-height: 360px) {
+  :root {
+    --rail-w: 7.5rem;
+  }
+
+  .rail-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 44px;
+    align-content: start;
+  }
+
+  .rail-item {
+    max-height: none;
+  }
+}

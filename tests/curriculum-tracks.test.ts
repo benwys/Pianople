@@ -3,6 +3,7 @@ import { resolveSongDef, STAGES, TRACKS } from '../src/data/curriculum';
 import { CHOPIN_STAGES, INTERMEDIATE_STAGES, SCHUMANN_STAGES } from '../src/data/curriculumTracks';
 import { excerpt } from '../src/data/lessonKit';
 import { getSongDef } from '../src/data/songs';
+import { barOfBeat, barRange } from '../src/music/bars';
 import { buildSong, parseSong } from '../src/music/song';
 import type { SongDef } from '../src/music/types';
 import { achievementById } from '../src/store/achievements';
@@ -141,6 +142,25 @@ describe('tory nauki', () => {
         if (hands === 'R' || hands === 'both') expect(song.notes.some((n) => n.hand === 'R'), l.id).toBe(true);
         if (hands === 'L' || hands === 'both') expect(song.notes.some((n) => n.hand === 'L'), l.id).toBe(true);
       }
+    }
+  });
+
+  it('zachowuje w fragmentach numerację taktów z całego utworu', () => {
+    const cases: [string, number, number, number][] = [
+      ['preludium-a-dur', 1, 8, 0],
+      ['preludium-a-dur', 9, 16, 8],
+      ['menuet-f-kv2', 17, 32, 16],
+      ['schumann-68-10', 13, 20, 12],
+    ];
+    for (const [id, from, to, offset] of cases) {
+      const def = getSongDef(id)!;
+      const cut = excerpt('ex-offset', 'test', def, from, to);
+      expect(cut.sourceBars).toEqual([from, to]);
+      expect(cut.barOffset).toBe(offset);
+      const song = parseSong(cut).song;
+      const expectedFirst = song.pickup > 0 && from === 1 ? 0 : from;
+      expect(barRange(song), `${id} ${from}–${to}`).toEqual({ first: expectedFirst, last: to });
+      expect(barOfBeat(song, 0), `${id} ${from}–${to}`).toBe(expectedFirst);
     }
   });
 

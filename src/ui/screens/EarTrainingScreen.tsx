@@ -3,6 +3,7 @@ import { audio } from '../../audio/AudioEngine';
 import {
   EXERCISE_TITLES,
   SESSION_LENGTH,
+  acceptOnset,
   bestKey,
   checkNoteAnswer,
   generateQuestion,
@@ -17,14 +18,16 @@ import {
   type Level,
   type QuestionOutcome,
 } from '../../games/earTraining';
-import { earTrainingStore, saveSessionResult } from '../../games/earTrainingStore';
+import { earTrainingStore, saveLastSelection, saveSessionResult } from '../../games/earTrainingStore';
+import { parseLevelParam } from '../../games/levelParam';
 import { input } from '../../input/InputHub';
 import { noteName, type NamingSystem } from '../../music/theory';
-import { goUp } from '../../router';
+import { goUp, useRoute } from '../../router';
 import { recordPractice } from '../../store/progress';
 import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
 import { useAutoDiag } from '../autoDiag';
+import { useWakeLock } from '../hooks';
 import { Icon, type IconName } from '../Icons';
 import { Mascot, Seg, TopBar, type Mood } from '../kit';
 import { MicChip } from '../MicChip';
@@ -40,7 +43,16 @@ interface Session {
   questions: EarQuestion[];
   index: number;
   answers: QuestionOutcome[];
+  /** Odpowiedzi do podsumowania: pytanie, co użytkownik zagrał/wybrał i wynik. */
+  details: QuestionDetail[];
   startedWall: number;
+}
+
+interface QuestionDetail {
+  question: EarQuestion;
+  chosen: string[];
+  correct: boolean;
+  score: number;
 }
 
 interface Feedback {
@@ -59,7 +71,7 @@ const EXERCISES: { id: Exercise; desc: string; meta: string; icon: IconName }[] 
   { id: 'note', desc: 'Najpierw C4, potem dźwięk do powtórzenia. Błąd oktawy niskiego dźwięku z mikrofonu wybaczamy.', meta: '10 pytań · zagraj na klawiaturze', icon: 'listen' },
   { id: 'interval', desc: 'Dwa dźwięki — melodycznie albo harmonicznie. Wskaż nazwę interwału.', meta: '10 pytań · wybierz interwał', icon: 'wave' },
   { id: 'melody', desc: 'Krótka melodia z gamy C-dur. Zagraj ją w tej samej kolejności.', meta: '10 pytań · echo na klawiaturze', icon: 'notes' },
-  { id: 'triad', desc: 'Trójdźwięk w postaci zasadniczej: dur, moll, a na poziomie 3 także zmniejszony i zwiększony.', meta: '10 pytań · wybierz jakość', icon: 'keys' },
+  { id: 'triad', desc: 'Trójdźwięk: dur, moll, a na poziomie 3 także zmniejszony i zwiększony. Poziom 2 gra przewroty.', meta: '10 pytań · wybierz jakość', icon: 'keys' },
 ];
 
 const LEVEL_HINT: Record<Level, string> = { 1: 'łatwy', 2: 'średni', 3: 'trudny' };
@@ -80,7 +92,11 @@ function pointsText(points: number): string {
 function statusText(phase: Phase, q: EarQuestion, attempts: number, played: number): string {
   if (phase === 'playing') return q.exercise === 'melody' ? 'Słuchaj melodii…' : 'Słuchaj…';
   if (q.exercise === 'note') return attempts === 0 ? 'Zagraj dźwięk na klawiaturze.' : `Próba ${Math.min(attempts + 1, q.maxAttempts ?? 3)} z ${q.maxAttempts ?? 3}.`;
-  if (q.exercise === 'melody') return played === 0 ? `Zagraj ${q.expected.length} ${notesWord(q.expected.length)} na klawiaturze.` : `Zagrane: ${played} z ${q.expected.length}.`;
+  if (q.exercise === 'melody') {
+    if (played === 0) return `Zagraj ${q.expected.length} ${notesWord(q.expected.length)} na klawiaturze.`;
+    if (played >= q.expected.length) return 'Zagrane. Sprawdź, cofnij ostatnią nutę albo poczekaj chwilę.';
+    return `Zagrane: ${played} z ${q.expected.length}.`;
+  }
   return 'Wybierz jedną z odpowiedzi.';
 }
 
@@ -89,6 +105,14 @@ function questionTitle(q: EarQuestion): string {
   if (q.exercise === 'melody') return 'Echo melodii';
   if (q.exercise === 'interval') return 'Jaki to interwał?';
   return q.level === 3 ? 'Jaki to trójdźwięk?' : 'Dur czy moll?';
+}
+
+/** Czas ciszy po ostatniej nucie echa, po którym uznajemy sekwencję za skończoną. */
+const ECHO_SETTLE_MS = 900;
+
+function answerText(q: EarQuestion, name: (midi: number) => string): string {
+  if (q.exercise === 'note' || q.exercise === 'melody') return q.expected.map(name).join(' ');
+  return q.answer;
 }
 
 function pinoMood(phase: Phase, feedback: Feedback | null): Mood {
@@ -274,8 +298,10 @@ function EarKeyboard({
 export function EarTrainingScreen() {
   const settings = useStore(settingsStore);
   const progress = useStore(earTrainingStore);
-  const [exercise, setExercise] = useState<Exercise>('note');
-  const [level, setLevel] = useState<Level>(1);
+  const route = useRoute();
+  const routeLevel = parseLevelParam(route[2], 1, 3);
+  const [exercise, setExercise] = useState<Exercise>(() => progress.last?.exercise ?? 'note');
+  const [level, setLevel] = useState<Level>(() => (routeLevel ?? progress.last?.level ?? 1) as Level);
   const [session, setSession] = useState<Session | null>(null);
   const [phase, setPhase] = useState<Phase>('setup');
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -288,6 +314,14 @@ export function EarTrainingScreen() {
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [reveal, setReveal] = useState<number[]>([]);
 
+  // ekran nie może zgasnąć między odsłuchem a odpowiedzią
+  useWakeLock(phase === 'playing' || phase === 'answer' || phase === 'feedback');
+
+  // Zapamiętaj ćwiczenie i poziom — kolejne wejście wraca do ostatniego wyboru.
+  useEffect(() => {
+    saveLastSelection(exercise, level);
+  }, [exercise, level]);
+
   const sessionRef = useRef<Session | null>(null);
   const phaseRef = useRef<Phase>('setup');
   const hintsRef = useRef(0);
@@ -297,6 +331,8 @@ export function EarTrainingScreen() {
   const aliveRef = useRef(true);
   const recordedRef = useRef(false);
   const playTokenRef = useRef(0);
+  const lastOnsetRef = useRef<number | null>(null);
+  const echoTimerRef = useRef(0);
   const answerRef = useRef<(midi: number, source: EarSource) => void>(() => undefined);
 
   const naming = settings.naming;
@@ -315,6 +351,8 @@ export function EarTrainingScreen() {
   const clearTimers = () => {
     for (const id of timersRef.current) window.clearTimeout(id);
     timersRef.current = [];
+    window.clearTimeout(echoTimerRef.current);
+    echoTimerRef.current = 0;
   };
 
   const resetQuestionState = () => {
@@ -330,12 +368,13 @@ export function EarTrainingScreen() {
     setReveal([]);
   };
 
-  const startPlayback = async (q: EarQuestion) => {
+  const startPlayback = async (q: EarQuestion, after: 'answer' | 'feedback' = 'answer') => {
     const token = ++playTokenRef.current;
     clearTimers();
     audio.synth?.stopAll();
     audio.setExpected([]);
     setInlineError(null);
+    lastOnsetRef.current = null;
     setPhaseNow('playing');
     await audio.ensure().catch(() => undefined);
     const s = sessionRef.current;
@@ -357,8 +396,8 @@ export function EarTrainingScreen() {
       if (!aliveRef.current || token !== playTokenRef.current) return;
       const cur = sessionRef.current;
       if (!cur || cur.questions[cur.index] !== q) return;
-      setPhaseNow('answer');
-      if (q.expected.length) audio.setExpected(q.expected, q.expected);
+      setPhaseNow(after);
+      if (after === 'answer' && q.expected.length) audio.setExpected(q.expected, q.expected);
     }, wait * 1000);
     timersRef.current.push(id);
   };
@@ -373,17 +412,28 @@ export function EarTrainingScreen() {
     timersRef.current.push(id);
   };
 
-  const finishQuestion = (outcome: QuestionOutcome, fb: Feedback) => {
+  const finishQuestion = (outcome: QuestionOutcome, fb: Feedback, chosen: string[] = []) => {
     const s = sessionRef.current;
     if (!s || phaseRef.current !== 'answer') return;
     clearTimers();
     audio.setExpected([]);
-    const next = { ...s, answers: [...s.answers, outcome] };
+    const question = s.questions[s.index];
+    const next = {
+      ...s,
+      answers: [...s.answers, outcome],
+      details: [...s.details, { question, chosen, correct: outcome.correct, score: outcome.score }],
+    };
     commitSession(next);
     setPhaseNow('feedback');
     setFeedback(fb);
-    setReveal(s.questions[s.index].reveal);
+    setReveal(question.reveal);
     setInlineError(null);
+  };
+
+  const persistSession = (s: Session) => {
+    const result = summarizeSession(s.answers);
+    const saved = saveSessionResult(s.exercise, s.level, result.accuracy);
+    return { result, saved };
   };
 
   const finishSession = (s: Session) => {
@@ -392,8 +442,7 @@ export function EarTrainingScreen() {
     clearTimers();
     audio.synth?.stopAll();
     audio.setExpected([]);
-    const summaryResult = summarizeSession(s.answers);
-    const saved = saveSessionResult(s.exercise, s.level, summaryResult.accuracy);
+    const { result: summaryResult, saved } = persistSession(s);
     const seconds = Math.round((Date.now() - s.startedWall) / 1000);
     if (seconds >= 10) recordPractice(seconds, 'gra:sluch');
     setSummary({ result: summaryResult, best: saved.record ? saved.percent : saved.previous, record: saved.record });
@@ -405,8 +454,13 @@ export function EarTrainingScreen() {
     playTokenRef.current++;
     audio.synth?.stopAll();
     audio.setExpected([]);
+    void audio.ensure().catch(() => undefined);
+    const cfg = settingsStore.get();
+    if (cfg.micWanted && (audio.loopback || ['off', 'error', 'paused'].includes(audio.micState))) {
+      void audio.startMic({ a4: cfg.a4, sensitivity: cfg.sensitivity, latencyMs: cfg.latencyMs });
+    }
     const questions = Array.from({ length: SESSION_LENGTH }, () => generateQuestion(ex, lvl));
-    const s: Session = { exercise: ex, level: lvl, questions, index: 0, answers: [], startedWall: Date.now() };
+    const s: Session = { exercise: ex, level: lvl, questions, index: 0, answers: [], details: [], startedWall: Date.now() };
     setExercise(ex);
     setLevel(lvl);
     setSummary(null);
@@ -424,6 +478,47 @@ export function EarTrainingScreen() {
     void startPlayback(s.questions[s.index]);
   };
 
+  /** Odsłuch po odpowiedzi: bez podpowiedzi i bez zmiany fazy na „answer”. */
+  const replayFeedback = () => {
+    const s = sessionRef.current;
+    if (!s || phaseRef.current !== 'feedback') return;
+    void startPlayback(s.questions[s.index], 'feedback');
+  };
+
+  const evaluateEcho = (q: EarQuestion) => {
+    if (phaseRef.current !== 'answer') return;
+    const result = scoreEcho(q.expected, playedRef.current);
+    finishQuestion(
+      {
+        score: scoreMelody(result.matched, result.total, hintsRef.current),
+        correct: result.perfect,
+        hints: hintsRef.current,
+        firstTry: result.perfect && hintsRef.current === 0,
+      },
+      {
+        correct: result.perfect,
+        title: result.perfect ? 'Świetnie!' : result.matched === result.total ? 'Dobrze, ale bez dodatkowych nut' : 'Prawie!',
+        detail: result.perfect
+          ? `Bez błędu: ${q.expected.map(name).join(' ')}.`
+          : `Trafiłeś ${result.matched} z ${result.total}. Poprawna melodia: ${q.expected.map(name).join(' ')}.`,
+      },
+      playedRef.current.map(name),
+    );
+  };
+
+  const undoEcho = () => {
+    const s = sessionRef.current;
+    if (!s || phaseRef.current !== 'answer') return;
+    const q = s.questions[s.index];
+    if (q.exercise !== 'melody' || playedRef.current.length === 0) return;
+    window.clearTimeout(echoTimerRef.current);
+    echoTimerRef.current = 0;
+    const seq = playedRef.current.slice(0, -1);
+    playedRef.current = seq;
+    setPlayed(seq);
+    setInlineError(null);
+  };
+
   const giveUpMelody = () => {
     const s = sessionRef.current;
     if (!s || phaseRef.current !== 'answer') return;
@@ -431,12 +526,13 @@ export function EarTrainingScreen() {
     if (q.exercise !== 'melody') return;
     const result = scoreEcho(q.expected, playedRef.current);
     finishQuestion(
-      { score: scoreMelody(result.matched, result.total, hintsRef.current), correct: false, hints: hintsRef.current },
+      { score: scoreMelody(result.matched, result.total, hintsRef.current), correct: false, hints: hintsRef.current, firstTry: false },
       {
         correct: false,
         title: 'Poprawna melodia',
         detail: `${q.expected.map(name).join(' ')}. Trafiłeś ${result.matched} z ${result.total}.`,
       },
+      playedRef.current.map(name),
     );
   };
 
@@ -449,12 +545,13 @@ export function EarTrainingScreen() {
     const correct = label === q.answer;
     const notes = q.reveal.map(name).join(' ');
     finishQuestion(
-      { score: scoreChoice(correct, hintsRef.current), correct, hints: hintsRef.current },
+      { score: scoreChoice(correct, hintsRef.current), correct, hints: hintsRef.current, firstTry: correct && hintsRef.current === 0 },
       {
         correct,
         title: correct ? 'Dobrze!' : 'Niestety',
         detail: q.exercise === 'interval' ? `To ${q.answer} (${notes}).` : `To trójdźwięk ${q.answer} (${notes}).`,
       },
+      [label],
     );
   };
 
@@ -497,42 +594,48 @@ export function EarTrainingScreen() {
       const check = checkNoteAnswer(q.expected[0], midi, { source, exercise: 'note' });
       if (check.correct) {
         finishQuestion(
-          { score: scoreNoteAttempt(nextAttempt, hintsRef.current), correct: true, hints: hintsRef.current },
+          {
+            score: scoreNoteAttempt(nextAttempt, hintsRef.current),
+            correct: true,
+            hints: hintsRef.current,
+            firstTry: nextAttempt === 1 && hintsRef.current === 0,
+          },
           {
             correct: true,
             title: check.octaveForgiven ? 'Dobrze — oktawa wybaczona' : 'Dobrze!',
             detail: `To ${name(q.expected[0])}.`,
           },
+          [name(midi)],
         );
       } else if (nextAttempt < (q.maxAttempts ?? 3)) {
         setInlineError(`Nie ten dźwięk. Próba ${nextAttempt} z ${q.maxAttempts ?? 3} — posłuchaj jeszcze raz.`);
         scheduleReplay(q);
       } else {
         finishQuestion(
-          { score: 0, correct: false, hints: hintsRef.current },
+          { score: 0, correct: false, hints: hintsRef.current, firstTry: false },
           { correct: false, title: 'Niestety', detail: `Szukany dźwięk to ${name(q.expected[0])}.` },
+          [name(midi)],
         );
       }
       return;
     }
 
     if (q.exercise === 'melody') {
-      if (playedRef.current.length >= q.expected.length) return;
+      // Dodatkowe nuty nie kończą od razu sekwencji: ocena czeka na chwilę ciszy (albo „Sprawdź”).
+      if (playedRef.current.length >= q.expected.length + 4) return;
       const seq = [...playedRef.current, midi];
       playedRef.current = seq;
       setPlayed(seq);
+      window.clearTimeout(echoTimerRef.current);
+      echoTimerRef.current = 0;
       if (seq.length < q.expected.length) return;
-      const result = scoreEcho(q.expected, seq);
-      finishQuestion(
-        { score: scoreMelody(result.matched, result.total, hintsRef.current), correct: result.perfect, hints: hintsRef.current },
-        {
-          correct: result.perfect,
-          title: result.perfect ? 'Świetnie!' : 'Prawie!',
-          detail: result.perfect
-            ? `Bez błędu: ${q.expected.map(name).join(' ')}.`
-            : `Trafiłeś ${result.matched} z ${result.total}. Poprawna melodia: ${q.expected.map(name).join(' ')}.`,
-        },
-      );
+      echoTimerRef.current = window.setTimeout(() => {
+        echoTimerRef.current = 0;
+        if (!aliveRef.current || phaseRef.current !== 'answer') return;
+        const cur = sessionRef.current;
+        if (!cur || cur.questions[cur.index] !== q) return;
+        evaluateEcho(q);
+      }, ECHO_SETTLE_MS);
     }
   };
   answerRef.current = onPlayedNote;
@@ -542,6 +645,10 @@ export function EarTrainingScreen() {
     return input.subscribe((ev) => {
       if (ev.type !== 'on') return;
       if (phaseRef.current !== 'answer') return;
+      // akord albo powtórna detekcja mikrofonu nie mogą zjeść kilku prób ani dopisać nut do echa
+      const ms = ev.time * 1000;
+      if (!acceptOnset(lastOnsetRef.current, ms)) return;
+      lastOnsetRef.current = ms;
       answerRef.current(ev.midi, ev.source);
     });
   }, []);
@@ -553,12 +660,19 @@ export function EarTrainingScreen() {
       playTokenRef.current++;
       for (const id of timersRef.current) window.clearTimeout(id);
       timersRef.current = [];
+      window.clearTimeout(echoTimerRef.current);
+      echoTimerRef.current = 0;
       audio.setExpected([]);
       audio.synth?.stopAll();
       const s = sessionRef.current;
       if (s && !recordedRef.current) {
         const seconds = Math.round((Date.now() - s.startedWall) / 1000);
         if (seconds >= 10) recordPractice(seconds, 'gra:sluch');
+        // Wyjście po ostatnim feedbacku (zanim padnie „Zobacz wynik”) nie może zgubić wyniku sesji.
+        if (s.answers.length >= SESSION_LENGTH) {
+          const result = summarizeSession(s.answers);
+          saveSessionResult(s.exercise, s.level, result.accuracy);
+        }
         recordedRef.current = true;
       }
     };
@@ -570,6 +684,7 @@ export function EarTrainingScreen() {
   const kbRange: [number, number] = q?.exercise === 'note' && q.level === 3 ? [55, 79] : [60, 72];
   const showPlay = phase !== 'setup' && phase !== 'summary' && !!q && !!session;
   const fewChoices = (q?.choices.length ?? 0) <= 4;
+  const misses = session?.details.filter((d) => !d.correct).slice(0, 4) ?? [];
 
   return (
     <div className="screen et-screen">
@@ -651,6 +766,7 @@ export function EarTrainingScreen() {
                     początek: {q.start !== undefined ? name(q.start) : '—'}
                   </span>
                 )}
+                {q.exercise === 'triad' && !!q.inversion && <span className="tag">przewrót {q.inversion}</span>}
                 {hints > 0 && <span className="tag pine">podpowiedź ×{hints}</span>}
               </div>
             </header>
@@ -659,9 +775,15 @@ export function EarTrainingScreen() {
               <div className={`et-speaker-wrap ${phase === 'playing' ? 'playing' : ''}`}>
                 <button
                   className="btn primary big et-speaker"
-                  onClick={replay}
-                  disabled={phase !== 'answer'}
-                  aria-label={phase === 'playing' ? 'Trwa odtwarzanie' : 'Odtwórz pytanie — podpowiedź obniża punkty'}
+                  onClick={phase === 'feedback' ? replayFeedback : replay}
+                  disabled={phase !== 'answer' && phase !== 'feedback'}
+                  aria-label={
+                    phase === 'playing'
+                      ? 'Trwa odtwarzanie'
+                      : phase === 'feedback'
+                        ? 'Odsłuchaj poprawną odpowiedź'
+                        : 'Odtwórz pytanie — podpowiedź obniża punkty'
+                  }
                 >
                   <span className="et-waves" aria-hidden="true">
                     <i />
@@ -671,7 +793,7 @@ export function EarTrainingScreen() {
                   <Icon name={phase === 'playing' ? 'volume' : 'play'} />
                 </button>
                 <span className="et-speaker-label label" aria-hidden="true">
-                  {phase === 'playing' ? 'Słuchaj' : 'Odtwórz'}
+                  {phase === 'playing' ? 'Słuchaj' : phase === 'feedback' ? 'Odsłuchaj' : 'Odtwórz'}
                 </span>
               </div>
 
@@ -693,12 +815,24 @@ export function EarTrainingScreen() {
                 <div className="et-actions">
                   {phase === 'feedback' ? (
                     <button className="btn primary" onClick={advance}>
-                      <Icon name="check" /> Dalej
+                      <Icon name="check" /> {session.answers.length >= SESSION_LENGTH ? 'Zobacz wynik' : 'Dalej'}
                     </button>
                   ) : q.exercise === 'melody' && phase === 'answer' ? (
-                    <button className="btn ghost" onClick={giveUpMelody}>
-                      Pokaż odpowiedź
-                    </button>
+                    <>
+                      {played.length > 0 && (
+                        <button className="btn" onClick={undoEcho}>
+                          <Icon name="undo" /> Cofnij ostatnią
+                        </button>
+                      )}
+                      {played.length >= q.expected.length && (
+                        <button className="btn primary" onClick={() => evaluateEcho(q)}>
+                          <Icon name="check" /> Sprawdź
+                        </button>
+                      )}
+                      <button className="btn ghost" onClick={giveUpMelody}>
+                        Pokaż odpowiedź
+                      </button>
+                    </>
                   ) : null}
                 </div>
               </div>
@@ -775,15 +909,28 @@ export function EarTrainingScreen() {
             </div>
             <div className="stat enter" style={{ ['--i' as string]: 1 }}>
               <b>
-                {summary.result.correct}/{summary.result.total}
+                {summary.result.firstTry}/{summary.result.total}
               </b>
-              <span>w pełni poprawne</span>
+              <span>za pierwszym razem</span>
             </div>
             <div className="stat enter" style={{ ['--i' as string]: 2 }}>
               <b>{summary.result.hinted}</b>
               <span>z podpowiedzią</span>
             </div>
           </div>
+
+          {misses.length > 0 && (
+            <div className="et-summary-misses" aria-label="Pytania do powtórki">
+              <span className="label">Do powtórki</span>
+              {misses.map((d, i) => (
+                <div key={i} className="et-summary-miss">
+                  <b>{questionTitle(d.question)}</b>
+                  <span>poprawnie: {answerText(d.question, name)}</span>
+                  {d.chosen.length > 0 && <span>twoja: {d.chosen.join(' ')}</span>}
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="et-summary-actions">
             <button className="btn primary big" onClick={() => startSession(session.exercise, session.level)}>

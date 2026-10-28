@@ -19,6 +19,45 @@ export interface Release {
 /** Wydania od najnowszego. Nowe wpisy dopisuj na początku, razem z podbiciem wersji w package.json. */
 export const RELEASES: Release[] = [
   {
+    version: '0.3.0',
+    date: '2026-10-28',
+    items: [
+      {
+        icon: 'keys',
+        title: 'Bas słychać wyraźniej',
+        text: 'Niskie dźwięki od A0, także przez mikrofon telefonu.',
+        route: '/sciezka',
+      },
+      {
+        icon: 'next',
+        title: 'Czekaj na mnie bez zacięć',
+        text: 'Niesłyszana nuta akordu nie zatrzymuje ćwiczenia, a „Pomiń” jest pod ręką.',
+      },
+      {
+        icon: 'target',
+        title: 'Wynik mówi dlaczego',
+        text: 'Spóźnione, pominięte, ostatni błąd i najsłabsze takty — od razu widać.',
+      },
+      {
+        icon: 'calendar',
+        title: 'Plan na Twój czas',
+        text: 'Plan dnia mieści się w celu minut, a powtórki wracają w porę.',
+        route: '/',
+      },
+      {
+        icon: 'ear',
+        title: 'Gry, które uczą',
+        text: 'Odsłuch poprawnej odpowiedzi i trening błędów.',
+        route: '/trening',
+      },
+      {
+        icon: 'download',
+        title: 'Szybki start',
+        text: 'Aplikacja rusza od razu, a nowa wersja czeka na dotknięcie.',
+      },
+    ],
+  },
+  {
     version: '0.2.0',
     date: '2026-10-22',
     items: [

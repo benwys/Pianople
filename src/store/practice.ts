@@ -1,3 +1,4 @@
+import type { StoreSchema } from './schema';
 import { persistentStore } from './store';
 
 /** Ostatnio wybrany fragment dla danego utworu (numery taktów jak w `src/music/bars.ts`). */
@@ -6,10 +7,18 @@ export interface SavedPractice {
   to: number;
   loop: boolean;
   accel: boolean;
+  /** Tryb „czekaj na mnie” zaliczony — przy następnym wejściu intro proponuje grę w tempie. */
+  learned?: boolean;
 }
 
 export interface PracticeData {
   songs: Record<string, SavedPractice>;
 }
 
-export const practiceStore = persistentStore<PracticeData>('pianople.practice.v1', { songs: {} });
+export const practiceSchema: StoreSchema<PracticeData> = {
+  key: 'pianople.practice.v1',
+  version: 1,
+  initial: { songs: {} },
+};
+
+export const practiceStore = persistentStore(practiceSchema);

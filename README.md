@@ -48,11 +48,14 @@ ssh -t bw@rp4 'sudo tailscale serve --bg ~/pianople/current'
 ```
 
 Na iPhonie: aplikacja Tailscale połączona z tym samym tailnetem → adres w Safari → Udostępnij → „Do ekranu
-początkowego”. Service worker zapisuje cały build przy pierwszym uruchomieniu, więc potem aplikacja startuje także bez
-Tailscale (gdy Pi nie odpowie w 3,5 s, startuje z pamięci); po wdrożeniu wystarczy jedno uruchomienie z połączeniem.
+początkowego”. Service worker zapisuje cały build przy pierwszym uruchomieniu, a potem aplikacja startuje od razu
+z pamięci, także bez Tailscale. Nową wersję pobiera w tle (stara zostaje, dopóki nowa nie jest kompletna) i podmienia przy
+następnym uruchomieniu; otwarta aplikacja poza ćwiczeniem pokazuje „Nowa wersja — dotknij, by odświeżyć”.
 Aplikacja z ekranu początkowego ma osobne dane od Safari — dane przenosi pełna kopia zapasowa na ekranie Statystyki.
 
-Nagrania diagnostyczne (Ustawienia → Mikrofon → Diagnostyka) trafiają na Pi pod `/diag`. Serwer odbioru instaluje
+Nagrania diagnostyczne trafiają na Pi pod `/diag`: każde ćwiczenie z mikrofonem nagrywa się i wysyła samo (przełącznik
+„Wysyłaj nagrania ćwiczeń do diagnostyki” w onboardingu i w Ustawieniach → Mikrofon; nieudaną wysyłkę aplikacja ponawia),
+a ręcznie — Ustawienia → Mikrofon → Diagnostyka. Serwer odbioru (sprawdza blok „pnpl”, trzyma najwyżej 3 GB) instaluje
 i uruchamia z crona `scripts/deploy-diag.sh`, a ścieżkę trzeba raz dodać do Tailscale Serve:
 
 ```bash
@@ -271,9 +274,9 @@ node scripts/ly2pianople.mjs utwor.ly --var upper
   ([docs/ewaluacja.md](docs/ewaluacja.md)); inne telefony i pianina akustyczne trzeba jeszcze sprawdzić — zwłaszcza
   mikrofony z agresywnym przetwarzaniem dźwięku (pomaga nagranie diagnostyczne).
 - Bez nut oczekiwanych (wolna gra) bardzo niskie dźwięki (poniżej A2) mogą być rozpoznawane o oktawę za wysoko,
-  bo mikrofony telefonów tłumią ton podstawowy; w ćwiczeniach ten problem kompensuje podpowiedź z nut. Najniższa
-  oktawa jest słaba także w ćwiczeniach (C1–B1 ok. 36 % trafień na nagraniach MAESTRO), A0–B0 jest poza zakresem
-  detektora — plan w [docs/rozwoj.md](docs/rozwoj.md) (D27).
+  bo mikrofony telefonów tłumią ton podstawowy; w ćwiczeniach nuty z zapisu rozpoznaje się po szeregu alikwotów.
+  Najniższa oktawa jest słaba także w ćwiczeniach (C1–B1 ok. 41 % trafień na nagraniach MAESTRO, przez symulowany
+  telefon z pogłosem i szumem ok. 19 %) — dalsze kroki w [docs/rozwoj.md](docs/rozwoj.md).
 - Postępy, ustawienia i zaimportowane utwory są zapisywane lokalnie w przeglądarce (localStorage); przeniesienie
   na inne urządzenie — przez pełną kopię zapasową na ekranie Statystyki. Safari może usunąć dane strony po 7 dniach
   bez otwierania, chyba że aplikacja jest na ekranie początkowym — stan pamięci trwałej pokazują Ustawienia → Postępy.

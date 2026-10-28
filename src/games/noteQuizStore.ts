@@ -1,6 +1,7 @@
 import type { InputSource } from '../input/InputHub';
 import type { Level } from '../music/types';
-import { bestKey, weightsKey, type ClefSetting, type QuizClef, type QuizMode } from './noteQuiz';
+import type { StoreSchema } from '../store/schema';
+import { bestKey, weightsKey, type AnswerMode, type ClefSetting, type QuizClef, type QuizConfig, type QuizMode } from './noteQuiz';
 import { persistentStore } from '../store/store';
 
 export interface NoteQuizBest {
@@ -16,13 +17,22 @@ export interface NoteQuizState {
   best: Record<string, NoteQuizBest>;
   /** Ostatnie źródło odpowiedzi — domyślnie „Dowolna oktawa” dla mikrofonu. */
   lastSource: InputSource;
+  /** Ostatnie ustawienia rundy — powrót na ekran nie zaczyna od poziomu 1. */
+  lastConfig: QuizConfig;
 }
 
-export const noteQuizStore = persistentStore<NoteQuizState>('pianople.notequiz.v1', {
-  weights: {},
-  best: {},
-  lastSource: 'touch',
-});
+export const noteQuizSchema: StoreSchema<NoteQuizState> = {
+  key: 'pianople.notequiz.v1',
+  version: 1,
+  initial: {
+    weights: {},
+    best: {},
+    lastSource: 'touch',
+    lastConfig: { clef: 'treble', level: 1, mode: 'training', answer: 'instrument' },
+  },
+};
+
+export const noteQuizStore = persistentStore(noteQuizSchema);
 
 export function weightsFor(clef: QuizClef, level: Level): Record<string, number> {
   return noteQuizStore.get().weights[weightsKey(clef, level)] ?? {};
@@ -33,12 +43,19 @@ export function saveWeights(clef: QuizClef, level: Level, weights: Record<string
   noteQuizStore.set((s) => ({ weights: { ...s.weights, [key]: weights } }));
 }
 
-export function bestFor(clef: ClefSetting, level: Level, mode: QuizMode): number {
-  return noteQuizStore.get().best[bestKey(clef, level, mode)]?.score ?? 0;
+export function bestFor(clef: ClefSetting, level: Level, mode: QuizMode, answer: AnswerMode, anyOctave: boolean): number {
+  return noteQuizStore.get().best[bestKey(clef, level, mode, answer, anyOctave)]?.score ?? 0;
 }
 
-export function recordBest(clef: ClefSetting, level: Level, mode: QuizMode, score: number): { best: number; isRecord: boolean } {
-  const key = bestKey(clef, level, mode);
+export function recordBest(
+  clef: ClefSetting,
+  level: Level,
+  mode: QuizMode,
+  answer: AnswerMode,
+  anyOctave: boolean,
+  score: number,
+): { best: number; isRecord: boolean } {
+  const key = bestKey(clef, level, mode, answer, anyOctave);
   const prev = noteQuizStore.get().best[key];
   const previous = prev?.score ?? 0;
   const best = Math.max(previous, score);

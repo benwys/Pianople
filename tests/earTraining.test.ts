@@ -4,11 +4,13 @@ import {
   INTERVAL_SETS,
   TRIAD_LABELS,
   TRIAD_SETS,
+  acceptOnset,
   bestKey,
   checkNoteAnswer,
   classifyTriad,
   generateQuestion,
   intervalName,
+  rotateTriad,
   scoreChoice,
   scoreEcho,
   scoreMelody,
@@ -181,22 +183,42 @@ describe('generator „Echo melodii”', () => {
 });
 
 describe('generator „Dur czy moll?”', () => {
-  it('buduje trójdźwięk w postaci zasadniczej od C3 do C5', () => {
+  it('buduje trójdźwięk w rejestrze C3–C5 i zawsze daje rozpoznawalną jakość', () => {
     for (const level of LEVELS) {
       const rng = seeded(600 + level);
       for (let i = 0; i < 300; i++) {
         const q = generateQuestion('triad', level, rng);
-        const root = q.play[0].midi;
+        const midis = q.play.map((n) => n.midi);
         expect(q.exercise).toBe('triad');
-        expect(root).toBeGreaterThanOrEqual(48);
-        expect(root).toBeLessThanOrEqual(72);
-        expect(q.play.map((n) => n.midi)).toEqual(q.reveal);
+        expect(Math.min(...midis)).toBeGreaterThanOrEqual(48);
+        expect(Math.max(...midis)).toBeLessThanOrEqual(88);
+        expect(q.play).toHaveLength(3);
+        expect(midis).toEqual(q.reveal);
         expect(q.choices).toEqual(TRIAD_SETS[level].map((quality) => TRIAD_LABELS[quality]));
         expect(TRIAD_SETS[level]).toContain(q.quality);
         expect(q.answer).toBe(TRIAD_LABELS[q.quality!]);
-        expect(classifyTriad(q.play.map((n) => n.midi))).toBe(q.quality);
+        expect(classifyTriad(midis)).toBe(q.quality);
       }
     }
+  });
+
+  it('poziom 1 gra postać zasadniczą, a poziom 2 przewroty', () => {
+    for (const level of [1, 3] as Level[]) {
+      const rng = seeded(610 + level);
+      for (let i = 0; i < 200; i++) expect(generateQuestion('triad', level, rng).inversion).toBe(0);
+    }
+    const inversions = new Set<number>();
+    const rng = seeded(612);
+    for (let i = 0; i < 300; i++) {
+      const q = generateQuestion('triad', 2, rng);
+      expect([1, 2]).toContain(q.inversion);
+      inversions.add(q.inversion!);
+      expect(classifyTriad(q.play.map((n) => n.midi))).toBe(q.quality);
+    }
+    expect([...inversions].sort()).toEqual([1, 2]);
+    // przewrót naprawdę zmienia najniższy dźwięk: to nie jest ta sama pryma co w postaci zasadniczej
+    expect(rotateTriad([0, 4, 7], 1)).toEqual([4, 7, 12]);
+    expect(rotateTriad([0, 4, 7], 2)).toEqual([7, 12, 16]);
   });
 
   it('poziom 1 i 2 nie gra zmniejszonego ani zwiększonego', () => {
@@ -224,6 +246,16 @@ describe('generator „Dur czy moll?”', () => {
     expect([...qualities].sort()).toEqual(['augmented', 'diminished', 'major', 'minor']);
     expect(block).toBeGreaterThan(0);
     expect(broken).toBeGreaterThan(0);
+  });
+});
+
+describe('bramka ataków', () => {
+  it('przyjmuje pierwszy atak, a dwa w tej samej chwili albo bardzo blisko to jeden atak', () => {
+    expect(acceptOnset(null, 1000)).toBe(true);
+    expect(acceptOnset(1000, 1000)).toBe(false);
+    expect(acceptOnset(1000, 1120)).toBe(false);
+    expect(acceptOnset(1000, 1150)).toBe(true);
+    expect(acceptOnset(1000, 2000)).toBe(true);
   });
 });
 
@@ -261,6 +293,13 @@ describe('rozpoznawanie trójdźwięku', () => {
     expect(classifyTriad([60, 64, 68])).toBe('augmented');
     expect(classifyTriad([60, 62, 67])).toBe('unknown');
     expect(classifyTriad([60, 64])).toBe('unknown');
+  });
+
+  it('rozpoznaje jakość także w przewrotach', () => {
+    expect(classifyTriad([64, 67, 72])).toBe('major'); // C-dur, I przewrót
+    expect(classifyTriad([67, 72, 76])).toBe('major'); // C-dur, II przewrót
+    expect(classifyTriad([63, 67, 72])).toBe('minor'); // c-moll, I przewrót
+    expect(classifyTriad([67, 72, 75])).toBe('minor'); // c-moll, II przewrót
   });
 });
 
@@ -314,12 +353,13 @@ describe('wyniki i rekordy', () => {
 
   it('podsumowuje sesję z częściowymi punktami', () => {
     const summary = summarizeSession([
-      { score: 1, correct: true, hints: 0 },
+      { score: 1, correct: true, hints: 0, firstTry: true },
       { score: 0.5, correct: false, hints: 1 },
       { score: 0.8, correct: true, hints: 1 },
     ]);
     expect(summary.total).toBe(3);
     expect(summary.correct).toBe(2);
+    expect(summary.firstTry).toBe(1);
     expect(summary.hinted).toBe(2);
     expect(summary.accuracy).toBeCloseTo(2.3 / 3);
     expect(summary.points).toBeCloseTo(7.7);

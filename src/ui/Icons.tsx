@@ -14,11 +14,13 @@ export function Icon({ name, filled = false, className }: { name: IconName | str
 }
 
 export function Stars({ n, max = 3, pop = false }: { n: number; max?: number; pop?: boolean }) {
+  const shown = Math.max(0, Math.min(max, n));
   return (
-    <span className={`stars ${pop ? 'stars-pop' : ''}`} aria-label={`${n} z ${max} gwiazdek`}>
+    <span className={`stars ${pop ? 'stars-pop' : ''}`} role="img" aria-label={`${shown} z ${max} gwiazdek`}>
       {Array.from({ length: max }, (_, i) => (
-        <span key={i} className={i < n ? 'on' : 'off'} style={pop ? { animationDelay: `${0.15 + i * 0.16}s` } : undefined}>
-          <Icon name="starFill" />
+        <span key={i} className={i < shown ? 'on' : 'off'} style={pop ? { animationDelay: `${0.15 + i * 0.16}s` } : undefined}>
+          {/* zapalona: pełna, zgaszona: kontur — kształt odróżnia stan nawet bez koloru */}
+          <Icon name={i < shown ? 'starFill' : 'star'} />
         </span>
       ))}
     </span>

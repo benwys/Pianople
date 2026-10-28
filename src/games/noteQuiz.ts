@@ -274,9 +274,19 @@ export function summarize(stats: QuizStats): QuizSummary {
   };
 }
 
-/** Klucz rekordu: klucz ustawiony przez użytkownika + poziom + tryb. */
-export function bestKey(clef: ClefSetting, level: Level, mode: QuizMode): string {
-  return `${clef}|${level}|${mode}`;
+/**
+ * Klucz rekordu: klucz ustawiony przez użytkownika + poziom + tryb + sposób odpowiedzi.
+ * Dawny klucz bez ostatnich pól zostaje w pamięci, ale nie jest już odczytywany.
+ */
+export function bestKey(
+  clef: ClefSetting,
+  level: Level,
+  mode: QuizMode,
+  answer: AnswerMode,
+  anyOctave: boolean,
+): string {
+  const octave = answer === 'instrument' && anyOctave ? 'any' : 'exact';
+  return `${clef}|${level}|${mode}|${answer}|${octave}`;
 }
 
 /** Klucz wag adaptacyjnych: faktyczny klucz pojedynczej nuty + poziom. */

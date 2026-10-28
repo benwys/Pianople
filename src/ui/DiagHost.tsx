@@ -45,7 +45,7 @@ export function DiagHost() {
 
   return (
     <>
-      {diag !== 'off' && !(diag === 'ready' && audio.diagAuto) && !isOpen && (
+      {diag !== 'off' && !isOpen && (
         <button className="dg-pill" onClick={openDiagnostics} title="Nagranie diagnostyczne" aria-label="Nagranie diagnostyczne">
           <span className={`led ${diag === 'recording' ? 'rec' : 'bad'}`} aria-hidden="true" />
           {diag === 'recording' ? <span className="dg-pill-time">

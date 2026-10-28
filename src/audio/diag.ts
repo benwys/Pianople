@@ -215,13 +215,13 @@ const round = (t: number) => Math.round(t * 10000) / 10000;
 
 const ascii = (s: string) => Array.from(s, (c) => c.charCodeAt(0));
 
-/** Plik WAV (PCM 16 bit mono) z blokiem „pnpl” — odtworzy go każdy odtwarzacz. */
-export function encodeDiagWav(capture: DiagCapture): Uint8Array {
+/** Nagłówek WAV (PCM 16 bit mono) z blokiem „pnpl” — próbki dokłada `diagWavParts`/`encodeDiagWav`. */
+function wavHeader(capture: DiagCapture): Uint8Array {
   const json = new TextEncoder().encode(JSON.stringify(capture.meta));
   const pad = json.length & 1;
   const dataBytes = capture.samples.length * 2;
   const total = 12 + (8 + 16) + (8 + json.length + pad) + (8 + dataBytes);
-  const out = new Uint8Array(total);
+  const out = new Uint8Array(total - dataBytes);
   const v = new DataView(out.buffer);
   let p = 0;
   const tag = (s: string) => {
@@ -248,8 +248,24 @@ export function encodeDiagWav(capture: DiagCapture): Uint8Array {
   p += json.length + pad;
   tag('data');
   v.setUint32(p, dataBytes, true);
-  p += 4;
-  for (let i = 0; i < capture.samples.length; i++, p += 2) v.setInt16(p, capture.samples[i], true);
+  return out;
+}
+
+/**
+ * Gotowe części pliku WAV: nagłówek i próbki bez kopiowania. `File`/`Blob` przyjmuje obie, więc wysyłka nie
+ * alokuje dodatkowego bufora równego całemu nagraniu.
+ */
+export function diagWavParts(capture: DiagCapture): BlobPart[] {
+  return [wavHeader(capture) as BlobPart, capture.samples as BlobPart];
+}
+
+/** Cały plik WAV w jednym buforze (odtwarzanie offline, testy); do wysyłki użyj `diagWavParts`. */
+export function encodeDiagWav(capture: DiagCapture): Uint8Array {
+  const header = wavHeader(capture);
+  const out = new Uint8Array(header.length + capture.samples.length * 2);
+  out.set(header);
+  const v = new DataView(out.buffer);
+  for (let i = 0, p = header.length; i < capture.samples.length; i++, p += 2) v.setInt16(p, capture.samples[i], true);
   return out;
 }
 

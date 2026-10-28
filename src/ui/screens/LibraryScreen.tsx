@@ -18,7 +18,8 @@ import { buildSong } from '../../music/song';
 import type { Level, Song } from '../../music/types';
 import { go } from '../../router';
 import { progressStore } from '../../store/progress';
-import { persistentStore, useStore } from '../../store/store';
+import { libraryPrefsStore as prefsStore } from '../../store/prefs';
+import { useStore } from '../../store/store';
 import { formatDuration, plural } from '../format';
 import { Icon, Stars } from '../Icons';
 import { ImportMidiDialog } from '../ImportMidiDialog';
@@ -54,9 +55,6 @@ const SORTS: { v: LibSort; label: string; short: string }[] = [
 ];
 
 type LibView = 'list' | 'grid';
-
-/** Widok i sortowanie zostają między uruchomieniami. */
-const prefsStore = persistentStore<{ view: LibView; sort: LibSort }>('pianople.library.v1', { view: 'list', sort: 'difficulty' });
 
 /** Filtry i miejsce na liście zostają do odświeżenia strony — powrót z utworu nie gubi wyszukiwania. */
 let session: LibFilters & { anchor: number } = { ...NO_FILTERS, anchor: 0 };

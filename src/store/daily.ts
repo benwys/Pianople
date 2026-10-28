@@ -1,5 +1,7 @@
 import { buildDailyPicks, dailyPlanFor, type DailyPicks } from '../data/dailyPlan';
 import { localDate, progressStore, type Progress } from './progress';
+import type { StoreSchema } from './schema';
+import { settingsStore } from './settings';
 import { persistentStore } from './store';
 
 /** Plany dni: data YYYY-MM-DD → wybrane pozycje. Trzymamy dwa tygodnie. */
@@ -7,7 +9,13 @@ export type DailyMap = Record<string, DailyPicks>;
 
 export const DAILY_KEEP_DAYS = 14;
 
-export const dailyStore = persistentStore<DailyMap>('pianople.daily.v1', {});
+export const dailySchema: StoreSchema<DailyMap> = {
+  key: 'pianople.daily.v1',
+  version: 1,
+  initial: {},
+};
+
+export const dailyStore = persistentStore(dailySchema);
 
 /** Zostawia najnowsze `keep` dni (klucze są datami, więc porządek leksykalny = chronologiczny). */
 export function pruneDaily(map: DailyMap, keep: number = DAILY_KEEP_DAYS): DailyMap {
@@ -31,14 +39,14 @@ export function ensureDailyPlan(p: Progress, now: Date = new Date()): DailyPicks
     if (pruned !== map) dailyStore.replace(pruned);
     return saved;
   }
-  const picks = buildDailyPicks(p, now);
+  const picks = buildDailyPicks(p, now, settingsStore.get().dailyGoalMin);
   dailyStore.replace(pruneDaily({ ...map, [date]: picks }));
   return picks;
 }
 
 /** Plan na dziś bez zapisywania (np. do pierwszego renderu, zanim efekt zdąży zapisać). */
 export function dailyPlanNow(p: Progress, now: Date = new Date()): DailyPicks {
-  return dailyPlanFor(p, now, dailyStore.get());
+  return dailyPlanFor(p, now, dailyStore.get(), settingsStore.get().dailyGoalMin);
 }
 
 /**

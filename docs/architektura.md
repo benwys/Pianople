@@ -9,7 +9,7 @@ Tabela wersji i plan prac: `docs/plan-0.2.md`; długi i pomysły: `docs/rozwoj.m
 | --- | --- | --- |
 | PWA bez backendu | `index.html`, `public/manifest.webmanifest` | dane tylko w przeglądarce (localStorage) |
 | Vite 8 + React 19 + TS 7 (strict), Vitest 5 | `package.json`, `tsconfig.json` | build: `tsc --noEmit && vite build` |
-| Stan | `src/store/store.ts` | `persistentStore(key, initial)`, klucze `pianople.*.v1` |
+| Stan | `src/store/store.ts`, `src/store/schema.ts` | `persistentStore(schema, storage?)`, wersja `$v` w danych, klucze `pianople.*.v1` (ADR-08) |
 | Router | `src/router.ts` | hash (`#/sciezka`), `go()`, `goUp()`, View Transitions |
 | Ekrany | `src/ui/screens/*` | wzorce: `Home.tsx` + `home.css`, `TrainingScreen.tsx` + `training.css`, `StatsScreen.tsx` + `stats.css` |
 | Kit UI | `src/ui/kit/*` | TopBar, Seg, Stepper, Toggle, Switch, Knob, Tabs, Pager, PagerNav, useFitGrid, useFitLines, chunk, Sheet, Group, Empty, Mascot |
@@ -52,7 +52,7 @@ UI  src/ui/PlayerView.tsx (canvas: src/ui/render/*) + src/ui/screens/* + src/sto
 | Ścieżka | Pliki | Przepływ |
 | --- | --- | --- |
 | Import nagrań (MP3/WAV/…) | `src/ui/ImportMidiDialog.tsx` → `src/audio/transcribe/*` | `import()` (TensorFlow.js + Basic Pitch) ładowane dopiero przy imporcie; klasyfikator nut, rytm, ręce → `Song` |
-| Sklepy | `src/store/*`, `src/data/userSongs.ts`, `src/games/*Store.ts` | `persistentStore` → localStorage; `onPersistError` zgłasza nieudany zapis |
+| Sklepy | `src/store/*`, `src/data/userSongs.ts`, `src/games/*Store.ts` | `persistentStore(schema)` → localStorage z `$v`; `onPersistError` zgłasza nieudany zapis |
 | Aktualizacje | `public/sw.js`, `vite.config.ts` (plugin `pianople-precache`) | nawigacja network-first z limitem 3,5 s, `skipWaiting` — bez monitu, patrz ADR-01 |
 | Hosting i diagnostyka | `scripts/deploy.sh`, `scripts/diag-server.py` | build → tar po ssh → `~/pianople/releases/<wydanie>`, atomowy `current`; nagrania na `/diag` |
 
@@ -122,24 +122,33 @@ type InputSource = 'mic' | 'midi' | 'keyboard' | 'touch';
   `markEcho()` (~0,7 s) wycisza te same dźwięki z mikrofonu (`src/input/InputHub.ts:93`).
 - `input.active()` — wszystko, co brzmi (podświetlenie klawiatury); `input.log` — ostatnie 400 zdarzeń (diagnostyka).
 
-### Sklepy (`src/store/store.ts`)
+### Sklepy (`src/store/store.ts`, `src/store/schema.ts`)
 
-`persistentStore<T>(key, initial)`: wczytuje `localStorage`, przy każdej zmianie zapisuje całość; `useStore(store)`
-= `useSyncExternalStore`. Błąd zapisu → `onPersistError(cb)` (stan żyje wtedy do odświeżenia).
+`persistentStore<T>(schema, storage?)` przyjmuje `StoreSchema<T>`: `key`, `version`, `initial`, opcjonalne `migrations`
+i `check`. Wczytanie (`loadStore`) parsuje zapis, odczytuje `$v` (brak = wersja 1), przepuszcza dane przez migracje,
+dokłada brakujące pola z `initial` i naprawia typy. Przed nadpisaniem surowego zapisu odkłada go pod `<klucz>.rescue`
+(poza kopią zapasową; `appStorageBytes` liczy aktywne dane bez `.rescue`, a `rescueBytes` podaje ich rozmiar osobno).
+Każdy zapis stempluje `$v` bieżącą wersją; `useStore(store)` = `useSyncExternalStore`.
+Błąd zapisu → `onPersistError(cb)` (stan żyje wtedy do odświeżenia); problem odczytu/migracji → kolejka
+`onStoreProblem(cb)` (zdarzenia z importu modułów są odtwarzane subskrybentowi w `src/main.tsx`).
 
 | Klucz | Plik | Zawartość |
 | --- | --- | --- |
 | `pianople.progress.v1` | `src/store/progress.ts` | postępy lekcji/utworów, `history` (1000 sesji), `daySeconds`, odznaki |
 | `pianople.settings.v1` | `src/store/settings.ts` | ustawienia, `seenVersion`, `lastBackupAt` |
 | `pianople.practice.v1` | `src/store/practice.ts` | sesje ćwiczeń wg utworu |
+| `pianople.plans.v1` | `src/store/plans.ts` | postęp kroków „krok po kroku” |
 | `pianople.drills.v1` | `src/store/drills.ts` | wyniki ćwiczeń generowanych |
 | `pianople.usersongs.v1` | `src/data/userSongs.ts` | utwory użytkownika (import MIDI) |
 | `pianople.ear.v1` / `pianople.notequiz.v1` | `src/games/earTrainingStore.ts`, `src/games/noteQuizStore.ts` | rekordy gier |
-| `pianople.technique.v1` / `pianople.sight.v1` | `src/ui/screens/TechniqueScreen.tsx:25`, `SightReadingScreen.tsx:16` | ostatnie wybory ekranów treningu |
+| `pianople.technique.v1` / `pianople.sight.v1` / `pianople.library.v1` | `src/store/prefs.ts` (typy z `src/music/gen/*`, `src/data/libraryQuery.ts`) | ostatnie wybory ekranów treningu i widok biblioteki |
+| `pianople.daily.v1` | `src/store/daily.ts` | plan dnia (celowo poza kopią — wynika z postępów) |
 
-Kopia zapasowa (ekran Postępy → Kopia, `src/ui/screens/StatsScreen.tsx`): dziś tylko `Progress`
-(`exportProgress`/`parseProgressBackup`, `PROGRESS_BACKUP_VERSION = 1` w `src/store/progress.ts:272`).
-Pozostałe sklepy w kopii nie są — pełna kopia v2 jest w planie (`docs/plan-0.2.md`).
+Rejestr `src/store/registry.ts` jest jednym źródłem kluczy i wersji: z niego liczone są `BACKUP_PARTS`, a test-lockfile
+pilnuje, żeby zmiana kształtu wymagała podbicia `version` i migracji. Pełna kopia v2 (`src/store/backup.ts`) eksportuje
+wszystkie sklepy z częścią kopii; każdy payload dostaje `$v` zgodne z zawartością, a import migruje starsze payloady
+przed walidacją i odrzuca nowsze („Kopia z nowszej wersji aplikacji”).
+
 
 ### Service worker i aktualizacje
 
@@ -209,13 +218,19 @@ Rejestracja: `src/main.tsx` (tylko w produkcji). Skutki dla kodu — patrz ADR-0
 
 ### Nowy sklep (klucz, wersja, kopia zapasowa)
 
-1. Klucz `pianople.<nazwa>.v1` (małe litery, bez kropek w `<nazwa>`), typ stanu w osobnym module,
-   `persistentStore<T>('pianople.<nazwa>.v1', initial)`; odczyt w komponentach przez `useStore(store)`.
-2. Wersjonowanie: sufiks `.v1` jest częścią klucza; dziś `persistentStore` tylko dokłada pola do `initial`
-   (brak migracji — patrz `docs/rozwoj.md`, „wersjonowanie sklepów z migracjami”).
-3. Kopia zapasowa: obecny eksport obejmuje tylko `Progress` (`src/store/progress.ts`) — nowy sklep trzeba dopisać
-   do pełnej kopii v2 (`docs/plan-0.2.md`) i do testów `tests/progress.test.ts` (wzór walidacji `parseProgressBackup`).
-4. Nie zapomnij o limicie localStorage i błędzie zapisu: `onPersistError` (`src/store/store.ts:22`).
+1. Klucz `pianople.<nazwa>.v1` (małe litery, bez kropek w `<nazwa>`), typ stanu w osobnym module i
+   `StoreSchema<T>`: `key`, `version: 1`, `initial`; `persistentStore(schema)` i odczyt w komponentach przez
+   `useStore(store)`. Sufiks `.v1` jest **częścią nazwy klucza**, nie numerem wersji schematu — nie zmieniaj go przy migracji.
+2. Dopisz sklep do `STORE_REGISTRY` (`src/store/registry.ts`) z częścią kopii albo świadomie bez niej; zaktualizuj
+   lockfile w `tests/storeRegistry.test.ts`.
+3. Zmiana kształtu: podbij `version`, dodaj **jedną** migrację na każdą granicę (`from`, `note`, czysta funkcja
+   `run(old) → new`), zachowaj nieznane pola (`...old`) i zrób ją idempotentną (guard „już w nowym kształcie”).
+   Do tego fixture starego JSON-a, test wyniku i test idempotencji (`tests/storeSchema.test.ts` ma wzorzec).
+   `validateSchema` pilnuje ciągłości `from` i braku `$v` w `initial`.
+4. Kopia zapasowa: sklep z częścią kopii musi mieć walidator w `STORE_SHAPES` (`src/store/backup.ts`) albo własny
+   parser (jak `Progress`/`UserSongs`/`Settings`); migracja działa też przy imporcie, przed walidacją.
+5. Nie zapomnij o limicie localStorage i błędzie zapisu: `onPersistError` (`src/store/store.ts`); problemy odczytu
+   lądują w kolejce `onStoreProblem` (`src/store/schema.ts`), a surowy zapis przed migracją w `<klucz>.rescue`.
 
 ### Nowy ekran
 
@@ -276,15 +291,24 @@ Rejestracja: `src/main.tsx` (tylko w produkcji). Skutki dla kodu — patrz ADR-0
 
 ### ADR-04: Nagranie diagnostyczne jako WAV z blokiem RIFF „pnpl”
 
-- **Status:** przyjęta i zaimplementowana (`src/audio/diag.ts`, `tests/diag.test.ts`).
+- **Status:** przyjęta i zaimplementowana (`src/audio/diag.ts`, `src/ui/autoDiag.ts`, `tests/diag.test.ts`, `tests/autoDiag.test.ts`).
 - **Kontekst:** „aplikacja mnie nie słyszy” trudno odtworzyć zdalnie; brak backendu i telemetrii.
 - **Decyzja:** WAV PCM 16-bit mono + blok `pnpl` (JSON: ustawienia detektora, zmiany `expected`, zdarzenia,
   wpisy `health` i ćwiczenia). Próbki zaokrąglone do 16 bitów, więc odtworzenie offline daje te same zdarzenia.
   Wysyłka `POST /diag/upload` do `scripts/diag-server.py` (Tailscale Serve, ścieżka `/diag`); analiza wg
   `docs/ewaluacja.md`.
-- **Konsekwencje:** plik ok. 5,5–5,8 MB/min dźwięku (44,1–48 kHz) — domyślny limit nagrania 120 s
-  (`diagMaxSeconds` w `src/audio/AudioEngine.ts`), serwer przyjmuje do 64 MB (`scripts/diag-server.py`);
-  nagranie zbiera też prywatny dźwięk — wysyłka tylko za zgodą użytkownika (przycisk „Wyślij”).
+- **Automatyczne nagrywanie:** każde ćwiczenie z prawdziwym mikrofonem nagrywa się samo (domyślnie włączone;
+  przełącznik „Wysyłaj nagrania ćwiczeń do diagnostyki” w onboardingu i w Ustawieniach → Mikrofon). Plik dzieli się
+  co 300 s, a gotowe nagranie wysyła się bez przycisku. Wysyłane są sesje z co najmniej jednym zdarzeniem `on`
+  albo z sygnałem powyżej ok. −60 dBFS przez ≥ 1 s — cisza jest pomijana, ale „detektor nic nie usłyszał,
+  a mikrofon zbierał dźwięk” już nie. Ręczne nagranie z okna diagnostyki nadal ma limit 120 s i przycisk „Wyślij”.
+- **Błąd i offline:** nagranie nie jest kasowane przed udaną wysyłką. Po błędzie zostaje jedno w pamięci
+  (stan `ready`) i jest ponawiane przy następnym ćwiczeniu albo po zdarzeniu `online`; przy
+  `navigator.onLine === false` automat nie wysyła. Wyłączenie przełącznika porzuca też czekające nagranie.
+- **Konsekwencje:** plik ok. 5,5–5,8 MB/min dźwięku (44,1–48 kHz), więc 300 s to ok. 29 MB; serwer przyjmuje do
+  64 MB i przycina katalog do 3 GB (najstarsze pliki pierwsze). Nagranie zawiera dźwięk z mikrofonu, dane detektora,
+  `userAgent` i model urządzenia, nazwę mikrofonu, trasę, ustawienia i dziennik stanu — UI mówi o tym wprost.
+  Adres wysyłki to ten sam origin, na którym działa aplikacja.
 - **Rozważane alternatywy:** same zdarzenia bez dźwięku (brak kontekstu i odtwarzalności); kompresja
   (trudniejsze odtwarzanie 1:1 w skryptach); telemetria na serwerze (backend, którego projekt świadomie nie ma).
 
@@ -335,3 +359,22 @@ Rejestracja: `src/main.tsx` (tylko w produkcji). Skutki dla kodu — patrz ADR-0
 - **Rozważane alternatywy:** kliknięcie poza pasmem analizy (6–8 kHz — przenikliwe, a trzask głośnika i tak jest
   szerokopasmowy); odejmowanie znanego przebiegu kliknięcia od sygnału (wymaga modelu głośnika i pokoju); rozpoznawanie
   kliknięć bez wiedzy o planie (pomyliłoby D6 i A6 z kliknięciem).
+
+### ADR-08: Wersja schematu w danych, stałe klucze, migracje per sklep
+
+- **Status:** przyjęta i zaimplementowana (`src/store/schema.ts`, `src/store/registry.ts`, `tests/storeSchema.test.ts`).
+- **Kontekst:** stan w `localStorage` był scalany z `initial` bez wersji i walidacji; zmiana typu pola albo uszkodzony
+  JSON po cichu gubiły dane przy pierwszym zapisie. Kopia zapasowa walidowała payload bieżącym kształtem, więc po
+  zmianie schematu stare pliki przestawały się wczytywać. Klucze sklepów i walidatory były w trzech ręcznych listach.
+- **Decyzja:** wersja siedzi w danych jako `$v` (liczba ≥ 1; brak = kształt z 0.2.0). Klucze `pianople.<nazwa>.v1`
+  zostają na zawsze — `.v1` to nazwa sklepu, nie wersja schematu. Każdy sklep ma `StoreSchema` z `version`, `initial`,
+  opcjonalnymi `migrations` (czyste, idempotentne funkcje po jednej na granicę) i `check`. `loadStore` naprawia typy
+  względem `initial`, a gdy cokolwiek było niejasne, najpierw odkłada surowy zapis w `<klucz>.rescue`; brak miejsca
+  albo `$v` z nowszej wersji blokują zapis (oryginał zostaje nietknięty). Import kopii przechodzi tę samą migrację
+  przed walidacją i stempluje `$v` przy zapisie. `STORE_REGISTRY` jest jednym źródłem kluczy i wersji.
+- **Konsekwencje:** pierwsza zmiana kształtu wymaga podbicia `version`, migracji, fixture i testu idempotencji
+  (lockfile w `tests/storeRegistry.test.ts` przypomina o wersji); `.rescue` zostaje na jedno wydanie i nie jedzie
+  w kopii; stary klient z cache czyta ten sam klucz, a nowy klient nie cofa danych z nowszej wersji.
+- **Rozważane alternatywy:** nowy klucz `pianople.<nazwa>.v2` i jednorazowe przeniesienie (gubi dane przy starym
+  kliencie z cache i komplikuje kopie); wersja tylko w nazwie klucza (ta sama wada); brak walidacji i liczenie na
+  `initial` (dzisiejszy dług).

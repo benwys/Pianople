@@ -70,7 +70,8 @@ export function ex(id: string, title: string, R: string | undefined, L?: string,
 type Track = SongDef['R'];
 
 /**
- * Takty `from`–`to` utworu jako osobne ćwiczenie (numeracja jak w nutach: przedtakt dołącza się do taktu 1).
+ * Takty `from`–`to` utworu jako osobne ćwiczenie. `from`/`to` to numery z całego utworu;
+ * fragment dostaje `barOffset`, dzięki czemu pięciolinia, wyniki i opisy mówią tymi samymi numerami.
  * Łuk na końcu fragmentu jest obcinany, a dźwięk związany z poprzednim taktem zaczyna się od nowa.
  */
 export function excerpt(id: string, title: string, def: SongDef, from: number, to: number): SongDef {
@@ -100,6 +101,8 @@ export function excerpt(id: string, title: string, def: SongDef, from: number, t
     timeSig: def.timeSig,
     keySig: def.keySig,
     keyName: def.keyName,
+    barOffset: Math.max(0, from - 1),
+    sourceBars: [from, to],
     R: track(def.R),
     L: track(def.L),
   };

@@ -4,7 +4,7 @@ import { PitchDetector } from '../../src/audio/PitchDetector';
 import { checkGolden, detectorOptions, EVAL_SR as SR, reportHeader, requireData } from './harness';
 import { decodeAudio, evalClips, pct, referenceNotes, scoreNotes } from './maestro';
 import type { ClipResult } from './stats';
-import { addNoise, VARIANTS } from './variants';
+import { applyVariant, VARIANTS } from './variants';
 
 /**
  * Wolna gra (bez nut): detektor na żywo na nagraniach MAESTRO — precyzja i czułość początków nut. Ta sama polifonia
@@ -27,7 +27,7 @@ function freePlay(name: string, clips: ReturnType<typeof evalClips>): void {
   const results: ClipResult[] = [];
   for (const clip of clips) {
     const raw = decodeAudio(clip.audio, SR, { filter: variant.filter });
-    const sig = variant.snr !== undefined ? addNoise(raw, variant.snr) : raw;
+    const sig = applyVariant(raw, variant, SR);
     const det = new PitchDetector({ sampleRate: SR, a4: 440 * Math.pow(2, (variant.detune ?? 0) / 1200), ...detectorOptions() });
     det.setFreePlay(true);
     const notes: { midi: number; start: number }[] = [];

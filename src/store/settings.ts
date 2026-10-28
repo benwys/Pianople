@@ -1,4 +1,5 @@
 import type { NamingSystem } from '../music/theory';
+import type { StoreSchema } from './schema';
 import { persistentStore } from './store';
 
 export interface Settings {
@@ -41,4 +42,10 @@ export const DEFAULT_SETTINGS: Settings = {
   autoDiag: true,
 };
 
-export const settingsStore = persistentStore<Settings>('pianople.settings.v1', DEFAULT_SETTINGS);
+export const settingsSchema: StoreSchema<Settings> = {
+  key: 'pianople.settings.v1',
+  version: 1,
+  initial: DEFAULT_SETTINGS,
+};
+
+export const settingsStore = persistentStore(settingsSchema);

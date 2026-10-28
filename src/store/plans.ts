@@ -1,5 +1,6 @@
 import type { EngineResult } from '../engine/ExerciseEngine';
 import { STEP_PASS_STARS, type StepPlan } from '../music/stepPlan';
+import type { StoreSchema } from './schema';
 import { persistentStore } from './store';
 
 /** Najlepszy wynik jednego kroku planu. */
@@ -15,7 +16,13 @@ export interface Plans {
 }
 
 /** Postęp kroków „Krok po kroku” — osobno dla każdego utworu i kroku (id kroku jest stabilne). */
-export const plansStore = persistentStore<Plans>('pianople.plans.v1', { songs: {} });
+export const plansSchema: StoreSchema<Plans> = {
+  key: 'pianople.plans.v1',
+  version: 1,
+  initial: { songs: {} },
+};
+
+export const plansStore = persistentStore(plansSchema);
 
 export function recordStep(songId: string, stepId: string, r: EngineResult): void {
   if (!songId || !stepId) return;

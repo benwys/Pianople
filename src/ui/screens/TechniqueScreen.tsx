@@ -1,9 +1,10 @@
 import { useRef } from 'react';
-import { KEYS, type KeyId } from '../../music/gen/keys';
+import { KEYS } from '../../music/gen/keys';
 import { TECH_KINDS, techId, techKind, type TechHands, type TechKind } from '../../music/gen/technique';
 import { go, goUp } from '../../router';
 import { drillsStore } from '../../store/drills';
-import { persistentStore, useStore } from '../../store/store';
+import { techniqueChoiceStore as choiceStore } from '../../store/prefs';
+import { useStore } from '../../store/store';
 import { Icon, Stars } from '../Icons';
 import { Group, Seg, TopBar, useFitLines } from '../kit';
 import { MicChip } from '../MicChip';
@@ -20,13 +21,6 @@ const HAND_OPTIONS: { v: TechHands; label: string }[] = [
   { v: 'l', label: 'Lewa' },
   { v: 'obie', label: 'Obie' },
 ];
-
-/** Ostatni wybór na ekranie techniki (żeby „Wstecz” z ćwiczenia wracał do tego samego ustawienia). */
-const choiceStore = persistentStore<{ kind: TechKind; key: KeyId; hands: TechHands }>('pianople.technique.v1', {
-  kind: 'kroki',
-  key: 'c-dur',
-  hands: 'p',
-});
 
 export function TechniqueScreen() {
   const choice = useStore(choiceStore);

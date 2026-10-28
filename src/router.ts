@@ -18,27 +18,81 @@ function current(): string {
   return h.startsWith('/') ? h : '/';
 }
 
-function parts(path: string): string[] {
-  return path.split('/').filter(Boolean).map(decodeURIComponent);
+/** Elementy ścieżki z hasha; zły procent zostaje dosłowny — uszkodzony link nie może wywrócić nawigacji. */
+export function decodePath(path: string): string[] {
+  return path
+    .split('/')
+    .filter(Boolean)
+    .map((part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        return part;
+      }
+    });
 }
 
-function direction(from: string, to: string): Dir {
+function parts(path: string): string[] {
+  return decodePath(path);
+}
+
+export function direction(from: string, to: string): Dir {
   const a = parts(from);
   const b = parts(to);
   if (b.length !== a.length) return b.length > a.length ? 'forward' : 'back';
   return ORDER.indexOf(b[0] ?? '') >= ORDER.indexOf(a[0] ?? '') ? 'forward' : 'back';
 }
 
+/** Nazwy ekranów w tytule karty przeglądarki (2.4.2). */
+const SCREEN_TITLES: Record<string, string> = {
+  '': 'Start',
+  sciezka: 'Ścieżka',
+  lekcja: 'Lekcja',
+  biblioteka: 'Biblioteka',
+  utwor: 'Utwór',
+  plan: 'Plan',
+  trening: 'Trening',
+  cwiczenie: 'Ćwiczenie',
+  'wolna-gra': 'Wolna gra',
+  statystyki: 'Postępy',
+  ustawienia: 'Ustawienia',
+  kalibracja: 'Kalibracja',
+  dev: 'Kit',
+};
+
+const SUBTITLES: Record<string, Record<string, string>> = {
+  trening: {
+    nuty: 'Czytanie nut',
+    sluch: 'Trening słuchu',
+    technika: 'Technika',
+    'a-vista': 'Czytanie a vista',
+    slowniczek: 'Słowniczek',
+  },
+};
+
+/** Tytuł dokumentu dla trasy — „Ekran — Pianople”; nieznana trasa pokazuje Start (jak router). */
+export function routeTitle(path: readonly string[]): string {
+  const [first = '', second = ''] = path;
+  const name = SUBTITLES[first]?.[second] ?? SCREEN_TITLES[first] ?? 'Start';
+  return `${name} — Pianople`;
+}
+
+function setDocumentTitle(path: string): void {
+  if (typeof document !== 'undefined') document.title = routeTitle(parts(path));
+}
+
 export function useRoute(): string[] {
   const [path, setPath] = useState(current);
   useEffect(() => {
     let shown = current();
+    setDocumentTitle(shown);
     const on = () => {
       const next = current();
       if (next === shown) return;
       const dir = pending ?? direction(shown, next);
       pending = null;
       shown = next;
+      setDocumentTitle(next);
       const apply = () => flushSync(() => setPath(next));
       if (hasVT && document.visibilityState === 'visible') {
         document.documentElement.dataset.nav = dir;

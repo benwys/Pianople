@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeDiagWav, DiagRecorder, encodeDiagWav, type DiagCapture, type DiagMark } from '../src/audio/diag';
+import { decodeDiagWav, diagWavParts, DiagRecorder, encodeDiagWav, type DiagCapture, type DiagMark } from '../src/audio/diag';
 import { DetectorHost } from '../src/audio/detectorHost';
 import { resolveTuning, tuningHash, type DetectorEvent } from '../src/audio/PitchDetector';
 import { getSongDef } from '../src/data/songs';
@@ -28,6 +28,14 @@ describe('plik nagrania diagnostycznego', () => {
     expect(d.samples.length).toBe(1000);
     for (let i = 0; i < 1000; i++) expect(Math.abs(d.samples[i] - Math.sin(i / 7) * 0.5)).toBeLessThanOrEqual(1 / 32768 + 1e-9);
     expect(d.meta).toEqual(c.meta);
+  });
+
+  it('plik do wysyłki z części (nagłówek + próbki bez kopii) jest bajt w bajt taki jak encodeDiagWav', async () => {
+    for (const n of [999, 1000]) {
+      const c = capture(n, { context: { note: n % 2 ? 'x' : 'xy' } });
+      const parts = new Uint8Array(await new Blob(diagWavParts(c)).arrayBuffer());
+      expect(parts).toEqual(encodeDiagWav(c));
+    }
   });
 
   it('nagłówki RIFF i dopełnienie bloku o nieparzystej długości', () => {

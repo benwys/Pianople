@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { audio } from '../../audio/AudioEngine';
+import { idleSeconds } from '../../games/practice';
 import { input } from '../../input/InputHub';
 import { chordName } from '../../music/chords';
 import { midiToFreq, noteName, polishOctaveName } from '../../music/theory';
 import { goUp } from '../../router';
+import { recordPractice } from '../../store/progress';
 import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
+import { useWakeLock } from '../hooks';
 import { MicChip } from '../MicChip';
 import { Stepper, TopBar } from '../kit';
 import { drawPiano, hitTest, layoutKeys, type HistoryNote, type KeyLayout } from '../render/piano';
@@ -81,6 +84,29 @@ export function FreePlay() {
   const layoutRef = useRef<{ layout: KeyLayout; kbTop: number; kbH: number } | null>(null);
   const rangeRef = useRef({ lo, hi: lo + octaves * 12 });
   rangeRef.current = { lo, hi: lo + octaves * 12 };
+  /** Czas praktyki liczony od pierwszego dźwięku; przerwy dłuższe niż 30 s się nie liczą. */
+  const practiceRef = useRef<{ seconds: number; last: number | null }>({ seconds: 0, last: null });
+  const micTryRef = useRef(Number.NEGATIVE_INFINITY);
+  useWakeLock(true);
+
+  const flushPractice = () => {
+    const clock = practiceRef.current;
+    if (clock.last === null) return;
+    const seconds = Math.round(clock.seconds + idleSeconds(clock.last, Date.now()));
+    clock.seconds = 0;
+    clock.last = null;
+    if (seconds >= 5) recordPractice(seconds, 'gra:wolna');
+  };
+
+  const startMicIfNeeded = () => {
+    const cfg = settingsStore.get();
+    if (!cfg.micWanted) return;
+    const wall = performance.now();
+    if (wall - micTryRef.current < 5000) return;
+    if (!['off', 'error', 'paused'].includes(audio.micState)) return;
+    micTryRef.current = wall;
+    void audio.startMic({ a4: cfg.a4, sensitivity: cfg.sensitivity, latencyMs: cfg.latencyMs });
+  };
 
   useEffect(() => {
     audio.setFreePlay(true);
@@ -88,10 +114,31 @@ export function FreePlay() {
   }, []);
 
   useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushPractice();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      flushPractice();
+    };
+  }, []);
+
+  useEffect(() => {
     input.start();
     return input.subscribe((e) => {
       const now = audio.now();
       if (e.type === 'on') {
+        const wall = Date.now();
+        const clock = practiceRef.current;
+        if (clock.last === null) {
+          clock.seconds = 0;
+          clock.last = wall;
+        } else {
+          clock.seconds += idleSeconds(clock.last, wall);
+          clock.last = wall;
+        }
+        startMicIfNeeded();
         history.current.push({ midi: e.midi, t0: now, t1: null, color: SOURCE_COLOR[e.source] });
         if (history.current.length > 200) history.current.shift();
         const s = settingsStore.get();

@@ -221,7 +221,8 @@ function melody(rng: Rng, plan: BarPlan[], m: Meter, maxLeap: number, start: num
 
 function planBars(rng: Rng, cfg: LevelCfg, m: Meter): BarPlan[] {
   const { body, end } = rhythmCells(m, cfg.level);
-  const harmony: Chord[] = cfg.bars === 8 ? [...pick(rng, OPEN4), ...pick(rng, PLAN4)] : pick(rng, PLAN4);
+  // kopia tablicy: plan poziomu 2 zmienia harmonogram, a nie stałą `PLAN4` na resztę sesji
+  const harmony: Chord[] = cfg.bars === 8 ? [...pick(rng, OPEN4), ...pick(rng, PLAN4)] : [...pick(rng, PLAN4)];
   // końce fraz: przy grze na zmianę prawa ręka kończy na dominancie po 2 taktach, lewa na tonice
   const ends = cfg.texture === 'alternate' ? [1, 3] : cfg.bars === 8 ? [3, 7] : [3];
   if (cfg.texture === 'alternate') harmony[1] = 'V';

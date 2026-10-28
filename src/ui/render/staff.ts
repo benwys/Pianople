@@ -1,4 +1,5 @@
 import type { NoteMark } from '../../engine/ExerciseEngine';
+import { displayBarNumber } from '../../music/bars';
 import type { DynamicMark, Hairpin, PedalMark } from '../../music/marks';
 import { pedalSpans } from '../../music/playback';
 import { keySignatureAlterations, noteName, spelledOctave, type NamingSystem } from '../../music/theory';
@@ -39,6 +40,8 @@ export interface StaffFrame {
   barLength: number;
   pickup: number;
   totalBeats: number;
+  /** Przesunięcie numerów taktów — fragmenty lekcji pokazują numery z całości utworu. */
+  barOffset?: number;
   accidentals: Map<number, number | null>;
   treble: boolean;
   bass: boolean;
@@ -1336,7 +1339,7 @@ export function drawStaff(ctx: CanvasRenderingContext2D, f: StaffFrame): number 
     const x = bx + u * 0.4;
     if (x < left || x > w - u * 0.5) continue;
     if (s.index === 0 || (dense && s.index % 2 === 0)) continue;
-    ctx.fillText(String(s.index), x, numberY);
+    ctx.fillText(String(displayBarNumber(s.index, f.barOffset ?? 0)), x, numberY);
   }
   ctx.textBaseline = 'alphabetic';
 

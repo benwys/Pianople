@@ -1,4 +1,4 @@
-import { diagFileName, encodeDiagWav, type DiagCapture } from '../audio/diag';
+import { diagFileName, diagWavParts, type DiagCapture } from '../audio/diag';
 import { settingsStore } from '../store/settings';
 
 /** Dane aplikacji dopisywane do każdego nagrania diagnostycznego (ręcznego i automatycznego). */
@@ -14,7 +14,8 @@ export function diagContext(): Record<string, unknown> {
 
 export function diagFile(capture: DiagCapture): File {
   const name = diagFileName(new Date(String(capture.meta.context.startedAt ?? Date.now())));
-  return new File([encodeDiagWav(capture) as BlobPart], name, { type: 'audio/wav' });
+  // dwie części zamiast jednego bufora: nagłówek + próbki (bez kopiowania ~29 MB przed wysyłką)
+  return new File(diagWavParts(capture), name, { type: 'audio/wav' });
 }
 
 /** Wysyła plik na serwer, z którego działa aplikacja (scripts/diag-server.py); zwraca nazwę nadaną przez serwer. */
@@ -37,10 +38,10 @@ export function uploadDiag(f: File, onProgress?: (p: number) => void): Promise<s
         }
         resolve(name);
       } else {
-        reject(new Error(xhr.status === 404 || xhr.status === 405 ? 'Serwer nie przyjmuje nagrań — zapisz plik.' : `Błąd serwera (${xhr.status}).`));
+        reject(new Error(xhr.status === 404 || xhr.status === 405 ? 'Serwer nie przyjmuje nagrań.' : `Błąd serwera (${xhr.status}).`));
       }
     };
-    xhr.onerror = () => reject(new Error('Brak połączenia z serwerem — zapisz plik.'));
+    xhr.onerror = () => reject(new Error('Brak połączenia z serwerem.'));
     xhr.send(f);
   });
 }

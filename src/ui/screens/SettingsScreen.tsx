@@ -7,6 +7,7 @@ import { go } from '../../router';
 import { dailyStore } from '../../store/daily';
 import { plansStore } from '../../store/plans';
 import { resetProgress } from '../../store/progress';
+import { STORE_REGISTRY } from '../../store/registry';
 import { settingsStore, type Settings } from '../../store/settings';
 import { formatBytes, storageInfo, type StorageInfo } from '../../store/storage';
 import { useStore } from '../../store/store';
@@ -35,6 +36,11 @@ const NAMINGS: { v: NamingSystem; label: string; title: string }[] = [
 ];
 
 const GOAL_OPTIONS = [5, 10, 15, 20, 30].map((v) => ({ v, label: String(v), title: `${v} minut` }));
+
+// Diagnostyka w Postępach: wersje schematów i sklepy wczytane awaryjnie (health nie zmienia się po starcie).
+const STORE_VERSIONS = [...new Set(STORE_REGISTRY.map((entry) => entry.schema.version))].join(', ');
+const STORE_BLOCKED = STORE_REGISTRY.filter((entry) => entry.store.health.blocked).length;
+const STORE_REPAIRED = STORE_REGISTRY.filter((entry) => entry.store.health.status === 'repaired').length;
 
 const KEY_ROWS: { label: string; keys: string[]; black: number[] }[] = [
   { label: 'C3', keys: ['Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M'], black: [1, 3, 6, 8, 10] },
@@ -126,8 +132,10 @@ export function SettingsScreen() {
               <MicTest naming={s.naming} />
 
               <p className="se-hint se-wide">
-                Wskaźnik pokazuje poziom z ostatniej chwili. Dźwięk jest analizowany lokalnie;{' '}
-                {autoDiag ? 'nagrania ćwiczeń trafiają na serwer aplikacji, dopóki włączone jest „Nagrywaj ćwiczenia”.' : 'wysyłasz go tylko sam, jako nagranie diagnostyczne.'}
+                Wskaźnik pokazuje poziom z ostatniej chwili. Dźwięk jest analizowany lokalnie na żywo;{' '}
+                {autoDiag
+                  ? 'nagrania ćwiczeń (dźwięk, dane detektora, model urządzenia, nazwa mikrofonu) trafiają na serwer autora aplikacji, dopóki włączone jest „Wysyłaj nagrania ćwiczeń do diagnostyki”.'
+                  : 'nagranie diagnostyczne wysyłasz tylko sam, przyciskiem w oknie diagnostyki.'}
               </p>
 
               <div className="row se-cal-row enter" style={{ ['--i' as string]: 2 }}>
@@ -142,10 +150,13 @@ export function SettingsScreen() {
               {AUTO_DIAG_AVAILABLE && (
                 <div className="set-row enter" style={{ ['--i' as string]: 3 }}>
                   <div className="lbl">
-                    <span>Nagrywaj ćwiczenia</span>
-                    <small className="se-desc">Każde ćwiczenie z mikrofonem wysyła się samo jako nagranie diagnostyczne</small>
+                    <span>Wysyłaj nagrania ćwiczeń do diagnostyki</span>
+                    <small className="se-desc">
+                      Dźwięk z mikrofonu, dane detektora, model urządzenia i nazwa mikrofonu trafiają na serwer autora aplikacji, żeby ulepszać
+                      rozpoznawanie dźwięku. Domyślnie włączone; nieudaną wysyłkę ponawiamy.
+                    </small>
                   </div>
-                  <Switch on={s.autoDiag} onChange={(v) => set({ autoDiag: v })} label="Nagrywaj ćwiczenia" />
+                  <Switch on={s.autoDiag} onChange={(v) => set({ autoDiag: v })} label="Wysyłaj nagrania ćwiczeń do diagnostyki" />
                 </div>
               )}
             </Group>
@@ -358,8 +369,11 @@ export function SettingsScreen() {
             <Group label="Prywatność i instalacja" className="se-group se-privacy-group">
               <div className="well se-privacy">
                 <p className="se-privacy-text">
-                  Wszystko zostaje na tym urządzeniu. Dźwięk z mikrofonu jest analizowany lokalnie i nie jest wysyłany, {autoDiag ? 'poza nagraniami ćwiczeń (Mikrofon → „Nagrywaj ćwiczenia”).' : 'chyba że sam wyślesz nagranie diagnostyczne.'} Aplikację możesz
-                  zainstalować z menu przeglądarki („Dodaj do ekranu głównego”) i używać offline.
+                  Postępy i ustawienia zostają w pamięci tej przeglądarki. Dźwięk z mikrofonu jest analizowany lokalnie na żywo, ale{' '}
+                  {autoDiag
+                    ? 'nagrania ćwiczeń (dźwięk, dane detektora, model urządzenia, nazwa mikrofonu) są wysyłane na serwer autora aplikacji, dopóki włączone jest „Wysyłaj nagrania ćwiczeń do diagnostyki”.'
+                    : 'nagranie diagnostyczne wysyłasz tylko sam, z okna diagnostyki.'}{' '}
+                  Aplikację możesz zainstalować z menu przeglądarki („Dodaj do ekranu głównego”) i używać offline.
                 </p>
                 <p className="se-privacy-text se-privacy-more se-wide">
                   Postępy zapisują się w pamięci przeglądarki. Wyczyszczenie danych strony usunie je tak samo jak przycisk „Wyzeruj postępy”.
@@ -374,7 +388,18 @@ export function SettingsScreen() {
                       : 'Przeglądarka może usunąć dane (Safari po 7 dniach bez otwierania, chyba że aplikacja jest na ekranie głównym)'}
                   </span>
                 </div>
-                <div className="se-storage-size">Dane Pianople: {storage ? formatBytes(storage.appBytes) : '—'}</div>
+                <div className="se-storage-size">
+                  Dane Pianople: {storage ? formatBytes(storage.appBytes) : '—'}
+                  {storage && storage.rescueBytes > 0 ? ` (+ ${formatBytes(storage.rescueBytes)} w kopiach ratunkowych)` : ''}
+                </div>
+                <div className="se-storage-size">
+                  Schematy sklepów: {STORE_VERSIONS}
+                  {STORE_BLOCKED > 0
+                    ? ` · zapis wstrzymany w ${STORE_BLOCKED}`
+                    : STORE_REPAIRED > 0
+                      ? ` · naprawione przy wczytaniu: ${STORE_REPAIRED}`
+                      : ' · bez błędów'}
+                </div>
               </div>
             </Group>
           </div>

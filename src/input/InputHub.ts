@@ -37,6 +37,19 @@ class InputHub {
     if (this.started) return;
     this.started = true;
     audio.onFrame((f) => this.onMicFrame(f));
+    // nowy kontekst audio zaczyna zegar od zera — wpisy echa z poprzedniego zegara przesuwamy razem z nim
+    audio.onClock((delta) => {
+      const now = audio.now();
+      for (const [midi, until] of [...this.echo]) {
+        const t = until + delta;
+        if (t > now) this.echo.set(midi, t);
+        else this.echo.delete(midi);
+      }
+    });
+    // po wyłączeniu mikrofonu nie zostają podświetlone klawisze z ostatniej ramki
+    audio.onState(() => {
+      if (audio.micState !== 'on' && audio.micState !== 'starting') this.micActive = [];
+    });
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', () => this.releaseAll('keyboard'));
@@ -82,20 +95,25 @@ class InputHub {
   /** Klawisz ekranowy albo klawiatura komputera: gra syntezator i wysyła zdarzenie. */
   press(midi: number, source: 'touch' | 'keyboard', velocity = 0.75): void {
     if (this.heldBy(source).has(midi)) return;
-    void audio.ensure().then(() => audio.synth?.noteOn(midi, velocity));
-    this.markEcho(midi);
     this.emit({ type: 'on', midi, time: audio.now(), velocity, source });
+    // `ensure` może czekać na wznowienie kontekstu: po puszczeniu klawisza nie wolno już zaczynać nuty
+    void audio.ensure().then(() => {
+      if (!this.heldBy(source).has(midi)) return;
+      // echo mierzone zegarem gotowego kontekstu (przed jego utworzeniem `now()` to zegar ścienny)
+      this.markEcho(midi);
+      audio.synth?.noteOn(midi, velocity);
+    });
   }
 
-  release(midi: number, source: 'touch' | 'keyboard'): void {
+  release(midi: number, source: 'touch' | 'keyboard' | 'midi'): void {
     if (!this.heldBy(source).has(midi)) return;
-    audio.synth?.noteOff(midi);
+    if (source !== 'midi' || settingsStore.get().synthForMidi) audio.synth?.noteOff(midi);
     this.emit({ type: 'off', midi, time: audio.now(), velocity: 0, source });
   }
 
   releaseAll(source: InputSource): void {
     for (const m of [...this.heldBy(source)]) {
-      if (source === 'touch' || source === 'keyboard') this.release(m, source);
+      if (source !== 'mic') this.release(m, source);
     }
   }
 
@@ -144,12 +162,19 @@ class InputHub {
     if (!nav.requestMIDIAccess) return;
     try {
       const access = await nav.requestMIDIAccess();
+      let bound = new Set<MIDIInput>();
       const bind = () => {
+        const next = new Set<MIDIInput>();
         this.midiInputs = [];
         access.inputs.forEach((input) => {
+          next.add(input);
           this.midiInputs.push(input.name ?? 'MIDI');
           input.onmidimessage = (msg) => this.onMidi(msg);
         });
+        // urządzenie mogło zniknąć z trzymanym klawiszem — bez tego nuta wisi do końca
+        const removed = [...bound].some((input) => !next.has(input));
+        bound = next;
+        if (removed) this.releaseAll('midi');
         for (const l of this.midiListeners) l();
       };
       access.onstatechange = bind;
@@ -169,7 +194,12 @@ class InputHub {
     const lag = (performance.now() - msg.timeStamp) / 1000;
     const time = audio.now() - (lag > 0 && lag < 0.25 ? lag : 0);
     if (cmd === 0x90 && vel > 0) {
-      if (settingsStore.get().synthForMidi) void audio.ensure().then(() => audio.synth?.noteOn(midi, vel / 127));
+      if (settingsStore.get().synthForMidi) {
+        // jak przy klawiaturze: szybkie puszczenie przed wznowieniem kontekstu nie może zostawić nuty
+        void audio.ensure().then(() => {
+          if (this.heldBy('midi').has(midi)) audio.synth?.noteOn(midi, vel / 127);
+        });
+      }
       this.markEcho(midi);
       this.emit({ type: 'on', midi, time, velocity: vel / 127, source: 'midi' });
     } else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) {

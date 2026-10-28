@@ -4,6 +4,7 @@ import {
   answerLetterLabel,
   applyAnswer,
   averageResponse,
+  bestKey,
   checkAnswer,
   checkNameAnswer,
   emptyStats,
@@ -229,5 +230,12 @@ describe('punktacja i podsumowanie', () => {
   it('klawiatura dostaje zakres poziomu z zapasem', () => {
     expect(keyboardRange(levelDef(1, 'treble'))).toEqual([57, 69]);
     expect(keyboardRange(levelDef(1, 'bass'))).toEqual([50, 62]);
+  });
+
+  it('rekord rozróżnia sposób odpowiedzi i dowolną oktawę', () => {
+    expect(bestKey('treble', 1, 'training', 'instrument', false)).not.toBe(bestKey('treble', 1, 'training', 'name', false));
+    expect(bestKey('treble', 1, 'training', 'instrument', false)).not.toBe(bestKey('treble', 1, 'training', 'instrument', true));
+    // przy odpowiedzi nazwą oktawa nie ma znaczenia
+    expect(bestKey('treble', 1, 'training', 'name', true)).toBe(bestKey('treble', 1, 'training', 'name', false));
   });
 });

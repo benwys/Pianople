@@ -1,20 +1,32 @@
-import { userSongsStore } from '../data/userSongs';
+import { userSongsSchema, userSongsStore } from '../data/userSongs';
+import { earTrainingSchema } from '../games/earTrainingStore';
+import { noteQuizSchema } from '../games/noteQuizStore';
 import { TECH_KINDS } from '../music/gen/technique';
 import { parseSong } from '../music/song';
 import type { SongDef } from '../music/types';
 import { plural } from '../ui/format';
-import { parseProgressBackup, progressStore } from './progress';
-import { DEFAULT_SETTINGS, settingsStore, type Settings } from './settings';
+import { dailySchema } from './daily';
+import { drillsSchema } from './drills';
+import { plansSchema } from './plans';
+import { practiceSchema } from './practice';
+import { libraryPrefsSchema, sightChoiceSchema, techniqueChoiceSchema } from './prefs';
+import { parseProgressBackup, progressSchema, progressStore } from './progress';
+import { BACKUP_PARTS, storeSchemaFor, type BackupPart } from './registry';
+import {
+  isPlainObject,
+  migrateValue,
+  readVersion,
+  stamp,
+  type KeyValueStorage,
+  type LoadStatus,
+} from './schema';
+import { DEFAULT_SETTINGS, settingsSchema, settingsStore, type Settings } from './settings';
+
+export type { BackupPart };
+export { BACKUP_PARTS };
 
 /** Pamięć przeglądarki — wstrzykiwana w testach, domyślnie `localStorage`. */
-export interface BackupStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem?(key: string): void;
-}
-
-
-export type BackupPart = 'progress' | 'songs' | 'games' | 'settings' | 'calibration';
+export type BackupStorage = KeyValueStorage;
 
 export interface PartSummary {
   part: BackupPart;
@@ -37,32 +49,21 @@ export type ParsedBackup =
 export const BACKUP_VERSION = 2;
 export const BACKUP_NOTICE_KEY = 'pianople.backup.notice';
 
-const PROGRESS_KEY = 'pianople.progress.v1';
-const DAILY_KEY = 'pianople.daily.v1';
-const USERSONGS_KEY = 'pianople.usersongs.v1';
-const PRACTICE_KEY = 'pianople.practice.v1';
-const PLANS_KEY = 'pianople.plans.v1';
-const SETTINGS_KEY = 'pianople.settings.v1';
+const PROGRESS_KEY = progressSchema.key;
+const DAILY_KEY = dailySchema.key;
+const USERSONGS_KEY = userSongsSchema.key;
+const PRACTICE_KEY = practiceSchema.key;
+const PLANS_KEY = plansSchema.key;
+const LIBRARY_KEY = libraryPrefsSchema.key;
+const SETTINGS_KEY = settingsSchema.key;
+const NOTEQUIZ_KEY = noteQuizSchema.key;
+const EAR_KEY = earTrainingSchema.key;
+const DRILLS_KEY = drillsSchema.key;
+const TECHNIQUE_KEY = techniqueChoiceSchema.key;
+const SIGHT_KEY = sightChoiceSchema.key;
 
 /** Kalibracja jest częścią ustawień — przy imporcie podmienia tylko te trzy pola. */
 const CALIBRATION_FIELDS = ['a4', 'sensitivity', 'latencyMs'] as const;
-
-/**
- * Rejestr części kopii: etykiety, klucze w pamięci i domyślny wybór przy imporcie.
- * Plan dnia (`pianople.daily.v1`) nie jest w kopii: wynika z postępów i po imporcie układa się od nowa.
- */
-export const BACKUP_PARTS: readonly { part: BackupPart; label: string; keys: readonly string[]; defaultOn: boolean }[] = [
-  { part: 'progress', label: 'Postępy i odznaki', keys: [PROGRESS_KEY], defaultOn: true },
-  { part: 'songs', label: 'Moje utwory', keys: [USERSONGS_KEY, PRACTICE_KEY, PLANS_KEY], defaultOn: true },
-  {
-    part: 'games',
-    label: 'Gry i ćwiczenia',
-    keys: ['pianople.notequiz.v1', 'pianople.ear.v1', 'pianople.drills.v1', 'pianople.technique.v1', 'pianople.sight.v1'],
-    defaultOn: true,
-  },
-  { part: 'settings', label: 'Ustawienia', keys: [SETTINGS_KEY], defaultOn: true },
-  { part: 'calibration', label: 'Kalibracja mikrofonu', keys: [SETTINGS_KEY], defaultOn: false },
-];
 
 /**
  * Kształt sklepu przenoszonego z kopii bez osobnych reguł. Zły wpis mapy wypada, zły typ pola rekordu odrzuca rekord,
@@ -82,7 +83,7 @@ const BEST_RECORD: Shape = { fields: { best: 'number', stars: 'number', plays: '
 const STORE_SHAPES: Readonly<Record<string, Shape>> = {
   [PRACTICE_KEY]: { fields: { songs: { mapOf: { fields: { from: 'number', to: 'number', loop: 'boolean', accel: 'boolean' } } } }, partial: true },
   [PLANS_KEY]: { fields: { songs: { mapOf: { mapOf: BEST_RECORD } } }, partial: true },
-  'pianople.notequiz.v1': {
+  [NOTEQUIZ_KEY]: {
     fields: {
       weights: { mapOf: { mapOf: 'number' } },
       best: { mapOf: { fields: { score: 'number', plays: 'number', last: 'number' } } },
@@ -90,14 +91,21 @@ const STORE_SHAPES: Readonly<Record<string, Shape>> = {
     },
     partial: true,
   },
-  'pianople.ear.v1': { fields: { best: { mapOf: 'number' }, plays: { mapOf: 'number' } }, partial: true },
-  'pianople.drills.v1': {
+  [EAR_KEY]: { fields: { best: { mapOf: 'number' }, plays: { mapOf: 'number' } }, partial: true },
+  [DRILLS_KEY]: {
     fields: { tech: { mapOf: BEST_RECORD }, levels: { mapOf: { fields: { plays: 'number', sum: 'number', best: 'number', seed: 'number' } } } },
     partial: true,
   },
-  'pianople.technique.v1': { fields: { kind: { oneOf: TECH_KINDS.map((k) => k.id) }, key: 'string', hands: 'string' }, partial: true },
-  'pianople.sight.v1': { fields: { mode: { oneOf: ['a-vista', 'rytm'] }, level: 'number' }, partial: true },
+  [TECHNIQUE_KEY]: { fields: { kind: { oneOf: TECH_KINDS.map((k) => k.id) }, key: 'string', hands: 'string' }, partial: true },
+  [SIGHT_KEY]: { fields: { mode: { oneOf: ['a-vista', 'rytm'] }, level: 'number' }, partial: true },
+  [LIBRARY_KEY]: {
+    fields: { view: { oneOf: ['list', 'grid'] }, sort: { oneOf: ['difficulty', 'title', 'composer', 'recent'] } },
+    partial: true,
+  },
 };
+
+/** Klucze sklepów z ogólnym walidatorem kształtu — test rejestru pilnuje pokrycia wszystkich części kopii. */
+export const SHAPED_STORE_KEYS: ReadonlySet<string> = new Set(Object.keys(STORE_SHAPES));
 
 const BAD = Symbol('bad');
 
@@ -123,11 +131,11 @@ function sanitize(v: unknown, shape: Shape): unknown {
 }
 
 const GAME_DETAILS: Record<string, string> = {
-  'pianople.notequiz.v1': 'czytanie nut',
-  'pianople.ear.v1': 'słuch',
-  'pianople.drills.v1': 'ćwiczenia',
-  'pianople.technique.v1': 'technika',
-  'pianople.sight.v1': 'a vista',
+  [NOTEQUIZ_KEY]: 'czytanie nut',
+  [EAR_KEY]: 'słuch',
+  [DRILLS_KEY]: 'ćwiczenia',
+  [TECHNIQUE_KEY]: 'technika',
+  [SIGHT_KEY]: 'a vista',
 };
 
 function resolveStorage(storage?: BackupStorage): BackupStorage {
@@ -135,10 +143,6 @@ function resolveStorage(storage?: BackupStorage): BackupStorage {
   const ls = (globalThis as { localStorage?: BackupStorage }).localStorage;
   if (!ls) throw new Error('Brak pamięci przeglądarki.');
   return ls;
-}
-
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 function isNumber(v: unknown): v is number {
@@ -150,7 +154,7 @@ function isNonEmptyString(v: unknown): v is string {
 }
 
 /** Surowy stan sklepu z pamięci przeglądarki; brak i niepoprawny JSON dają `undefined`. */
-function readStore(storage: BackupStorage, key: string): unknown {
+function readStore(storage: BackupStorage, key: string): Record<string, unknown> | undefined {
   let raw: string | null;
   try {
     raw = storage.getItem(key);
@@ -171,24 +175,46 @@ export function exportBackup(opts: { storage?: BackupStorage; now?: Date } = {})
   const storage = resolveStorage(opts.storage);
   const now = opts.now ?? new Date();
   const stores: Record<string, unknown> = {};
+  const problems: { key: string; status: LoadStatus }[] = [];
   const done = new Set<string>();
+
+  const noteHealth = (key: string, health: { status: LoadStatus; blocked: boolean }): boolean => {
+    if (health.status === 'blocked' || health.status === 'repaired') problems.push({ key, status: health.status });
+    return health.blocked;
+  };
 
   for (const def of BACKUP_PARTS) {
     if (def.part === 'calibration') continue; // te same pola co ustawienia — eksportujemy je raz
     for (const key of def.keys) {
       if (done.has(key)) continue;
       done.add(key);
-      if (key === PROGRESS_KEY) stores[key] = progressStore.get();
-      else if (key === USERSONGS_KEY) stores[key] = userSongsStore.get();
-      else if (key === SETTINGS_KEY) stores[key] = settingsStore.get();
-      else {
+      if (key === PROGRESS_KEY) {
+        if (noteHealth(key, progressStore.health)) continue;
+        stores[key] = stamp(progressStore.get(), progressSchema.version);
+      } else if (key === USERSONGS_KEY) {
+        if (noteHealth(key, userSongsStore.health)) continue;
+        stores[key] = stamp(userSongsStore.get(), userSongsSchema.version);
+      } else if (key === SETTINGS_KEY) {
+        if (noteHealth(key, settingsStore.health)) continue;
+        stores[key] = stamp(settingsStore.get(), settingsSchema.version);
+      } else {
         const value = readStore(storage, key);
-        if (value !== undefined) stores[key] = value;
+        if (value === undefined) continue;
+        const meta = storeSchemaFor(key);
+        const version = readVersion(value);
+        if (meta && version > meta.version) {
+          // Nowszy kształt niż zna ta wersja aplikacji — nie kopiujemy danych, których nie rozumiemy.
+          problems.push({ key, status: 'blocked' });
+          continue;
+        }
+        stores[key] = stamp(value, version);
       }
     }
   }
 
-  return JSON.stringify({ app: 'pianople', version: BACKUP_VERSION, exportedAt: now.toISOString(), stores }, null, 2);
+  const file: Record<string, unknown> = { app: 'pianople', version: BACKUP_VERSION, exportedAt: now.toISOString(), stores };
+  if (problems.length > 0) file.problems = problems;
+  return JSON.stringify(file, null, 2);
 }
 
 /** Kształt utworu użytkownika; samo parsowanie nut sprawdzamy osobno, bo może się wywrócić. */
@@ -259,6 +285,20 @@ function summary(part: BackupPart, detail: string): PartSummary {
   return { part, label: def.label, detail, defaultOn: def.defaultOn };
 }
 
+/**
+ * Migruje payload sklepu do bieżącego kształtu, zanim zobaczą go walidatory (`sanitize`, `parseProgressBackup`).
+ * `$v` z pliku jest zdejmowane — zapis przy imporcie i tak stempluje bieżącą wersję.
+ */
+function preparePayload(key: string, value: unknown): { ok: true; value: unknown } | { ok: false; error: string } {
+  if (!isPlainObject(value)) return { ok: true, value };
+  const meta = storeSchemaFor(key);
+  if (!meta) return { ok: true, value };
+  if (readVersion(value) > meta.version) return { ok: false, error: 'Kopia z nowszej wersji aplikacji.' };
+  const migrated = migrateValue(meta, value);
+  if (!migrated.ok) return { ok: false, error: `Nie mogę wczytać kopii: ${migrated.error}` };
+  return { ok: true, value: migrated.value };
+}
+
 /** Czyta kopię w wersji 1 albo 2; zwraca tylko znane sklepy i podsumowanie części do wyboru. */
 export function parseBackup(text: string): ParsedBackup {
   let raw: unknown;
@@ -270,7 +310,11 @@ export function parseBackup(text: string): ParsedBackup {
   if (!isPlainObject(raw)) return { ok: false, error: 'Kopia zapasowa musi być obiektem.' };
   if (raw.app !== 'pianople') return { ok: false, error: 'To nie jest kopia zapasowa Pianople.' };
   if (raw.version === 1) {
-    const res = parseProgressBackup(text);
+    // Plik v1 ma pojedyncze `progress` bez `$v` — traktujemy je jako wersję 1 i migrujemy przed walidacją.
+    const prepared = preparePayload(PROGRESS_KEY, raw.progress);
+    if (!prepared.ok) return prepared;
+    const legacy = JSON.stringify({ app: 'pianople', version: 1, exportedAt: raw.exportedAt, progress: prepared.value });
+    const res = parseProgressBackup(legacy);
     if (!res.ok) return res;
     const exportedAt = typeof raw.exportedAt === 'string' ? Date.parse(raw.exportedAt) : NaN;
     return {
@@ -294,11 +338,13 @@ export function parseBackup(text: string): ParsedBackup {
 
   if (inStores[PROGRESS_KEY] !== undefined) {
     // Te same reguły co dla wersji 1 — budujemy z postępów plik w starym formacie.
+    const prepared = preparePayload(PROGRESS_KEY, inStores[PROGRESS_KEY]);
+    if (!prepared.ok) return prepared;
     const legacy = JSON.stringify({
       app: 'pianople',
       version: 1,
       exportedAt: raw.exportedAt,
-      progress: inStores[PROGRESS_KEY],
+      progress: prepared.value,
     });
     const res = parseProgressBackup(legacy);
     if (!res.ok) return res;
@@ -306,7 +352,9 @@ export function parseBackup(text: string): ParsedBackup {
   }
 
   if (inStores[USERSONGS_KEY] !== undefined) {
-    const rawSongs = inStores[USERSONGS_KEY];
+    const prepared = preparePayload(USERSONGS_KEY, inStores[USERSONGS_KEY]);
+    if (!prepared.ok) return prepared;
+    const rawSongs = prepared.value;
     if (isPlainObject(rawSongs) && Array.isArray(rawSongs.songs)) {
       const songs: SongDef[] = [];
       for (const rawSong of rawSongs.songs) {
@@ -320,12 +368,17 @@ export function parseBackup(text: string): ParsedBackup {
 
   for (const [key, shape] of Object.entries(STORE_SHAPES)) {
     if (inStores[key] === undefined) continue;
-    const clean = sanitize(inStores[key], shape);
+    const prepared = preparePayload(key, inStores[key]);
+    if (!prepared.ok) return prepared;
+    const clean = sanitize(prepared.value, shape);
     if (clean !== BAD) stores[key] = clean;
   }
 
-  const settings = inStores[SETTINGS_KEY];
-  if (isPlainObject(settings)) stores[SETTINGS_KEY] = settings;
+  if (inStores[SETTINGS_KEY] !== undefined) {
+    const prepared = preparePayload(SETTINGS_KEY, inStores[SETTINGS_KEY]);
+    if (!prepared.ok) return prepared;
+    if (isPlainObject(prepared.value)) stores[SETTINGS_KEY] = prepared.value;
+  }
 
   const parts: PartSummary[] = [];
   if (PROGRESS_KEY in stores) parts.push(summary('progress', detailProgress(stores[PROGRESS_KEY])));
@@ -351,15 +404,35 @@ export function applyBackup(parsed: ParsedBackup, parts: Set<BackupPart>, storag
   if (!parsed.ok) return;
   const target = resolveStorage(storage);
   const writes = new Map<string, string>();
+
+  const encode = (key: string, value: unknown): string | null => {
+    const meta = storeSchemaFor(key);
+    return meta && isPlainObject(value) ? JSON.stringify(stamp(value, meta.version)) : null;
+  };
+
   for (const part of ['progress', 'songs', 'games'] as const) {
     if (!parts.has(part)) continue;
     const def = BACKUP_PARTS.find((p) => p.part === part)!;
-    for (const key of def.keys) if (key in parsed.stores) writes.set(key, JSON.stringify(parsed.stores[key]));
+    for (const key of def.keys) {
+      if (!(key in parsed.stores)) continue;
+      const encoded = encode(key, parsed.stores[key]);
+      if (encoded) writes.set(key, encoded);
+    }
   }
   // plan dnia wybrany na podstawie starych postępów układa się od nowa z wczytanych
-  if (writes.has(PROGRESS_KEY)) writes.set(DAILY_KEY, '{}');
+  if (writes.has(PROGRESS_KEY)) writes.set(DAILY_KEY, JSON.stringify(stamp({}, dailySchema.version)));
   const settings = importedSettings(parsed.stores[SETTINGS_KEY], parts);
-  if (settings) writes.set(SETTINGS_KEY, JSON.stringify(settings));
+  if (settings) writes.set(SETTINGS_KEY, JSON.stringify(stamp(settings, settingsSchema.version)));
+
+  // Część „Ustawienia” obejmuje też drobne preferencje (np. widok biblioteki) — każda ze swoim `$v`.
+  if (parts.has('settings')) {
+    const def = BACKUP_PARTS.find((p) => p.part === 'settings')!;
+    for (const key of def.keys) {
+      if (key === SETTINGS_KEY) continue;
+      const encoded = encode(key, parsed.stores[key]);
+      if (encoded) writes.set(key, encoded);
+    }
+  }
 
   const before = new Map<string, string | null>();
   try {

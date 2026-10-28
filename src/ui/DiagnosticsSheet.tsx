@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { audio } from '../audio/AudioEngine';
 import type { DiagCapture } from '../audio/diag';
 import { clock } from './DiagHost';
+import { suppressAutoDiag } from './autoDiag';
 import { diagContext, diagFile, uploadDiag } from './diagSend';
 import { plural } from './format';
 import { Icon } from './Icons';
@@ -77,7 +78,10 @@ export default function DiagnosticsSheet({ onClose }: { onClose: () => void }) {
   };
 
   const discard = () => {
+    // przerwane nagranie automatyczne wycisza automat do końca tego ćwiczenia
+    const auto = audio.diagAuto || capture?.meta.context.auto === true;
     audio.discardDiagnostics();
+    if (auto) suppressAutoDiag();
     setCapture(null);
     setSending({ state: 'idle' });
   };
@@ -169,8 +173,8 @@ export default function DiagnosticsSheet({ onClose }: { onClose: () => void }) {
               {sending.state === 'sent'
                 ? `Wysłane (${sending.name}). Możesz nagrać kolejne.`
                 : sending.state === 'failed'
-                  ? sending.why
-                  : 'Wyślij nagranie na serwer, z którego działa aplikacja, albo zapisz plik u siebie. Plik zawiera tylko dźwięk z mikrofonu i dane detektora.'}
+                  ? `${sending.why} Możesz zapisać plik przyciskiem poniżej.`
+                  : 'Wyślij nagranie na serwer, z którego działa aplikacja, albo zapisz plik u siebie. Plik zawiera dźwięk z mikrofonu, dane detektora, model urządzenia (userAgent), nazwę mikrofonu, ustawienia i dziennik stanu mikrofonu.'}
             </p>
           )}
           <div className="row dg-actions">

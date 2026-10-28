@@ -1,4 +1,11 @@
 /* ───────── analiza wykonania ───────── */
+.rd-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
 .rd-summary {
   display: flex;
   align-items: center;
@@ -9,7 +16,7 @@
 .rd-strip {
   flex: 1;
   min-width: 0;
-  height: 1.3rem;
+  height: 1.5rem;
   display: flex;
   gap: 2px;
   padding: 2px;
@@ -20,8 +27,40 @@
 .rd-cell {
   flex: 1 1 0;
   min-width: 2px;
+  padding: 0;
+  border: 0;
   animation: cell-in 0.3s var(--ease) both;
   animation-delay: calc(0.2s + var(--i, 0) * 18ms);
+}
+
+.rd-cell.sel,
+.rd-bar.sel {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+  position: relative;
+  z-index: 1;
+}
+
+.rd-cell:focus-visible,
+.rd-bar:focus-visible,
+.rd-weak-btn:focus-visible {
+  outline: 2px solid var(--sea);
+  outline-offset: 1px;
+  position: relative;
+  z-index: 1;
+}
+
+.rd-basic {
+  font-size: 0.86rem;
+  color: var(--ink-2);
+  line-height: 1.25;
+}
+
+.rd-basic b {
+  color: var(--ink);
+  font-family: var(--f-pixel);
+  font-weight: 400;
+  font-size: 0.95rem;
 }
 
 .rd-ok {
@@ -71,7 +110,7 @@
 }
 
 .rd-bars.dense {
-  grid-template-columns: repeat(auto-fill, minmax(0.85rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(1.2rem, 1fr));
 }
 
 .rd-bar {
@@ -85,7 +124,7 @@
 }
 
 .rd-bars.dense .rd-bar {
-  height: 0.85rem;
+  height: 1.2rem;
 }
 
 .rd-bar b {
@@ -94,9 +133,120 @@
   font-size: 0.72rem;
 }
 
+.rd-bars.dense .rd-bar b {
+  font-size: 0.62rem;
+}
+
 .rd-bar.rd-ok b,
 .rd-bar.rd-bad b {
   color: var(--paper-hi);
+}
+
+.rd-bar-detail {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-width: 0;
+  padding: 0.45rem 0.65rem;
+  border: var(--bw) solid var(--ink);
+  background: var(--paper-hi);
+}
+
+.rd-bar-detail-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+}
+
+.rd-bar-detail-pct {
+  font-family: var(--f-pixel);
+  font-weight: 400;
+  font-size: 1.9rem;
+  line-height: 0.95;
+}
+
+.rd-bar-facts {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4.2rem, 1fr));
+  gap: 0.2rem 0.6rem;
+}
+
+.rd-bar-facts div {
+  min-width: 0;
+}
+
+.rd-bar-facts dt {
+  font-family: var(--f-pixel);
+  font-size: 0.72rem;
+  line-height: 1;
+  color: var(--ink-2);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rd-bar-facts dd {
+  margin: 0;
+  font-family: var(--f-pixel);
+  font-size: 1.08rem;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.rd-weak {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.rd-weak-list {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.3rem;
+}
+
+.rd-weak-btn {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  padding: 0.28rem 0.45rem;
+  border: var(--bw) solid var(--ink);
+  background: var(--paper-hi);
+  font-size: 0.8rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.rd-weak-btn span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rd-weak-btn b {
+  font-family: var(--f-pixel);
+  font-weight: 400;
+  font-size: 0.95rem;
+}
+
+.rd-weak-btn.sel {
+  background: var(--pine);
+}
+
+.rd-allgood {
+  font-size: 0.86rem;
+  color: var(--ink-2);
 }
 
 .rd-legend {

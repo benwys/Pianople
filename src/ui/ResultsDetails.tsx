@@ -15,11 +15,15 @@ export interface ResultsDetailsProps {
   onPracticeBars?: (fromBar: number, toBar: number) => void;
 }
 
-/** Poniżej tylu ocenionych nut szczegóły tylko zaśmiecają okno. */
+/** Poniżej tylu ocenionych nut pokazujemy tylko podstawowe informacje o taktach. */
 const MIN_GRADED = 4;
 /** Zakres wskaźnika tempa: całe okno zaliczenia nuty (±300 ms). */
 const GAUGE_MS = 300;
 const BIAS_MS = 35;
+/** Ile najsłabszych taktów pokazujemy w szczegółach. */
+const WEAK_BARS = 3;
+/** Przy gęstej siatce numery pokazujemy co tyle komórek (maks. około dwunastu podpisów). */
+const DENSE_LABELS = 12;
 
 type Tab = 'bars' | 'timing' | 'notes' | 'tips';
 
@@ -30,6 +34,7 @@ function barClass(accuracy: number): string {
   return 'rd-bad';
 }
 
+/** Podpis taktu do `aria-label` i panelu z dużym opisem — bez polegania na `title`. */
 function barTitle(row: BarAnalysis): string {
   const bits = [`Takt ${row.bar}: ${Math.round(row.accuracy * 100)}%`, `trafione ${row.hits}/${row.notes}`];
   if (row.missed) bits.push(`pominięte ${row.missed}`);
@@ -37,6 +42,127 @@ function barTitle(row: BarAnalysis): string {
   if (row.meanErrorMs !== undefined) bits.push(`średnio ${row.meanErrorMs > 0 ? '+' : ''}${Math.round(row.meanErrorMs)} ms`);
   if (row.hesitationS !== undefined) bits.push(`szukanie ${row.hesitationS.toFixed(1)} s`);
   return bits.join(' · ');
+}
+
+/** Co ile komórek podpisać numery taktów w gęstej siatce (>48 taktów). */
+export function barNumberStep(count: number): number {
+  return count <= 48 ? 1 : Math.max(2, Math.ceil(count / DENSE_LABELS));
+}
+
+/** Czy w tym miejscu siatki pokazać numer taktu (pierwszy, co `step` i ostatni). */
+export function showBarNumber(index: number, count: number): boolean {
+  if (count <= 48) return true;
+  return index % barNumberStep(count) === 0 || index === count - 1;
+}
+
+/** Najsłabsze takty rosnąco po skuteczności (przy remisie — po numerze); idealne pomijamy. */
+export function weakestBars(bars: BarAnalysis[], limit = WEAK_BARS): BarAnalysis[] {
+  return bars
+    .filter((row) => row.accuracy < 1 - 1e-9)
+    .sort((a, b) => a.accuracy - b.accuracy || a.bar - b.bar)
+    .slice(0, limit);
+}
+
+/** Duży opis jednego taktu pod siatką — czytelny także po dotknięciu na telefonie. */
+function BarDetail({ row }: { row: BarAnalysis }) {
+  return (
+    <div className="rd-bar-detail" role="status" aria-live="polite" aria-atomic="true">
+      <div className="rd-bar-detail-head">
+        <span className="label">Takt {row.bar}</span>
+        <b className="rd-bar-detail-pct">{Math.round(row.accuracy * 100)}%</b>
+      </div>
+      <dl className="rd-bar-facts">
+        <div>
+          <dt>trafione</dt>
+          <dd>
+            {row.hits}/{row.notes}
+          </dd>
+        </div>
+        <div>
+          <dt>pominięte</dt>
+          <dd>{row.missed}</dd>
+        </div>
+        <div>
+          <dt>pomyłki</dt>
+          <dd>{row.wrong}</dd>
+        </div>
+        {row.meanErrorMs !== undefined ? (
+          <div>
+            <dt>średnio</dt>
+            <dd>{signed(row.meanErrorMs)} ms</dd>
+          </div>
+        ) : row.hesitationS !== undefined ? (
+          <div>
+            <dt>szukanie</dt>
+            <dd>{row.hesitationS.toFixed(1)} s</dd>
+          </div>
+        ) : null}
+      </dl>
+    </div>
+  );
+}
+
+/** Siatka taktów z dużym opisem wybranego taktu i listą najsłabszych — działa dotykiem i klawiaturą. */
+export function BarGrid({ bars, selected, onSelect }: { bars: BarAnalysis[]; selected: number | null; onSelect: (bar: number) => void }) {
+  const selectedRow = selected === null ? null : bars.find((row) => row.bar === selected) ?? null;
+  const weak = weakestBars(bars);
+  const dense = bars.length > 48;
+  return (
+    <div className="rd-pane">
+      {selectedRow && <BarDetail row={selectedRow} />}
+      <div className={`rd-bars ${dense ? 'dense' : ''}`}>
+        {bars.map((row, i) => (
+          <button
+            key={row.bar}
+            type="button"
+            className={`rd-bar ${barClass(row.accuracy)} ${row.bar === selected ? 'sel' : ''}`}
+            aria-label={barTitle(row)}
+            aria-pressed={row.bar === selected}
+            onClick={() => onSelect(row.bar)}
+            style={{ ['--i' as string]: Math.min(i, 40) }}
+          >
+            {showBarNumber(i, bars.length) && <b>{row.bar}</b>}
+          </button>
+        ))}
+      </div>
+      <p className="rd-legend">
+        <span>
+          <i className="rd-dot rd-ok" />≥95%
+        </span>
+        <span>
+          <i className="rd-dot rd-good" />≥80%
+        </span>
+        <span>
+          <i className="rd-dot rd-warn" />≥60%
+        </span>
+        <span>
+          <i className="rd-dot rd-bad" />&lt;60%
+        </span>
+      </p>
+      {weak.length ? (
+        <div className="rd-weak">
+          <span className="label">Najsłabsze takty</span>
+          <div className="rd-weak-list">
+            {weak.map((row) => (
+              <button
+                key={row.bar}
+                type="button"
+                className={`rd-weak-btn ${row.bar === selected ? 'sel' : ''}`}
+                aria-label={`Pokaż ${barTitle(row)}`}
+                aria-pressed={row.bar === selected}
+                onClick={() => onSelect(row.bar)}
+              >
+                <span>Takt {row.bar}</span>
+                <b>{Math.round(row.accuracy * 100)}%</b>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <p className="rd-allgood">Wszystkie takty na 100%.</p>
+      )}
+    </div>
+  );
 }
 
 function signed(v: number): string {
@@ -80,51 +206,37 @@ function DetailsSheet({
   naming,
   onClose,
   onPracticeBars,
+  initialBar,
+  short,
 }: {
   analysis: RunAnalysis;
   naming: NamingSystem;
   onClose: () => void;
   onPracticeBars?: (fromBar: number, toBar: number) => void;
+  /** Takt otwarty od razu po dotknięciu paska albo przycisk „Szczegóły”. */
+  initialBar?: number;
+  /** Krótkie ćwiczenie — tylko podstawowe informacje o taktach. */
+  short?: boolean;
 }) {
   const { bars, timing, troubleNotes, tips, worstRange } = analysis;
-  const practice = worstRange && onPracticeBars ? worstRange : null;
+  const practice = !short && worstRange && onPracticeBars ? worstRange : null;
   const [tab, setTab] = useState<Tab>('bars');
+  const [selected, setSelected] = useState<number | null>(() => {
+    const preferred = initialBar ?? weakestBars(bars)[0]?.bar;
+    return preferred ?? bars[0]?.bar ?? null;
+  });
+  const selectedRow = selected === null ? null : bars.find((row) => row.bar === selected) ?? null;
   const tabs: { v: Tab; label: string; icon: 'flag' | 'metronome' | 'notes' | 'bulb' }[] = [
     { v: 'bars', label: 'Takty', icon: 'flag' },
-    ...(timing ? [{ v: 'timing' as Tab, label: 'Rytm', icon: 'metronome' as const }] : []),
-    { v: 'notes', label: 'Dźwięki', icon: 'notes' },
-    ...(tips.length ? [{ v: 'tips' as Tab, label: 'Rady', icon: 'bulb' as const }] : []),
+    ...(!short && timing ? [{ v: 'timing' as Tab, label: 'Rytm', icon: 'metronome' as const }] : []),
+    ...(!short ? [{ v: 'notes' as Tab, label: 'Dźwięki', icon: 'notes' as const }] : []),
+    ...(!short && tips.length ? [{ v: 'tips' as Tab, label: 'Rady', icon: 'bulb' as const }] : []),
   ];
-  const dense = bars.length > 48;
   return (
     <Sheet title="Szczegóły wykonania" onClose={onClose} fixed className="rd-sheet">
       <Tabs tabs={tabs} value={tab} onChange={setTab} label="Szczegóły" />
       <div className="panel tab-panel rd-panel">
-        {tab === 'bars' && (
-          <div className="rd-pane" key="bars">
-            <div className={`rd-bars ${dense ? 'dense' : ''}`}>
-              {bars.map((row, i) => (
-                <span key={row.bar} className={`rd-bar ${barClass(row.accuracy)}`} title={barTitle(row)} aria-label={barTitle(row)} role="img" style={{ ['--i' as string]: Math.min(i, 40) }}>
-                  {!dense && <b>{row.bar}</b>}
-                </span>
-              ))}
-            </div>
-            <p className="rd-legend">
-              <span>
-                <i className="rd-dot rd-ok" />≥95%
-              </span>
-              <span>
-                <i className="rd-dot rd-good" />≥80%
-              </span>
-              <span>
-                <i className="rd-dot rd-warn" />≥60%
-              </span>
-              <span>
-                <i className="rd-dot rd-bad" />&lt;60%
-              </span>
-            </p>
-          </div>
-        )}
+        {tab === 'bars' && <BarGrid key="bars" bars={bars} selected={selectedRow?.bar ?? null} onSelect={setSelected} />}
         {tab === 'timing' && timing && (
           <div className="rd-pane" key="timing">
             <TimingGauge timing={timing} />
@@ -185,22 +297,53 @@ function DetailsSheet({
 export function ResultsDetails(props: ResultsDetailsProps) {
   const settings = useStore(settingsStore);
   const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<number | null>(null);
   const analysis = useMemo(() => analyzeRun(props.engine, { naming: settings.naming }), [props.engine, settings.naming]);
+  const short = props.result.hits + props.result.missed < MIN_GRADED;
+  const openAt = (bar?: number) => {
+    setSelected(bar ?? null);
+    setOpen(true);
+  };
 
-  if (props.result.hits + props.result.missed < MIN_GRADED) return null;
+  if (!analysis.bars.length) return null;
 
   return (
-    <div className="rd-summary">
-      <span className="label">Takty</span>
-      <div className="rd-strip">
-        {analysis.bars.map((row, i) => (
-          <span key={row.bar} className={`rd-cell ${barClass(row.accuracy)}`} title={barTitle(row)} aria-label={barTitle(row)} role="img" style={{ ['--i' as string]: Math.min(i, 30) }} />
-        ))}
+    <div className="rd-wrap">
+      <div className="rd-summary">
+        <span className="label">Takty</span>
+        <div className="rd-strip">
+          {analysis.bars.map((row, i) => (
+            <button
+              key={row.bar}
+              type="button"
+              className={`rd-cell ${barClass(row.accuracy)}`}
+              aria-label={barTitle(row)}
+              aria-haspopup="dialog"
+              onClick={() => openAt(row.bar)}
+              style={{ ['--i' as string]: Math.min(i, 30) }}
+            />
+          ))}
+        </div>
+        <button className="btn sm ghost rd-more" onClick={() => openAt(analysis.worstRange?.fromBar)} aria-label="Pokaż szczegóły wykonania">
+          <Icon name="search" /> Szczegóły
+        </button>
       </div>
-      <button className="btn sm ghost rd-more" onClick={() => setOpen(true)} aria-label="Pokaż szczegóły wykonania">
-        <Icon name="search" /> Szczegóły
-      </button>
-      {open && <DetailsSheet analysis={analysis} naming={settings.naming} onClose={() => setOpen(false)} onPracticeBars={props.onPracticeBars} />}
+      {short && (
+        <p className="rd-basic">
+          Krótkie ćwiczenie · <b>{Math.round(props.result.accuracy * 100)}%</b> · trafione {props.result.hits}/{props.result.total} · pominięte{' '}
+          {props.result.missed} · pomyłki {props.result.wrong}
+        </p>
+      )}
+      {open && (
+        <DetailsSheet
+          analysis={analysis}
+          naming={settings.naming}
+          onClose={() => setOpen(false)}
+          onPracticeBars={props.onPracticeBars}
+          initialBar={selected ?? undefined}
+          short={short}
+        />
+      )}
     </div>
   );
 }

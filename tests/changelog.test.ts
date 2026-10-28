@@ -21,7 +21,8 @@ describe('Co nowego', () => {
 
   it('zwraca wydania nowsze niż widziane', () => {
     expect(releasesSince()).toEqual([RELEASES[0]]);
-    expect(releasesSince('0.1.0')).toEqual([RELEASES[0]]);
+    expect(releasesSince('0.1.0')).toEqual(RELEASES.filter((r) => r.version !== '0.1.0'));
+    expect(releasesSince('0.2.0')).toEqual([RELEASES[0]]);
     expect(releasesSince(RELEASES[0].version)).toEqual([]);
     expect(releasesSince('99.0.0')).toEqual([]);
   });

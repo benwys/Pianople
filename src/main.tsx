@@ -9,12 +9,18 @@ import '@fontsource/sometype-mono/latin-ext-600.css';
 import '@fontsource-variable/doto/index.css';
 import { audio } from './audio/AudioEngine';
 import { consumeBackupNotice } from './store/backup';
+import { allowsUpdatePrompt, startUpdateWatch } from './pwa/update';
+import { onStoreProblem, type StoreProblem } from './store/schema';
 import { toast } from './ui/toast';
 import { input } from './input/InputHub';
 import { settingsStore } from './store/settings';
 import './styles.css';
 // ekrany importują własne arkusze — muszą dojść po globalnym, żeby go nadpisywać
 import { App } from './App';
+
+// Kolejka problemów sklepów z importu modułów (migracja, rescue, nowsza wersja) — musi powstać przed renderem.
+const storeProblems: StoreProblem[] = [];
+onStoreProblem((problem) => storeProblems.push(problem));
 
 input.start();
 // Kontekst audio powstaje przy pierwszym geście (wymóg przeglądarek), zanim zacznie się ćwiczenie. Safari na iPhonie
@@ -42,6 +48,16 @@ audio.configure({ a4: s.a4, sensitivity: s.sensitivity, latencyMs: s.latencyMs }
 const backupNotice = consumeBackupNotice();
 if (backupNotice) setTimeout(() => toast(backupNotice, 5000), 600);
 
+// Problemy sklepów pokazujemy po pierwszym renderze (ToastHost musi już słuchać). Maks. dwa komunikaty,
+// bo `toast()` wyświetla jedną wiadomość naraz.
+const writeBlocked = storeProblems.some((p) => p.kind === 'newer-schema' || p.kind === 'rescue-failed');
+const damaged = storeProblems.some((p) => p.kind === 'unreadable' || p.kind === 'migration-failed' || p.kind === 'repaired');
+const storeMessages: string[] = [];
+if (writeBlocked) storeMessages.push('Nie zapisuję nowych sesji: dane są z nowszej wersji albo zabrakło miejsca. Odśwież stronę z internetem i zrób kopię.');
+if (damaged) storeMessages.push('Część danych była uszkodzona — poprzednia wersja jest w kopii ratunkowej, aplikacja działa na odczytanych wartościach.');
+if (storeMessages.length > 0) setTimeout(() => toast(storeMessages[0], 12000), 700);
+if (storeMessages.length > 1) setTimeout(() => toast(storeMessages[1], 12000), 13000);
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
@@ -50,6 +66,11 @@ createRoot(document.getElementById('root')!).render(
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => undefined);
+    const registered = navigator.serviceWorker.register('./sw.js').catch(() => undefined);
+    // nowa wersja w otwartej PWA: pytamy version.json przy powrocie do aplikacji, ale nie w trakcie ćwiczenia
+    const canPrompt = () => document.visibilityState === 'visible' && allowsUpdatePrompt(location.hash);
+    void registered
+      .then(() => startUpdateWatch(__APP_VERSION__, canPrompt))
+      .catch(() => undefined);
   });
 }

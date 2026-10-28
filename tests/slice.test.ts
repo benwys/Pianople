@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ExerciseEngine } from '../src/engine/ExerciseEngine';
-import { barEnd, barRange } from '../src/music/bars';
+import { barEnd, barOfBeat, barRange } from '../src/music/bars';
 import { sliceSong } from '../src/music/slice';
 import { parseSong } from '../src/music/song';
 import type { SongDef } from '../src/music/types';
@@ -111,6 +111,14 @@ describe('sliceSong', () => {
     expect(sliceSong(baseSong, 4, 1)).toBe(baseSong);
     expect(sliceSong(baseSong, 2, 99).notes.map((n) => n.start)).toEqual([4, 8, 8, 12]);
     expect(sliceSong(baseSong, 99, 99).notes.map((n) => n.start)).toEqual([12]);
+  });
+
+  it('zachowuje przesunięcie numeracji przy wycinaniu fragmentu', () => {
+    const shifted = parseSong({ ...base, id: 'slice-offset', barOffset: 8 }).song;
+    const sliced = sliceSong(shifted, 10, 11);
+    expect(sliced.barOffset).toBe(8);
+    expect(barOfBeat(sliced, 4)).toBe(10);
+    expect(barOfBeat(sliced, 8)).toBe(11);
   });
 
   it('silnik na wycinku kończy tryb „czekaj na mnie” po zagraniu dokładnie jego nut', () => {

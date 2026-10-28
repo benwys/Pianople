@@ -53,7 +53,36 @@ function handMarks(step: PlanStep): ('R' | 'L')[] {
   return step.hands === 'both' ? ['R', 'L'] : [step.hands];
 }
 
-function StepCard({
+/** Próg skuteczności dla `STEP_PASS_STARS` — zgodny z `starsFor` (2 gwiazdki od 85%). */
+export const STEP_PASS_ACCURACY = 0.85;
+
+export interface StepScore {
+  /** Najlepszy wynik w procentach (0, gdy kroku jeszcze nie grano). */
+  bestPct: number;
+  /** Ile punktów procentowych brakuje do progu kroku (0 po zaliczeniu). */
+  missingPct: number;
+  done: boolean;
+  played: boolean;
+}
+
+function pointsWord(n: number): string {
+  return n === 1 ? 'punktu procentowego' : 'punktów procentowych';
+}
+
+/** Wynik kroku i brak do progu zaliczenia — także dla próby, która jeszcze nie przeszła. */
+export function stepScore(record?: StepRecord): StepScore {
+  const best = record?.best ?? 0;
+  const done = (record?.stars ?? 0) >= STEP_PASS_STARS;
+  return {
+    // przed progiem zaokrąglamy w dół, żeby „84% · brak 1 p.p.” nie wyglądało na zaliczone 85%
+    bestPct: done ? Math.round(best * 100) : Math.floor(best * 100),
+    missingPct: done ? 0 : Math.max(1, Math.ceil(STEP_PASS_ACCURACY * 100 - best * 100 - 1e-6)),
+    done,
+    played: !!record,
+  };
+}
+
+export function StepCard({
   id,
   step,
   index,
@@ -68,13 +97,18 @@ function StepCard({
   current: boolean;
   i: number;
 }) {
-  const done = (record?.stars ?? 0) >= STEP_PASS_STARS;
+  const score = stepScore(record);
+  const stateLabel = score.played
+    ? `. Najlepszy wynik ${score.bestPct}%${score.done ? '' : `, do zaliczenia brakuje ${score.missingPct} ${pointsWord(score.missingPct)}`}`
+    : current
+      ? '. Teraz'
+      : '';
   return (
     <button
-      className={`kp-step enter ${done ? 'done' : ''} ${current ? 'now' : ''}`}
+      className={`kp-step enter ${score.done ? 'done' : ''} ${current ? 'now' : ''}`}
       style={{ ['--i' as string]: i }}
       onClick={() => go(`/plan/${id}/${index + 1}`, true)}
-      aria-label={`Krok ${index + 1}: ${step.title}. ${step.sub}${done ? `. Najlepszy wynik ${Math.round((record?.best ?? 0) * 100)}%` : current ? '. Teraz' : ''}`}
+      aria-label={`Krok ${index + 1}: ${step.title}. ${step.sub}${stateLabel}`}
     >
       <span className="kp-num" aria-hidden="true">
         {index + 1}
@@ -92,9 +126,13 @@ function StepCard({
           ))}
         </span>
         <span className="kp-step-state">
-          {done ? (
+          {score.played ? (
             <>
-              <Icon name="check" /> {Math.round((record?.best ?? 0) * 100)}%
+              <span className="kp-step-best">
+                {score.done && <Icon name="check" />}
+                {score.bestPct}%
+              </span>
+              {!score.done && <span className="kp-step-missing">brak {score.missingPct} p.p.</span>}
             </>
           ) : current ? (
             'teraz'

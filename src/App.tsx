@@ -8,8 +8,9 @@ import { settingsStore } from './store/settings';
 import { requestPersistence } from './store/storage';
 import { onPersistError, useStore } from './store/store';
 import { Icon, type IconName } from './ui/Icons';
-import { Logo, Mascot } from './ui/kit';
+import { Logo, Mascot, Switch } from './ui/kit';
 import { DiagHost } from './ui/DiagHost';
+import { AUTO_DIAG_AVAILABLE } from './ui/autoDiag';
 import { MicChip, toggleMic } from './ui/MicChip';
 import { onToast, toast, type ToastMsg } from './ui/toast';
 import { WhatsNew } from './ui/WhatsNew';
@@ -84,9 +85,9 @@ function hasRail(first?: string, second?: string): boolean {
   return first === 'sciezka' || first === 'biblioteka' || first === 'statystyki' || first === 'ustawienia';
 }
 
-function Rail({ section }: { section: string }) {
+function Rail({ section, inert }: { section: string; inert?: boolean }) {
   return (
-    <nav className="rail" aria-label="Nawigacja">
+    <nav className="rail" aria-label="Nawigacja" inert={inert || undefined}>
       <button className={`rail-logo ${section === '' ? 'on' : ''}`} onClick={() => go('/')} aria-label="Start" title="Start">
         <Logo />
       </button>
@@ -112,11 +113,15 @@ function Rail({ section }: { section: string }) {
 
 function Onboarding() {
   const s = useStore(settingsStore);
+  const dialog = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!s.onboarded) dialog.current?.focus({ preventScroll: true });
+  }, [s.onboarded]);
   if (s.onboarded) return null;
   const done = () => settingsStore.set({ onboarded: true, seenVersion: __APP_VERSION__ });
   return (
     <div className="overlay fixed onboard-overlay">
-      <div className="dialog onboard" role="dialog" aria-modal="true" aria-labelledby="onboard-title">
+      <div className="dialog onboard" role="dialog" aria-modal="true" aria-labelledby="onboard-title" tabIndex={-1} ref={dialog}>
         <div className="onboard-hero">
           <Mascot mood="wave" className="onboard-mascot" />
         </div>
@@ -130,13 +135,25 @@ function Onboarding() {
             </li>
             <li>
               <b>2</b>
-              <span>Włącz mikrofon — usłyszę, które klawisze naciskasz. Dźwięk zostaje na tym urządzeniu.</span>
+              <span>Włącz mikrofon — usłyszę, które klawisze naciskasz. Dźwięk z mikrofonu jest analizowany na tym urządzeniu.</span>
             </li>
             <li>
               <b>3</b>
               <span>Bez pianina? Graj na ekranie, klawiaturze komputera albo przez USB-MIDI.</span>
             </li>
           </ol>
+          {AUTO_DIAG_AVAILABLE && (
+            <div className="set-row">
+              <div className="lbl">
+                <span>Wysyłaj nagrania ćwiczeń do diagnostyki</span>
+                <small>
+                  Dźwięk z mikrofonu, dane detektora, model urządzenia i nazwa mikrofonu trafiają na serwer autora aplikacji, żeby ulepszać
+                  rozpoznawanie dźwięku. Domyślnie włączone; wyłączysz to też w Ustawieniach → Mikrofon.
+                </small>
+              </div>
+              <Switch on={s.autoDiag} onChange={(v) => settingsStore.set({ autoDiag: v })} label="Wysyłaj nagrania ćwiczeń do diagnostyki" />
+            </div>
+          )}
           <div className="row">
             <button
               className="btn primary big"
@@ -185,7 +202,13 @@ function ToastHost() {
   return (
     <div key={msg.id} className={`toast ${leaving ? 'out' : ''}`} role="status">
       {msg.mood && <Mascot mood={msg.mood} className="toast-mascot" />}
-      <span>{msg.text}</span>
+      {msg.action ? (
+        <button type="button" onClick={msg.action}>
+          {msg.text}
+        </button>
+      ) : (
+        <span>{msg.text}</span>
+      )}
     </div>
   );
 }
@@ -250,15 +273,27 @@ export function App() {
 
   return (
     <div className={`app ${rail ? 'has-rail' : ''}`}>
-      {rail && <Rail section={section} />}
-      <main className="main">
+      <a
+        className="skip-link"
+        href="#main"
+        inert={!s.onboarded || undefined}
+        onClick={(e) => {
+          // trasa żyje w hashu — nie pozwalamy, żeby #main podmienił adres ekranu
+          e.preventDefault();
+          document.getElementById('main')?.focus();
+        }}
+      >
+        Przejdź do treści
+      </a>
+      {rail && <Rail section={section} inert={!s.onboarded} />}
+      <main className="main" id="main" tabIndex={-1} inert={!s.onboarded || undefined}>
         <Screen key={`${first ?? ''}/${second ?? ''}${third ? `/${third}` : ''}`} first={first} second={second} third={third} />
       </main>
       <Onboarding />
       <WhatsNew open={whatsNewOpen} onClose={() => setWhatsNewOpen(false)} />
       <DiagHost />
       <ToastHost />
-      <div className="rotate-hint" aria-hidden="true">
+      <div className="rotate-hint" role="alert">
         <div className="rotate-phone">
           <Mascot mood="wow" className="rotate-mascot" />
         </div>

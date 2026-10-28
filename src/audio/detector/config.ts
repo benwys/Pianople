@@ -70,6 +70,23 @@ export interface Tuning {
   weakSnr: number;
   weakPartials: number;
   weakAfterOff: number;
+  /**
+   * Bas bez tonu podstawowego: dźwięk z nut poniżej `bassBelow` (MIDI) może mieć ocenę z samego szeregu alikwotów
+   * 2.–10. — co najmniej `bassPartials` z nich, w tym `bassOdd` nieparzystych (oktawa wyżej ma tylko parzyste), wśród
+   * nich 5. albo 7. (duodecyma ma wielokrotności 3.), niewyjaśnionych przez wybrane dźwięki (`bassOwn`). Słabe piki (`weakSnr`) w oknach jego `bassWeak` pierwszych alikwotów.
+   */
+  bassBelow: number;
+  bassPartials: number;
+  bassOdd: number;
+  bassWeak: number;
+  /** Alikwot szeregu basu liczy się, gdy po odjęciu wybranych w tej ramce dźwięków zostało co najmniej tyle jego amplitudy. */
+  bassOwn: number;
+  /** Alikwot szeregu basu nie liczy się też, gdy leży na alikwocie brzmiącego dźwięku (rodzica). */
+  bassParents: boolean;
+  /** Szereg basu także w grze swobodnej (bez nut) — z jednym alikwotem i jednym nieparzystym więcej. */
+  bassFree: boolean;
+  /** Poniżej tej wysokości dźwięk z nut bez tonu podstawowego wystarcza z 2. i 3. alikwotem (pianino cyfrowe przez telefon). */
+  bassRelaxed: number;
   /** Ocena = siła × (presentBase + presentGain × udział obecnych pierwszych alikwotów). */
   presentBase: number;
   presentGain: number;
@@ -87,6 +104,8 @@ export interface Tuning {
    * (ewaluacja: 45 % fantomów oktawy, po zmianie 38 %, a zaliczeń przed uderzeniem o 14 % mniej).
    */
   sharedEvidence: number;
+  /** Gra swobodna: dźwięk na alikwocie k ≤ 6 wybranego z dowodem `sharedEvidence` potrzebuje tyle jego siły (zamiast 0,42). */
+  freeShared: number;
 
   // — transjenty (widmo ≈21 ms) —
   /** Ostry transjent: strumień widmowy > mediana × fluxK + fluxMin. */
@@ -177,6 +196,14 @@ export const DEFAULT_TUNING: Tuning = {
   weakSnr: 0.6,
   weakPartials: 3,
   weakAfterOff: 1.5,
+  bassBelow: 57,
+  bassPartials: 3,
+  bassOdd: 1,
+  bassWeak: 12,
+  bassOwn: 0.5,
+  bassParents: true,
+  bassFree: false,
+  bassRelaxed: 52,
   presentBase: 0.35,
   presentGain: 0.65,
   lowPresent: 0.5,
@@ -184,6 +211,7 @@ export const DEFAULT_TUNING: Tuning = {
   relFirst: 0.15,
   relFirstExp: 0.05,
   sharedEvidence: 0.3,
+  freeShared: 0.2,
   fluxK: 2.2,
   fluxMin: 0.035,
   onsetGap: 0.05,

@@ -175,6 +175,14 @@ describe('czytanie a vista', () => {
     expect(parseSightId('v-9-1')).toBeNull();
     expect(sightLevel(5)?.fromStage).toBeGreaterThan(sightLevel(1)!.fromStage);
   });
+
+  it('generowanie poziomu 2 nie zmienia planu harmonicznego poziomu 1', () => {
+    const seeds = Array.from({ length: 20 }, (_, i) => i + 1);
+    const before = seeds.map((seed) => generateSightReading(1, seed).def);
+    for (let seed = 1; seed <= 40; seed++) generateSightReading(2, seed);
+    const after = seeds.map((seed) => generateSightReading(1, seed).def);
+    expect(after).toEqual(before);
+  });
 });
 
 function keyPc(name: string): number {

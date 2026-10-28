@@ -9,7 +9,7 @@ export const PAL = {
   paperDk: '#d6c7a6',
   ink: '#2b1d14',
   ink2: '#5b4535',
-  ink3: '#8c7660',
+  ink3: '#6e5946',
   pine: '#f5c02f',
   pineDk: '#d4970f',
   pineLt: '#fbe29b',

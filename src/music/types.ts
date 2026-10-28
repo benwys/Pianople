@@ -32,6 +32,13 @@ export interface SongDef {
   timeSig: [number, number];
   keySig: number;
   keyName: string;
+  /**
+   * Przesunięcie numeracji taktów: pierwszy pełny takt ma numer `1 + barOffset`.
+   * Fragment wycięty z taktów 9–16 ma 8, żeby pięciolinia i wyniki pokazywały numery z całości.
+   */
+  barOffset?: number;
+  /** Takty źródłowe fragmentu (numery z całego utworu); ustawiane przez `excerpt`. */
+  sourceBars?: [number, number];
   R?: string | string[];
   L?: string | string[];
   description?: string;

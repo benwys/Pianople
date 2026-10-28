@@ -434,6 +434,7 @@ function BackupPanel() {
   const onExport = () => {
     settingsStore.set({ lastBackupAt: Date.now() });
     const text = exportBackup();
+    const file = JSON.parse(text) as { problems?: unknown };
     const blob = new Blob([text], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -443,7 +444,7 @@ function BackupPanel() {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast('Kopia zapisana.');
+    toast(Array.isArray(file.problems) && file.problems.length > 0 ? 'Kopia może być niepełna — część danych została pominięta.' : 'Kopia zapisana.');
   };
 
   const onImport = async (e: ChangeEvent<HTMLInputElement>) => {

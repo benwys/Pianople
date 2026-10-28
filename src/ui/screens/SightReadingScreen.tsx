@@ -1,32 +1,43 @@
+import { useEffect, useState } from 'react';
 import { findLesson } from '../../data/curriculum';
+import { parseLevelParam } from '../../games/levelParam';
 import { RHYTHM_LEVELS, rhythmId } from '../../music/gen/rhythm';
 import { SIGHT_LEVELS, sightId, type SightLevel } from '../../music/gen/sightReading';
 import type { RhythmLevel } from '../../music/gen/rhythm';
-import { go, goUp } from '../../router';
-import { drillsStore, levelKey, nextSeed } from '../../store/drills';
+import { go, goUp, useRoute } from '../../router';
+import { drillsStore, lastSeed, levelKey, markDrillOpened, nextSeed } from '../../store/drills';
+import { sightChoiceStore as choiceStore, type SightChoice } from '../../store/prefs';
 import { nextLessonId, progressStore } from '../../store/progress';
-import { persistentStore, useStore } from '../../store/store';
+import { useStore } from '../../store/store';
 import { Icon } from '../Icons';
 import { Seg, TopBar } from '../kit';
 import { MicChip } from '../MicChip';
 import './drills.css';
 
-type Mode = 'a-vista' | 'rytm';
-
-const choiceStore = persistentStore<{ mode: Mode; level: number }>('pianople.sight.v1', { mode: 'a-vista', level: 1 });
-
 export function SightReadingScreen() {
   const choice = useStore(choiceStore);
   const drills = useStore(drillsStore);
   const progress = useStore(progressStore);
-  const levels = choice.mode === 'a-vista' ? SIGHT_LEVELS : RHYTHM_LEVELS;
-  const level = Math.max(1, Math.min(Math.round(choice.level) || 1, levels.length));
+  const route = useRoute();
+  const routeLevel = parseLevelParam(route[2], 1, 5);
+  // Plan dnia może wejść tutaj z poziomem: `/trening/a-vista/4` wymusza melodię i ten poziom.
+  const [booted, setBooted] = useState(routeLevel === null);
+  useEffect(() => {
+    if (routeLevel === null) return;
+    choiceStore.set({ mode: 'a-vista', level: routeLevel });
+    setBooted(true);
+  }, [routeLevel]);
+  const mode: SightChoice['mode'] = booted ? choice.mode : 'a-vista';
+  const levels = mode === 'a-vista' ? SIGHT_LEVELS : RHYTHM_LEVELS;
+  const chosenLevel = booted ? choice.level : routeLevel;
+  const level = Math.max(1, Math.min(Math.round(chosenLevel ?? 1) || 1, levels.length));
   const stage = findLesson(nextLessonId(progress))?.stage.n ?? 1;
   const recommended = [...levels].reverse().find((l) => l.fromStage <= stage)?.level ?? 1;
-  const stat = drills.levels[levelKey(choice.mode, level)];
+  const last = lastSeed(mode, level);
 
   const start = (seed: number) => {
-    const id = choice.mode === 'a-vista' ? sightId(level as SightLevel, seed) : rhythmId(level as RhythmLevel, seed);
+    markDrillOpened(mode, level, seed);
+    const id = mode === 'a-vista' ? sightId(level as SightLevel, seed) : rhythmId(level as RhythmLevel, seed);
     go(`/cwiczenie/${id}`);
   };
 
@@ -38,8 +49,8 @@ export function SightReadingScreen() {
       <div className="sr-body">
         <div className="sr-top">
           <Seg
-            value={choice.mode}
-            onChange={(mode) => choiceStore.set({ mode, level: Math.min(choice.level, (mode === 'a-vista' ? SIGHT_LEVELS : RHYTHM_LEVELS).length) })}
+            value={mode}
+            onChange={(next) => choiceStore.set({ mode: next, level: Math.min(level, (next === 'a-vista' ? SIGHT_LEVELS : RHYTHM_LEVELS).length) })}
             label="Rodzaj ćwiczenia"
             options={[
               { v: 'a-vista', label: 'Melodia', icon: 'staff' },
@@ -52,7 +63,7 @@ export function SightReadingScreen() {
         </div>
         <div className="sr-levels" role="radiogroup" aria-label="Poziom">
           {levels.map((l, i) => {
-            const s = drills.levels[levelKey(choice.mode, l.level)];
+            const s = drills.levels[levelKey(mode, l.level)];
             const on = l.level === level;
             return (
               <button
@@ -76,16 +87,16 @@ export function SightReadingScreen() {
         </div>
         <div className="sr-bar">
           <p className="sr-hint clamp-2">
-            {choice.mode === 'a-vista'
+            {mode === 'a-vista'
               ? 'Przejrzyj nuty przed startem: tonacja, metrum, pierwszy dźwięk. Potem graj w tempie i nie zatrzymuj się po pomyłce.'
               : 'Jeden dźwięk, różne rytmy. Licz na głos i trzymaj pauzy tak samo dokładnie jak nuty.'}
           </p>
-          {stat && (
-            <button className="btn ghost" onClick={() => start(stat.seed)}>
+          {last > 0 && (
+            <button className="btn ghost" onClick={() => start(last)}>
               <Icon name="restart" /> Powtórz ostatnie
             </button>
           )}
-          <button className="btn primary big sr-start" onClick={() => start(nextSeed(choice.mode, level))}>
+          <button className="btn primary big sr-start" onClick={() => start(nextSeed(mode, level))}>
             <Icon name="play" /> Nowe ćwiczenie
           </button>
         </div>

@@ -1,3 +1,4 @@
+import type { InputSource } from '../input/InputHub';
 import { playbackNotes } from '../music/playback';
 import { computeSteps, filterHands } from '../music/song';
 import type { HandSelection, NoteEvent, Song, Step } from '../music/types';
@@ -12,6 +13,11 @@ export interface NoteMark {
   error?: number;
   /** Czas uderzenia w zegarze AudioContext (sekundy); tylko dla trafionych nut. */
   time?: number;
+  /**
+   * Tryb „czekaj na mnie”: ile sekund minęło od początku kroku do trafienia albo pominięcia nuty
+   * (bez czasu pauzy). Dla nut oczekujących — dotychczasowe oczekiwanie (aktualizowane w `update`).
+   */
+  wait?: number;
 }
 
 export interface WrongNote {
@@ -28,6 +34,8 @@ export interface Feedback {
   midi: number;
   noteId?: number;
   grade?: Grade;
+  /** Przy błędnej nucie: dźwięki, na które silnik w tej chwili czekał (do „✗ D4 — czekano C4”). */
+  expected?: number[];
 }
 
 export interface EngineStats {
@@ -75,6 +83,15 @@ const RING = 2;
  * na rozpoznanie nuty z nut, więc tu zostaje zapas na jej spóźnione zgłoszenie.
  */
 const DEFER = 0.6;
+/**
+ * Minimalny odstęp nowego uderzenia tej samej wysokości z mikrofonu (s). Krótszy odstęp to prawie zawsze
+ * wybrzmiewanie poprzedniej nuty zgłoszone drugi raz, a nie nowy atak.
+ */
+const MIC_REPEAT = 0.15;
+/** O ile zdarzenie mikrofonu musi wypaść przed czasem nuty, żeby uznać je za echo poprzedniego trafienia (s). */
+const MIC_ECHO_LEAD = 0.06;
+/** Ile kroków w przód szukamy nuty, gdy brakującą nutę bieżącego kroku zastąpiła gra kolejnego kroku. */
+const SKIP_LOOKAHEAD = 2;
 
 /** Czy `midi` to ten sam dźwięk, alikwot albo składowa oktawę niżej dźwięku `parent` (pomyłki detektora). */
 function related(midi: number, parent: number): boolean {
@@ -110,6 +127,8 @@ export class ExerciseEngine {
   private lastUpdate = 0;
   private pending = new Set<number>();
   private recentHits: { midi: number; time: number }[] = [];
+  /** Ostatnie trafienie każdej wysokości — do odrzucania powtórzonych zdarzeń mikrofonu. */
+  private lastHitByMidi = new Map<number, number>();
   private lastWrong = new Map<number, number>();
   /** Tryb czekania: dźwięki podobne do alikwotów nuty, która ma być zagrana — błąd dopiero, gdy ta nuta nie zabrzmi. */
   private deferred: { midi: number; time: number; step: number; parents: number[] }[] = [];
@@ -122,9 +141,16 @@ export class ExerciseEngine {
   readonly stepDoneAt: number[];
   /** Czas, w którym krok stał się bieżący (tryb „czekaj na mnie”); `NaN` = jeszcze nie zaczął się. */
   readonly stepStartedAt: number[];
+  /**
+   * Tryb „czekaj na mnie”: czas, od którego silnik czeka na brakujące nuty bieżącego kroku (zegar AudioContext).
+   * `NaN` poza tym trybem i po zakończeniu. Do licznika „Pomiń” w interfejsie służy `stuckFor(now)`.
+   */
+  waitingSince = Number.NaN;
   private beganAt = 0;
   private finishedAt = 0;
   private pausedAt = Number.NaN;
+  /** Łączny czas pauz (s) — nie wchodzi do `result().seconds`. */
+  private pausedTotal = 0;
   private readonly otherHand: NoteEvent[];
   /** Jak długo nuta brzmi (ćwierćnuty): zapisana długość przedłużona pedałem, jak gra ją syntezator. */
   private readonly sounding = new Map<number, number>();
@@ -168,6 +194,7 @@ export class ExerciseEngine {
       this.startTime = now + (this.countInBeats - first) * this.secondsPerBeat + 0.25;
     } else if (this.steps.length) {
       this.stepStartedAt[0] = now;
+      this.waitingSince = now;
     }
   }
 
@@ -181,12 +208,37 @@ export class ExerciseEngine {
   resume(now: number): void {
     if (!this.paused) return;
     this.paused = false;
+    const paused = Number.isFinite(this.pausedAt) ? Math.max(0, now - this.pausedAt) : 0;
+    // po zakończeniu (np. „Pomiń” w pauzie) czas po końcu nie jest już czasem ćwiczenia
+    if (!this.done) this.pausedTotal += paused;
+    // w tempie wracamy o jedną ćwierćnutę — chwila na położenie rąk przed miejscem pauzy
     if (this.opts.mode === 'tempo') this.startTime = now - (this.pauseBeat - 1) * this.secondsPerBeat;
-    // w trybie czekania pauza nie jest szukaniem dźwięku — przesuwamy początek bieżącego kroku
-    else if (Number.isFinite(this.pausedAt) && Number.isFinite(this.stepStartedAt[this.stepIndex])) {
-      this.stepStartedAt[this.stepIndex] += Math.max(0, now - this.pausedAt);
+    else {
+      // w trybie czekania pauza nie jest szukaniem dźwięku — przesuwamy początek bieżącego kroku i odroczone zdarzenia
+      if (Number.isFinite(this.pausedAt) && Number.isFinite(this.stepStartedAt[this.stepIndex])) {
+        this.stepStartedAt[this.stepIndex] += paused;
+      }
+      if (Number.isFinite(this.waitingSince)) this.waitingSince += paused;
+      // alikwot zgłoszony przed pauzą nie może stać się błędem tylko dlatego, że zegar poszedł dalej
+      for (const d of this.deferred) d.time += paused;
     }
     this.lastUpdate = now;
+  }
+
+  /**
+   * Ile sekund silnik czeka na brakujące nuty bieżącego kroku (tryb „czekaj na mnie”). Czas pauzy nie jest
+   * liczony; poza tym trybem i po zakończeniu zwraca 0. Interfejs może po kilku sekundach pokazać „Pomiń”.
+   */
+  stuckFor(now: number): number {
+    if (this.opts.mode !== 'wait' || this.done || !Number.isFinite(this.waitingSince)) return 0;
+    const end = this.paused && Number.isFinite(this.pausedAt) ? this.pausedAt : now;
+    return Math.max(0, end - this.waitingSince);
+  }
+
+  /** Ręczne pominięcie bieżącego kroku w trybie „czekaj na mnie”: nuty zostają pominięte, nie są błędem. */
+  skip(now: number): void {
+    if (this.opts.mode !== 'wait' || !this.started || this.done) return;
+    this.missCurrentStep(this.paused && Number.isFinite(this.pausedAt) ? this.pausedAt : now);
   }
 
   /**
@@ -200,12 +252,14 @@ export class ExerciseEngine {
     this.beganAt += delta;
     if (this.finishedAt) this.finishedAt += delta;
     if (Number.isFinite(this.pausedAt)) this.pausedAt += delta;
+    if (Number.isFinite(this.waitingSince)) this.waitingSince += delta;
     for (let i = 0; i < this.steps.length; i++) {
       if (Number.isFinite(this.stepDoneAt[i])) this.stepDoneAt[i] += delta;
       if (Number.isFinite(this.stepStartedAt[i])) this.stepStartedAt[i] += delta;
     }
     for (const m of this.marks.values()) if (m.time !== undefined) m.time += delta;
     for (const h of this.recentHits) h.time += delta;
+    for (const [midi, t] of this.lastHitByMidi) this.lastHitByMidi.set(midi, t + delta);
     for (const [midi, t] of this.lastWrong) this.lastWrong.set(midi, t + delta);
     for (const d of this.deferred) d.time += delta;
     for (const w of this.wrongLog) w.time += delta;
@@ -269,6 +323,7 @@ export class ExerciseEngine {
       const target = this.steps[this.stepIndex]?.start ?? this.song.totalBeats;
       this.displayBeat += (target - this.displayBeat) * (1 - Math.exp(-dt * 10));
       if (Math.abs(target - this.displayBeat) < 0.001) this.displayBeat = target;
+      this.trackWait(now);
       this.flushDeferred(now);
       return;
     }
@@ -288,12 +343,17 @@ export class ExerciseEngine {
     if (!this.done && beat > end + 0.5) this.finish(now);
   }
 
-  noteOn(midi: number, time: number): Feedback {
+  /**
+   * Ocena jednego wciśnięcia klawisza. `source` rozróżnia mikrofon (wybrzmiewanie i alikwoty mogą wracać jako
+   * „nowe” zdarzenia) od MIDI/klawiatury/dotyku; domyślnie mikrofon dla wywołań bez źródła.
+   */
+  noteOn(midi: number, time: number, source: InputSource = 'mic'): Feedback {
     if (!this.started || this.done || this.paused) return { kind: 'ignored', midi };
-    const fb = this.opts.mode === 'wait' ? this.noteOnWait(midi, time) : this.noteOnTempo(midi, time);
+    const fb = this.opts.mode === 'wait' ? this.noteOnWait(midi, time, source) : this.noteOnTempo(midi, time, source);
     if (fb.kind === 'hit') {
       this.recentHits.push({ midi, time });
       if (this.recentHits.length > 12) this.recentHits.shift();
+      this.lastHitByMidi.set(midi, time);
     }
     return fb;
   }
@@ -301,7 +361,10 @@ export class ExerciseEngine {
   private loadStep(i: number, at?: number): void {
     this.stepIndex = i;
     this.pending = new Set(this.steps[i]?.notes.map((n) => n.midi) ?? []);
-    if (at !== undefined && i < this.stepStartedAt.length) this.stepStartedAt[i] = at;
+    if (at !== undefined) {
+      if (i < this.stepStartedAt.length) this.stepStartedAt[i] = at;
+      this.waitingSince = i < this.steps.length ? at : Number.NaN;
+    }
   }
 
   private registerHit(n: NoteEvent, grade: Grade, time: number, error = 0): void {
@@ -310,10 +373,119 @@ export class ExerciseEngine {
     mark.grade = grade;
     mark.error = error;
     mark.time = time;
+    const started = this.stepStartedAt[this.stepIndex];
+    if (this.opts.mode === 'wait' && Number.isFinite(started)) mark.wait = Math.max(0, time - started);
     this.stats.hits++;
     this.stats[grade]++;
     this.stats.streak++;
     this.stats.bestStreak = Math.max(this.stats.bestStreak, this.stats.streak);
+  }
+
+  /** Zapisuje dotychczasowe oczekiwanie na nuty bieżącego kroku (tryb „czekaj na mnie”, także dla nieukończonych). */
+  private trackWait(now: number): void {
+    const step = this.steps[this.stepIndex];
+    const started = this.stepStartedAt[this.stepIndex];
+    if (!step || !Number.isFinite(started)) return;
+    const wait = Math.max(0, now - started);
+    for (const n of step.notes) {
+      const mark = this.marks.get(n.id)!;
+      if (mark.state === 'pending') mark.wait = wait;
+    }
+  }
+
+  /**
+   * Czy zdarzenie mikrofonu to tylko wybrzmiewanie/echo poprzedniego trafienia tej samej wysokości. W trybie
+   * czekania nowe uderzenie musi być po `MIC_REPEAT`; w tempie odrzucamy tylko zdarzenie wyraźnie przed czasem
+   * nuty, bo tylko ono mogłoby „ukraść” trafienie następnej nucie o tej samej wysokości.
+   */
+  private isEchoOfHit(midi: number, time: number, source: InputSource, candidateStart?: number): boolean {
+    if (source !== 'mic') return false;
+    const prev = this.lastHitByMidi.get(midi);
+    if (prev === undefined) return false;
+    const gap = time - prev;
+    if (gap >= MIC_REPEAT) return false;
+    if (this.opts.mode === 'wait') return true;
+    return candidateStart !== undefined && time < candidateStart - MIC_ECHO_LEAD;
+  }
+
+  /**
+   * Czy zdarzenie tłumaczy jeszcze brzmiąca, wcześniej trafiona nuta o innej wysokości (alikwot, rezonans).
+   * W trybie w tempie używane tylko dla zdarzeń wyraźnie przed czasem nuty: tylko wtedy alikwot mógłby
+   * „ukraść” trafienie nucie, która dopiero ma zabrzmieć. Nuty o tym samym starcie to akord (np. oktawy obu rąk),
+   * a nie alikwot.
+   */
+  private ringingHitExplains(midi: number, time: number, candidateStart: number): boolean {
+    for (const n of this.notes) {
+      // tylko alikwoty powyżej trafionej nuty; nuta oktawę niżej bywa zwykłą nutą akordu/figury
+      if (midi <= n.midi || !related(midi, n.midi)) continue;
+      if (Math.abs(n.start - candidateStart) < 1e-6) continue;
+      const m = this.marks.get(n.id)!;
+      if (m.state !== 'hit' || m.time === undefined || time <= m.time) continue;
+      // tylko świeżo trafiona nuta: po sekundzie alikwoty wygasły, a wcześniejsza nuta to zwykle inna nuta utworu
+      if (time - m.time > 1) continue;
+      const start = this.beatToTime(n.start);
+      const len = this.soundingBeats(n) * this.secondsPerBeat;
+      if (time < start + Math.max(1.5, len + 0.5)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Nuty bieżącego kroku, które nie zostały zagrane, oznaczamy jako pominięte (nie błąd), zamykamy krok i ładujemy
+   * następny. `at` to czas zdarzenia (albo `pausedAt`, gdy pomijamy w pauzie).
+   */
+  private missCurrentStep(at: number): void {
+    const step = this.steps[this.stepIndex];
+    if (!step) return;
+    const started = this.stepStartedAt[step.index];
+    const wait = Number.isFinite(started) ? Math.max(0, at - started) : undefined;
+    for (const n of step.notes) {
+      const mark = this.marks.get(n.id)!;
+      if (mark.state !== 'pending') continue;
+      mark.state = 'missed';
+      if (wait !== undefined) mark.wait = wait;
+      this.stats.missed++;
+    }
+    this.stats.streak = 0;
+    this.stepDoneAt[step.index] = at;
+    // dźwięki odroczone jako możliwe alikwoty pominiętej nuty nie mogą po czasie stać się błędami
+    this.deferred = this.deferred.filter((d) => d.step !== step.index);
+    this.loadStep(step.index + 1, at);
+    if (this.stepIndex >= this.steps.length) this.finish(at);
+  }
+
+  /**
+   * Brakująca nuta akordu, a użytkownik gra już nutę z jednego z dwóch następnych kroków: pomijamy bieżący krok
+   * (i ewentualnie kroki pomiędzy) i pozwalamy zaliczyć zagraną nutę normalnie. Wymagamy, żeby w bieżącym kroku
+   * cokolwiek już trafiło — inaczej zwykła pomyłka wyglądałaby jak przejście dalej.
+   */
+  private autoSkipForAhead(now: number, midi: number): boolean {
+    const step = this.steps[this.stepIndex];
+    if (!step || !step.notes.some((n) => this.marks.get(n.id)?.state === 'hit')) return false;
+    for (const p of this.pending) if (related(midi, p)) return false;
+    let target = -1;
+    for (let k = 1; k <= SKIP_LOOKAHEAD; k++) {
+      if (this.steps[this.stepIndex + k]?.notes.some((n) => n.midi === midi)) {
+        target = this.stepIndex + k;
+        break;
+      }
+    }
+    if (target < 0) return false;
+    while (this.stepIndex < target && !this.done) this.missCurrentStep(now);
+    return !this.done;
+  }
+
+  /**
+   * Późne uderzenie właściwej wysokości poza oknem to pominięcie, nie dodatkowy błąd: nuta i tak zostanie
+   * oznaczona jako `missed` w `update`, a kara `wrong` za to samo naciśnięcie byłaby podwójna.
+   */
+  private lateMiss(midi: number, time: number): boolean {
+    for (const n of this.notes) {
+      if (n.midi !== midi) continue;
+      if (this.marks.get(n.id)!.state !== 'pending') continue;
+      if (this.beatToTime(n.start) + WINDOW.ok < time) return true;
+    }
+    return false;
   }
 
   /** Detektor bywa niepewny: oktawy, alikwoty i powtórzone zdarzenia tuż po trafieniu nie są karane. */
@@ -366,6 +538,20 @@ export class ExerciseEngine {
     return false;
   }
 
+  /**
+   * Dźwięki do komunikatu „czekano …” przy pomyłce: bieżący krok (tryb czekania) albo nuty w oknie ±300 ms
+   * (tryb w tempie). Inaczej niż `expectedAt` nie dokłada nut poprzedniego kroku ani wybrzmiewających.
+   */
+  private expectedForDisplay(time: number, step: number): number[] {
+    if (this.opts.mode === 'wait') {
+      return (this.steps[step]?.notes ?? []).filter((n) => this.marks.get(n.id)!.state === 'pending').map((n) => n.midi);
+    }
+    const near = this.notes
+      .filter((n) => this.marks.get(n.id)!.state === 'pending' && Math.abs(this.beatToTime(n.start) - time) <= WINDOW.ok)
+      .map((n) => n.midi);
+    return near.length ? near : this.expectedAt(time);
+  }
+
   private registerWrong(midi: number, time: number, step = this.stepIndex): Feedback {
     if (this.isArtifact(midi, time)) return { kind: 'ignored', midi };
     this.lastWrong.set(midi, time);
@@ -378,7 +564,8 @@ export class ExerciseEngine {
     });
     this.stats.wrong++;
     this.stats.streak = 0;
-    return { kind: 'wrong', midi };
+    const expected = this.expectedForDisplay(time, step).filter((m) => m !== midi);
+    return { kind: 'wrong', midi, ...(expected.length ? { expected } : {}) };
   }
 
   /**
@@ -395,12 +582,14 @@ export class ExerciseEngine {
     this.deferred = keep;
   }
 
-  private noteOnWait(midi: number, time: number): Feedback {
+  private noteOnWait(midi: number, time: number, source: InputSource): Feedback {
     const step = this.steps[this.stepIndex];
     if (!step) return { kind: 'ignored', midi };
     if (this.pending.has(midi)) {
-      const n = step.notes.find((x) => x.midi === midi)!;
-      this.registerHit(n, 'perfect', time);
+      // to samo wybrzmienie/echo zgłoszone drugi raz nie zalicza kolejnej nuty o tej wysokości
+      if (this.isEchoOfHit(midi, time, source)) return { kind: 'ignored', midi };
+      const notes = step.notes.filter((x) => x.midi === midi);
+      for (const n of notes) this.registerHit(n, 'perfect', time);
       this.pending.delete(midi);
       // alikwoty tej nuty, które detektor zgłosił przed nią samą, nie są błędami
       this.deferred = this.deferred.filter((d) => !(d.parents.includes(midi) && Math.abs(time - d.time) < DEFER));
@@ -410,20 +599,23 @@ export class ExerciseEngine {
         this.loadStep(done + 1, time);
         if (this.stepIndex >= this.steps.length) this.finish(time);
       }
-      return { kind: 'hit', midi, noteId: n.id, grade: 'perfect' };
+      return { kind: 'hit', midi, noteId: notes[0]?.id, grade: 'perfect' };
     }
     // dźwięk z akordu, który już zaliczyliśmy (np. drugie wykrycie)
     if (step.notes.some((x) => x.midi === midi)) return { kind: 'ignored', midi };
+    const artifact = this.isArtifact(midi, time);
+    // brakująca nuta bieżącego kroku, a to już nuta następnego (maks. dwa kroki w przód)
+    if (!artifact && this.autoSkipForAhead(time, midi)) return this.noteOnWait(midi, time, source);
     // alikwot nuty, która ma być zagrana — detektor potrafi go zgłosić przed nią samą (niski dźwięk w długim oknie)
     const parents = [...this.pending].filter((p) => related(midi, p));
-    if (parents.length && !this.isArtifact(midi, time)) {
+    if (parents.length && !artifact) {
       this.deferred.push({ midi, time, step: this.stepIndex, parents });
       return { kind: 'ignored', midi };
     }
     return this.registerWrong(midi, time);
   }
 
-  private noteOnTempo(midi: number, time: number): Feedback {
+  private noteOnTempo(midi: number, time: number, source: InputSource): Feedback {
     let best: NoteEvent | null = null;
     let bestErr = Infinity;
     for (const n of this.notes) {
@@ -436,11 +628,22 @@ export class ExerciseEngine {
       }
     }
     if (best) {
+      const start = this.beatToTime(best.start);
+      // duplikat mikrofonu tuż po poprzednim trafieniu tej wysokości nie może zaliczyć nuty, która jeszcze nie padła
+      if (this.isEchoOfHit(midi, time, source, start)) return { kind: 'ignored', midi };
+      // alikwot innej trafionej nuty nie może „ukraść” trafienia nucie, która dopiero ma zabrzmieć
+      if (source === 'mic' && time < start - MIC_ECHO_LEAD && this.ringingHitExplains(midi, time, best.start)) return { kind: 'ignored', midi };
       const a = Math.abs(bestErr);
       const grade: Grade = a <= WINDOW.perfect ? 'perfect' : a <= WINDOW.good ? 'good' : 'ok';
-      this.registerHit(best, grade, time, bestErr);
+      // unizon (ta sama wysokość o tym samym starcie, np. w obu rękach) to jedno uderzenie — zaliczamy wszystkie nuty
+      for (const n of this.notes) {
+        if (n.midi !== midi || Math.abs(n.start - best.start) > 1e-6) continue;
+        if (this.marks.get(n.id)!.state !== 'pending') continue;
+        this.registerHit(n, grade, time, bestErr);
+      }
       return { kind: 'hit', midi, noteId: best.id, grade };
     }
+    if (this.lateMiss(midi, time)) return { kind: 'ignored', midi };
     return this.registerWrong(midi, time);
   }
 
@@ -454,12 +657,14 @@ export class ExerciseEngine {
     const s = this.stats;
     let accuracy: number;
     if (this.opts.mode === 'wait') {
-      accuracy = s.hits / Math.max(1, s.hits + s.wrong);
+      // niezagrane nuty też są w mianowniku — inaczej przerwanie ćwiczenia dawało 100 % i trzy gwiazdki
+      accuracy = s.hits / Math.max(1, s.total + s.wrong);
     } else {
       const pts = s.perfect * POINTS.perfect + s.good * POINTS.good + s.ok * POINTS.ok;
       accuracy = pts / Math.max(1, s.total + s.wrong * 0.5);
     }
     accuracy = Math.max(0, Math.min(1, accuracy));
-    return { ...s, accuracy, stars: starsFor(accuracy), seconds: Math.max(0, (this.finishedAt || this.lastUpdate) - this.beganAt), mode: this.opts.mode };
+    const end = this.paused && Number.isFinite(this.pausedAt) ? this.pausedAt : this.finishedAt || this.lastUpdate;
+    return { ...s, accuracy, stars: starsFor(accuracy), seconds: Math.max(0, end - this.beganAt - this.pausedTotal), mode: this.opts.mode };
   }
 }

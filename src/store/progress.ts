@@ -2,6 +2,7 @@ import { STAGES, TRACKS, type TrackDef } from '../data/curriculum';
 import type { EngineResult } from '../engine/ExerciseEngine';
 import { toast } from '../ui/toast';
 import { pendingAchievements } from './achievements';
+import { isPlainObject, type StoreSchema } from './schema';
 import { persistentStore } from './store';
 import { settingsStore } from './settings';
 
@@ -45,15 +46,23 @@ export interface Progress {
 export const HISTORY_LIMIT = 1000;
 export const DAYS_LIMIT = 400;
 
-export const progressStore = persistentStore<Progress>('pianople.progress.v1', {
-  lessons: {},
-  songs: {},
-  practiceSeconds: 0,
-  days: [],
-  history: [],
-  daySeconds: {},
-  achievements: {},
-});
+export const progressSchema: StoreSchema<Progress> = {
+  key: 'pianople.progress.v1',
+  version: 1,
+  initial: {
+    lessons: {},
+    songs: {},
+    practiceSeconds: 0,
+    days: [],
+    history: [],
+    daySeconds: {},
+    achievements: {},
+  },
+  // Opcjonalne pole spoza `initial` — scalanie z wzorcem go nie widzi, więc pilnuje go dopiero `check`.
+  check: (v): v is Progress => isPlainObject(v) && (v.dailyPlans === undefined || Array.isArray(v.dailyPlans)),
+};
+
+export const progressStore = persistentStore(progressSchema);
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
@@ -266,16 +275,28 @@ export function nextLessonInTrack(p: Progress, track: TrackDef): string | undefi
   return undefined;
 }
 
-/** Tor, w którym ostatnio grano lekcję (bez historii — pierwszy). */
+/**
+ * Tor, w którym ostatnio zaliczono lekcję (≥ 1 gwiazdka). Sama próba z 0 gwiazdkami —
+ * np. pierwsze otwarcie preludium Chopina — nie przestawia „Kontynuuj” na inny tor.
+ * Czas zaliczenia bierzemy z historii; `Record_.last` to tylko zapas dla starych/uciętych danych.
+ */
 export function activeTrack(p: Progress): TrackDef {
+  const lastPass = new Map<string, number>();
+  for (const e of p.history ?? []) {
+    if (e.kind !== 'lesson' || !e.id || (e.stars ?? 0) < 1) continue;
+    lastPass.set(e.id, Math.max(lastPass.get(e.id) ?? 0, e.t));
+  }
+
   let track = TRACKS[0];
   let last = -1;
   for (const t of TRACKS)
     for (const st of t.stages)
       for (const l of st.lessons) {
         const r = p.lessons[l.id];
-        if (r && r.last > last) {
-          last = r.last;
+        if (!r || (r.stars ?? 0) < 1) continue;
+        const at = lastPass.get(l.id) ?? r.last;
+        if (at > last) {
+          last = at;
           track = t;
         }
       }

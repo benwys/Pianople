@@ -27,10 +27,11 @@ import {
   type QuizSummary,
 } from '../../games/noteQuiz';
 import { bestFor, noteQuizStore, recordBest, saveWeights, weightsFor } from '../../games/noteQuizStore';
+import { parseLevelParam } from '../../games/levelParam';
 import { input, type InputSource } from '../../input/InputHub';
 import type { Level } from '../../music/types';
 import { noteName, type NamingSystem } from '../../music/theory';
-import { goUp } from '../../router';
+import { goUp, useRoute } from '../../router';
 import { recordPractice } from '../../store/progress';
 import { settingsStore } from '../../store/settings';
 import { useStore } from '../../store/store';
@@ -58,6 +59,8 @@ interface SessionSummary extends QuizSummary {
   best: number;
   isRecord: boolean;
   timeUp: boolean;
+  /** Sesja skupiona na błędach nie bije normalnego rekordu. */
+  focus: boolean;
 }
 
 interface NamePick {
@@ -127,9 +130,19 @@ export function NoteQuizScreen() {
   const settings = useStore(settingsStore);
   const quizState = useStore(noteQuizStore);
   const micState = useMicState();
+  const route = useRoute();
+  const routeLevel = parseLevelParam(route[2], 1, 5);
   const [phase, setPhase] = useState<Phase>('setup');
   useAutoDiag('note-quiz');
-  const [cfg, setCfg] = useState<QuizConfig>({ clef: 'treble', level: 1, mode: 'training', answer: 'instrument' });
+  const [cfg, setCfg] = useState<QuizConfig>(() => {
+    const saved = noteQuizStore.get().lastConfig;
+    return {
+      clef: saved?.clef ?? 'treble',
+      level: (routeLevel ?? saved?.level ?? 1) as Level,
+      mode: saved?.mode ?? 'training',
+      answer: saved?.answer ?? 'instrument',
+    };
+  });
   const [question, setQuestion] = useState<QuizNote | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [picked, setPicked] = useState<NamePick | null>(null);
@@ -139,10 +152,12 @@ export function NoteQuizScreen() {
   const [selectedAcc, setSelectedAcc] = useState(0);
   const [anyOctave, setAnyOctave] = useState(() => noteQuizStore.get().lastSource === 'mic');
   const [midiCount, setMidiCount] = useState(input.midiInputs.length);
+  const [focus, setFocus] = useState<QuizNote[] | null>(null);
 
   const phaseRef = useRef<Phase>('setup');
   const cfgRef = useRef(cfg);
   const questionRef = useRef<QuizNote | null>(null);
+  const focusRef = useRef<QuizNote[] | null>(null);
   const feedbackRef = useRef(false);
   const statsRef = useRef<QuizStats>(stats);
   const startedAtRef = useRef(0);
@@ -159,6 +174,11 @@ export function NoteQuizScreen() {
 
   useWakeLock(phase === 'playing');
 
+  // Zapamiętaj ustawienia rundy — kolejne wejście nie zaczyna od poziomu 1.
+  useEffect(() => {
+    noteQuizStore.set({ lastConfig: cfg });
+  }, [cfg]);
+
   const askNext = useCallback(() => {
     const c = cfgRef.current;
     let clef: QuizClef;
@@ -166,7 +186,16 @@ export function NoteQuizScreen() {
       clef = nextClefRef.current;
       nextClefRef.current = clef === 'treble' ? 'bass' : 'treble';
     } else clef = c.clef;
-    const note = pickNote(levelDef(c.level, clef), weightsFor(clef, c.level), questionRef.current, Math.random);
+    const focusNotes = focusRef.current;
+    let note: QuizNote;
+    if (focusNotes && focusNotes.length > 0) {
+      const prev = questionRef.current;
+      const pool = prev ? focusNotes.filter((n) => n.midi !== prev.midi) : focusNotes;
+      const candidates = pool.length > 0 ? pool : focusNotes;
+      note = candidates[Math.floor(Math.random() * candidates.length)];
+    } else {
+      note = pickNote(levelDef(c.level, clef), weightsFor(clef, c.level), questionRef.current, Math.random);
+    }
     questionRef.current = note;
     questionAtRef.current = performance.now();
     feedbackRef.current = false;
@@ -174,6 +203,16 @@ export function NoteQuizScreen() {
     setPicked(null);
     setSelectedAcc(0);
     setQuestion(note);
+  }, []);
+
+  const playCorrect = useCallback((note: QuizNote) => {
+    void audio.ensure().then(() => {
+      if (phaseRef.current !== 'playing' || questionRef.current !== note) return;
+      const now = audio.now();
+      audio.synth?.play(note.midi, now + 0.05, 0.9, 0.75);
+      // syntezator gra przez głośnik — nie pozwól mikrofonowi potraktować tego jako odpowiedzi
+      input.markEcho(note.midi, 1.2);
+    }).catch(() => undefined);
   }, []);
 
   const handleAnswer = useCallback(
@@ -201,14 +240,19 @@ export function NoteQuizScreen() {
             : null,
         highlight: !correct || cfgRef.current.answer === 'name' ? q : null,
       });
+      if (!correct) playCorrect(q);
       window.clearTimeout(feedbackTimerRef.current);
-      feedbackTimerRef.current = window.setTimeout(() => {
-        if (phaseRef.current !== 'playing') return;
-        setFeedback(null);
-        askNext();
-      }, correct ? 600 : 1500);
+      // W treningu błędna odpowiedź zostaje na ekranie: można odsłuchać poprawną nutę i przejść dalej.
+      const stay = !correct && cfgRef.current.mode === 'training';
+      if (!stay) {
+        feedbackTimerRef.current = window.setTimeout(() => {
+          if (phaseRef.current !== 'playing') return;
+          setFeedback(null);
+          askNext();
+        }, correct ? 600 : 1500);
+      }
     },
-    [askNext],
+    [askNext, playCorrect],
   );
 
   const finishSession = useCallback((timeUp = false) => {
@@ -223,44 +267,64 @@ export function NoteQuizScreen() {
     }
     const c = cfgRef.current;
     const base = summarize(statsRef.current);
-    let best = bestFor(c.clef, c.level, c.mode);
+    const focusMode = !!focusRef.current;
+    let best = focusMode ? 0 : bestFor(c.clef, c.level, c.mode, c.answer, anyOctaveRef.current);
     let isRecord = false;
-    if (base.answered > 0) {
-      const rec = recordBest(c.clef, c.level, c.mode, base.score);
+    if (!focusMode && base.answered > 0) {
+      const rec = recordBest(c.clef, c.level, c.mode, c.answer, anyOctaveRef.current, base.score);
       best = rec.best;
       isRecord = rec.isRecord;
     }
-    setSummary({ ...base, best, isRecord, timeUp });
+    setSummary({ ...base, best, isRecord, timeUp, focus: focusMode });
     setFeedback(null);
     setPicked(null);
     setPhase('done');
     audio.setExpected([]);
   }, []);
 
-  const startSession = useCallback(() => {
+  const beginSession = useCallback(
+    (focusNotes: QuizNote[] | null) => {
+      window.clearTimeout(feedbackTimerRef.current);
+      audio.setExpected([]);
+      void audio.ensure().catch(() => undefined);
+      const s = settingsStore.get();
+      if (s.micWanted && (audio.loopback || ['off', 'error', 'paused'].includes(audio.micState))) {
+        void audio.startMic({ a4: s.a4, sensitivity: s.sensitivity, latencyMs: s.latencyMs });
+      }
+      const c = cfgRef.current;
+      focusRef.current = focusNotes && focusNotes.length > 0 ? focusNotes : null;
+      setFocus(focusRef.current);
+      questionRef.current = null;
+      nextClefRef.current = c.clef === 'bass' ? 'bass' : 'treble';
+      const st = emptyStats();
+      statsRef.current = st;
+      setStats(st);
+      setSummary(null);
+      setFeedback(null);
+      setPicked(null);
+      setSelectedAcc(0);
+      setElapsed(0);
+      recordedRef.current = false;
+      startedAtRef.current = performance.now();
+      feedbackRef.current = false;
+      phaseRef.current = 'playing';
+      setPhase('playing');
+      askNext();
+    },
+    [askNext],
+  );
+
+  const startSession = useCallback(() => beginSession(null), [beginSession]);
+
+  const trainMistakes = useCallback(() => {
+    const notes = summary?.mistakes.map((m) => m.note) ?? [];
+    if (notes.length > 0) beginSession(notes);
+  }, [beginSession, summary]);
+
+  const nextQuestion = useCallback(() => {
+    if (phaseRef.current !== 'playing') return;
     window.clearTimeout(feedbackTimerRef.current);
-    audio.setExpected([]);
-    void audio.ensure().catch(() => undefined);
-    const s = settingsStore.get();
-    if (s.micWanted && (audio.loopback || ['off', 'error', 'paused'].includes(audio.micState))) {
-      void audio.startMic({ a4: s.a4, sensitivity: s.sensitivity, latencyMs: s.latencyMs });
-    }
-    const c = cfgRef.current;
-    questionRef.current = null;
-    nextClefRef.current = c.clef === 'bass' ? 'bass' : 'treble';
-    const st = emptyStats();
-    statsRef.current = st;
-    setStats(st);
-    setSummary(null);
-    setFeedback(null);
-    setPicked(null);
-    setSelectedAcc(0);
-    setElapsed(0);
-    recordedRef.current = false;
-    startedAtRef.current = performance.now();
-    feedbackRef.current = false;
-    phaseRef.current = 'playing';
-    setPhase('playing');
+    audio.synth?.stopAll();
     askNext();
   }, [askNext]);
 
@@ -275,6 +339,8 @@ export function NoteQuizScreen() {
     phaseRef.current = 'setup';
     feedbackRef.current = true;
     questionRef.current = null;
+    focusRef.current = null;
+    setFocus(null);
     setQuestion(null);
     setFeedback(null);
     setPicked(null);
@@ -345,7 +411,7 @@ export function NoteQuizScreen() {
   const keyboardClef: QuizClef = question?.clef ?? (cfg.clef === 'bass' ? 'bass' : 'treble');
   const kbRange = useMemo(() => keyboardRange(levelDef(cfg.level, keyboardClef)), [cfg.level, keyboardClef]);
   const total = stats.correct + stats.wrong;
-  const best = quizState.best[bestKey(cfg.clef, cfg.level, cfg.mode)]?.score ?? 0;
+  const best = quizState.best[bestKey(cfg.clef, cfg.level, cfg.mode, cfg.answer, anyOctave)]?.score ?? 0;
   const timeLeft = Math.max(0, TIMED_SECONDS - elapsed);
   const lowTime = cfg.mode === 'timed' && timeLeft <= 10;
 
@@ -357,9 +423,11 @@ export function NoteQuizScreen() {
     handleAnswer(checkNameAnswer(q, letter, acc), undefined, { letter, acc });
   };
 
-  const cfgSub = `${CLEF_LABEL[cfg.clef]} · poziom ${cfg.level} · ${cfg.mode === 'timed' ? 'Na czas' : 'Trening'}`;
+  const cfgSub = `${CLEF_LABEL[cfg.clef]} · poziom ${cfg.level} · ${cfg.mode === 'timed' ? 'Na czas' : 'Trening'}${focus ? ' · błędy' : ''}`;
   const noteColor = feedback ? (feedback.correct ? PLAY.ok : PLAY.bad) : undefined;
   const answerAcc = cfg.level >= 5 ? selectedAcc : 0;
+  // Po błędzie na poziomie 5 pokazujemy etykiety z faktycznym znakiem nuty, nie z wybranym przez użytkownika.
+  const labelAcc = feedback && cfg.answer === 'name' && cfg.level >= 5 ? feedback.note.spelling.acc : answerAcc;
   const micOn = micState === 'on';
   const micTitle =
     micState === 'on'
@@ -469,21 +537,31 @@ export function NoteQuizScreen() {
                   )}
                   <div className="nq-letters" role="group" aria-label="Nazwy nut">
                     {LETTERS.map((letter) => {
-                      const right = !!feedback && feedback.note.spelling.letter === letter && feedback.note.spelling.acc === answerAcc;
-                      const wrong = !!feedback && !feedback.correct && picked?.letter === letter && picked.acc === answerAcc;
+                      const right = !!feedback && feedback.note.spelling.letter === letter;
+                      const wrong = !!feedback && !feedback.correct && picked?.letter === letter && picked.letter !== feedback.note.spelling.letter;
                       return (
                         <button
                           key={letter}
                           className={`nq-letter ${right ? 'right' : ''} ${wrong ? 'wrong' : ''}`}
                           onClick={() => handleName(letter)}
                           disabled={!!feedback}
-                          aria-label={`Odpowiedz ${answerLetterLabel(letter, answerAcc, settings.naming)}`}
+                          aria-label={`Odpowiedz ${answerLetterLabel(letter, labelAcc, settings.naming)}`}
                         >
-                          {answerLetterLabel(letter, answerAcc, settings.naming)}
+                          {answerLetterLabel(letter, labelAcc, settings.naming)}
                         </button>
                       );
                     })}
                   </div>
+                </div>
+              )}
+              {feedback && !feedback.correct && cfg.mode === 'training' && (
+                <div className="nq-feedback-actions">
+                  <button className="btn" onClick={() => playCorrect(feedback.note)}>
+                    <Icon name="volume" /> Zagraj poprawną
+                  </button>
+                  <button className="btn primary" onClick={nextQuestion}>
+                    Dalej <Icon name="next" />
+                  </button>
                 </div>
               )}
             </div>
@@ -499,6 +577,7 @@ export function NoteQuizScreen() {
           naming={settings.naming}
           onAgain={startSession}
           onSettings={backToSetup}
+          onTrainMistakes={trainMistakes}
           onExit={() => goUp('/trening')}
         />
       )}
@@ -650,7 +729,7 @@ function SetupPanel({
           <div className="nq-info-row">
             <Icon name="trophy" />
             <span>
-              <span className="label">Rekord</span> Liczy się osobno dla klucza, poziomu i trybu.
+              <span className="label">Rekord</span> Liczy się osobno dla klucza, poziomu, trybu, sposobu odpowiedzi i oktawy.
             </span>
           </div>
         </div>
@@ -665,7 +744,7 @@ function SetupPanel({
         <div className="nq-start-record">
           <div className="nq-start-record-text">
             <span className="label">Rekord</span>
-            <small title={shortConfig(cfg)}>{shortConfig(cfg)}</small>
+            <small title={shortConfig(cfg, anyOctave)}>{shortConfig(cfg, anyOctave)}</small>
           </div>
           <span className="lcd nq-record-lcd" aria-label={`Rekord: ${best > 0 ? `${best} punktów` : 'brak'}`}>
             {best > 0 ? best : '—'}
@@ -681,8 +760,9 @@ function SetupPanel({
   );
 }
 
-function shortConfig(cfg: QuizConfig): string {
-  return `${CLEF_LABEL[cfg.clef]} · poziom ${cfg.level} · ${cfg.mode === 'timed' ? 'Na czas' : 'Trening'}`;
+function shortConfig(cfg: QuizConfig, anyOctave: boolean): string {
+  const answer = cfg.answer === 'name' ? 'nazwa' : anyOctave ? 'instrument, dowolna oktawa' : 'instrument, dokładna oktawa';
+  return `${CLEF_LABEL[cfg.clef]} · poziom ${cfg.level} · ${cfg.mode === 'timed' ? 'Na czas' : 'Trening'} · ${answer}`;
 }
 
 /** Dodatkowa podpowiedź na szerokim ekranie — na telefonie się nie mieści. */
@@ -711,12 +791,14 @@ function SummarySheet({
   naming,
   onAgain,
   onSettings,
+  onTrainMistakes,
   onExit,
 }: {
   summary: SessionSummary;
   naming: NamingSystem;
   onAgain: () => void;
   onSettings: () => void;
+  onTrainMistakes: () => void;
   onExit: () => void;
 }) {
   const mood = summary.isRecord ? 'happy' : summary.answered > 0 && summary.accuracy < 0.5 ? 'sad' : 'idle';
@@ -732,15 +814,23 @@ function SummarySheet({
               <span className="nq-summary-unit">pkt</span>
             </div>
           </div>
-          {summary.isRecord && (
+          {summary.focus ? (
             <span className="badge nq-summary-record">
-              <Icon name="trophy" /> Nowy rekord!
+              <Icon name="target" /> Trening błędów
             </span>
+          ) : (
+            summary.isRecord && (
+              <span className="badge nq-summary-record">
+                <Icon name="trophy" /> Nowy rekord!
+              </span>
+            )
           )}
-          <div className="nq-summary-best">
-            <span className="label">Rekord</span>
-            <span className="num">{summary.best > 0 ? `${summary.best} pkt` : '—'}</span>
-          </div>
+          {!summary.focus && (
+            <div className="nq-summary-best">
+              <span className="label">Rekord</span>
+              <span className="num">{summary.best > 0 ? `${summary.best} pkt` : '—'}</span>
+            </div>
+          )}
         </div>
 
         <div className="nq-summary-right">
@@ -754,7 +844,9 @@ function SummarySheet({
           <div className="nq-summary-mistakes">
             <span className="label">Najczęstsze błędy</span>
             <div className="nq-mistake-tags">
-              {summary.mistakes.length === 0 ? (
+              {summary.answered === 0 ? (
+                <span className="tag">Brak odpowiedzi w tej rundzie</span>
+              ) : summary.mistakes.length === 0 ? (
                 <span className="tag leaf">Bez błędów — tak trzymaj!</span>
               ) : (
                 summary.mistakes.slice(0, 4).map((m, i) => (
@@ -770,6 +862,11 @@ function SummarySheet({
             <button className="btn primary big" onClick={onAgain}>
               <Icon name="restart" /> Jeszcze raz
             </button>
+            {summary.mistakes.length > 0 && (
+              <button className="btn big" onClick={onTrainMistakes}>
+                <Icon name="target" /> Trenuj błędy
+              </button>
+            )}
             <button className="btn big" onClick={onSettings}>
               Ustawienia
             </button>

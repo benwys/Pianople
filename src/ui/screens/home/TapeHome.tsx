@@ -101,10 +101,12 @@ export function TapeHome({ d }: { d: HomeData }) {
           <GoalMeter minutes={d.todayMin} goal={d.goal} />
         </section>
 
-        <section className="tp-jcard" aria-label={`Plan na dziś: ${d.planDone} z 4`}>
+        <section className="tp-jcard" aria-label={`Plan na dziś: ${d.planDone} z ${d.planTotal}`}>
           <div className="tp-jcard-head">
             <b>Plan na dziś</b>
-            <span>{d.planDone}/4</span>
+            <span>
+              {d.planDone}/{d.planTotal}
+            </span>
           </div>
           <ol className="tp-tracks">
             {d.items.map((it, i) => (

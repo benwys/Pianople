@@ -104,7 +104,10 @@ function noteLabel(midi: number, spelling: Spelling | undefined, naming: NamingS
   return noteName(midi, { system: naming, octave: true, spelling });
 }
 
-/** Największy średni czas oczekiwania na pojedynczy dźwięk (tylko ukończone kroki). */
+/**
+ * Największy średni czas oczekiwania na pojedynczy dźwięk. Liczymy per nuta (nie cały akord), z zapisanego przy
+ * trafieniu/pominięciu czasu oczekiwania — przeżywa pauzę i działa też dla nieukończonego kroku.
+ */
 function slowestNote(engine: ExerciseEngine): SlowestNote | null {
   const acc = new Map<number, { total: number; steps: number }>();
   const add = (midi: number, duration: number) => {
@@ -113,15 +116,21 @@ function slowestNote(engine: ExerciseEngine): SlowestNote | null {
     a.steps++;
     acc.set(midi, a);
   };
+  // zapas dla przebiegów bez `wait` (starsze dane): koniec kroku albo ostatnie znane zdarzenie
+  let latest = 0;
+  for (const m of engine.marks.values()) if (m.time !== undefined && Number.isFinite(m.time)) latest = Math.max(latest, m.time);
+  for (const done of engine.stepDoneAt) if (Number.isFinite(done)) latest = Math.max(latest, done);
   for (const step of engine.steps) {
     const started = engine.stepStartedAt[step.index];
+    if (!Number.isFinite(started)) continue;
     const done = engine.stepDoneAt[step.index];
-    if (!Number.isFinite(started) || !Number.isFinite(done) || done < started) continue;
+    const fallback = Math.max(0, (Number.isFinite(done) ? done : latest) - started);
     const seen = new Set<number>();
     for (const n of step.notes) {
       if (seen.has(n.midi)) continue;
       seen.add(n.midi);
-      add(n.midi, done - started);
+      const mark = engine.marks.get(n.id);
+      add(n.midi, mark?.wait !== undefined && Number.isFinite(mark.wait) ? mark.wait : fallback);
     }
   }
   let best: SlowestNote | null = null;

@@ -9,7 +9,7 @@ Priorytet = (wpływ + ryzyko) × (6 − nakład), skale 1–5 (5 = największy);
 | --- | --- |
 | `grep -rn "TODO\|FIXME\|XXX\|HACK" src scripts tests` | 0 trafień — długi wynikają z analizy struktury, nie ze znaczników |
 | Rozmiary plików (`wc -l`) | największe: `src/styles.css` 2190, `src/ui/noteQuiz.css` 1368, `src/ui/calibration.css` 1343, `src/ui/screens/CalibrationScreen.tsx` 1273, `src/audio/PitchDetector.ts` 1213, `src/ui/PlayerView.tsx` 1178, `src/ui/screens/NoteQuizScreen.tsx` 954 |
-| Testy (`tests/*.test.ts`) | 33 pliki; pokryta logika: nuty/utwory, silnik, detektor, diag, gry, generator, postępy, kopia v2, plan krok po kroku, plan dnia, import MIDI/transkrypcja, konwerter LilyPond; **niepokryte**: `src/store/store.ts`, `src/store/storage.ts`, `src/router.ts`, `src/input/InputHub.ts`, `src/audio/AudioEngine.ts`, komponenty UI (te ostatnie częściowo przez smoke) |
+| Testy (`tests/*.test.ts`) | 41 plików; pokryta logika: nuty/utwory, silnik, detektor, diag, gry, generator, postępy, kopia v2, plan krok po kroku, plan dnia, import MIDI/transkrypcja, konwerter LilyPond, wersjonowanie i migracje sklepów; **niepokryte**: `src/router.ts`, `src/input/InputHub.ts`, `src/audio/AudioEngine.ts`, komponenty UI (te ostatnie częściowo przez smoke) |
 | CI / smoke | `.github/workflows/ci.yml` (typy, testy, build, smoke) i `npm run smoke` (`scripts/smoke.mjs`) |
 
 ## Tabela długu i pomysłów
@@ -17,7 +17,7 @@ Priorytet = (wpływ + ryzyko) × (6 − nakład), skale 1–5 (5 = największy);
 | # | Kategoria | Problem (dowód w kodzie) | Wpływ | Ryzyko | Nakład | Priorytet | Proponowane działanie |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | treści | Opisy lekcji (`intro`, `tips` w `src/data/curriculum*.ts`) podają konkretne dźwięki, takty i rytmy, ale nic ich nie sprawdza z nutami — w torze IV z wersji 0.2 trzeba było poprawić ok. 50 zdań (np. „B4” zamiast H4, nieistniejące „trio”, szesnastki zamiast ósemek, ręce zamienione w „Wesołym rolniku”) | 4 | 4 | 3 | **24** | Skrypt, który wypisuje każdą lekcję z jej nutami takt po takcie (polskie nazwy, długości) do przeglądu; test na nazwy dźwięków z opisu, których nie ma we fragmencie |
-| 2 | architektura | Klucze `*.v1`, ale `persistentStore` nie ma migracji — tylko dokłada pola do `initial` (`src/store/store.ts:32`); zmiana typu istniejącego stanu cicho gubi dane | 4 | 4 | 3 | **24** | Wersjonowanie sklepów: `migrate(old, from)` per klucz, testy migracji dla każdej zmiany schematu; rozważyć `pianople.<nazwa>.v2` + jednorazowe przeniesienie |
+| 2 | architektura | **Zrobione (do wydania 0.3.0)** — `$v` w danych, migracje per sklep i rejestr kluczy (`src/store/schema.ts`, `src/store/registry.ts`); wcześniej `persistentStore` tylko dokładał pola do `initial` i cicho gubił dane przy zmianie typu | 4 | 4 | 3 | — | — (ADR-08 w `docs/architektura.md`) |
 | 3 | testy | Zero testów `src/audio/AudioEngine.ts` (recover, watchdog 2500 ms, `attach`/`detach`), `src/input/InputHub.ts` (echo, MIDI, klawiatura) i `src/router.ts` (`direction`, `goUp`) — to logika, która psuła się na telefonie (patrz komentarze o Safari w kodzie) | 3 | 4 | 3 | **21** | Testy jednostkowe czystych części (kierunki routera, `markEcho`, `KEYMAP`) z atrapami `AudioContext`; reszta — w smoke/teście UI |
 | 4 | kod | Duplikacja: identyczna mapa `HANDS = { p: 'R', l: 'L', obie: 'both' }` w `src/data/curriculumTracks.ts:17` i `src/data/drills.ts:27`; ad-hoc `choiceStore` w `src/ui/screens/TechniqueScreen.tsx:25` i `SightReadingScreen.tsx:16` (osobne klucze i typy dla tego samego wzorca) | 2 | 2 | 2 | **16** | Jeden `HANDS` w `src/data/lessonKit.ts` (obok `LessonDef`); wspólny helper `choiceStore(key, initial)` (patrz też punkt 2 — przy okazji migracji) |
 | 5 | zależności | Cztery pakiety TF.js w `dependencies` (ok. 0,9 MB modelu + runtime) ładowane przy imporcie nagrania (`src/ui/ImportMidiDialog.tsx`); trzy paczki fontów `@fontsource` w głównym bundle | 2 | 2 | 2 | **16** | Bez pilnych działań; pilnować, by nowe ciężkie funkcje też szły przez `import()` (ADR-02 w `docs/architektura.md`); przy problemach z rozmiarem — fonty subsetować |
@@ -112,26 +112,57 @@ punkt 3 planu) i zaliczone nuty-widma 804 → 906 (D17).
 | D24 | zrobione: maska i flaga transjentu tylko dla kliknięć, które mikrofon słyszy; ton podstawowy w masce nie zeruje oceny; pomiar kliknięcia odrzuca atak z 2. alikwotem (fala prostokątna go nie ma) — test słuchawek |
 | D25 | zrobione: podpowiedź z chwilą z nut (`timed`, kolejka w workerze, pozycja w paczce — test), test 44,1/48 kHz |
 | D26 | zrobione: spóźnienie i obciążenie workera w diagnostyce, tryb oszczędny, porzucanie zaległości (test) |
-| D27 | do zrobienia (zmierzone): trafienia A0–B0 0/13, C1–B1 36 %, C2–B2 78 %, C3–B3 74,5 % (C4–B5 85–88 %); C2 z C4 bez podpowiedzi przegrywa z własnymi alikwotami (C3, G3) |
+| D27 | zrobione inaczej (28.10): zakres od A0; dźwięk z nut poniżej A3 bez tonu podstawowego wystarcza z szeregiem alikwotów 2.–10. (z nieparzystym 5. albo 7., niewyjaśnionych przez inne dźwięki), słabe piki w 12 pierwszych alikwotach — J +262, telefon + pogłos: C1 65 → 98, C2 646 → 737 (`docs/ewaluacja.md`, „Bas, silnik ćwiczeń…”); trzecie okno nie było potrzebne do tego kroku |
 | D28 | zrobione: plan pasm w Hz (`BAND_EDGES_HZ`), test pokrycia przy 44,1 i 48 kHz |
 | D29 | zrobione: jedna `partialFreq`; test nieharmoniczności ×0,5, ×1, ×2 |
 | D30 | zrobione: przycinanie modeli w ramce, wynik bit w bit (test) |
 | D31 | zrobione: pula buforów workletu, historie bez alokacji |
 | D32 | zrobione: progi w `Tuning` z odciskiem, worker i nagranie diagnostyczne przenoszą progi |
 
+Stan punktów z 24.10 (28.10.2026): bas — zrobione (D27); gra swobodna — oktawa uderzona razem z niższą nutą z dowodem
+wzmocnienia ma niższy próg (F1 +0,4 p.p.), marki pasmowe nadal do zrobienia; tryb „czekaj” — silnik pomija brakującą nutę
+akordu, gdy gra się dalej, i ma `skip`; stały ton tła — zmierzony (wariant „brum i wentylator”, J −377, strata w basie),
+dwie próby bez zysku; legato na syntezatorze — bez zmian.
+
 Dalej, w kolejności:
 
-1. **Bas (D27).** Zakres do A0 (`minMidi` 21, `fMin` ok. 24 Hz), obecność i wsparcie liczone z alikwotów powyżej filtra
-   telefonu (~180 Hz) — A/B przerwane przed wynikiem; potem trzecie okno ok. 340 ms tylko poniżej G♯2, liczone co drugą
-   ramkę. Błąd oktawy: gdy niższy dźwięk tłumaczy kilka świeżo włączonych (ten sam transjent, ≤ 150 ms), zamiana na niższy.
-2. **Gra swobodna.** Oktawy uderzone razem mają w MAESTRO recall 16,8 % (1933 nut), powtórki brzmiącej nuty 23,4 % —
-   górną nutę oktawy da się rozpoznać tym samym wzmocnieniem parzystych alikwotów co w D22; marki pasmowe (reszta D16).
-3. **Tryb „czekaj”.** Nagranie `20261022-112300`: C3 z akordu C3+E4 niewykryte, ćwiczenie czeka na nie do końca. Silnik
-   mógłby po zagraniu kolejnego kroku uznać brakującą nutę akordu za pominiętą.
-4. **Stały ton tła** (wentylator, brum sieci): trzyma się jako dźwięk przez cały czas i zasłania nuty w swoich
-   częstotliwościach — podłoga, która wchłania tylko to, co nie wybrzmiewa przez ≥ 4 s, bez straty w ćwiczeniach.
-5. **Legato powtórzeń na syntezatorze** (5/8 przy 250 ms): nowe drganie dodaje się do starego z przypadkową fazą, więc
-   dowodem jest sam atak (skok wysokich alikwotów).
+1. **Powtórzenia brzmiącej nuty.** Z 1151 nut, które detektor włączył, a silnik nie zaliczył (czyste, walidacja), większość
+   ma najbliższe włączenie 0,1–0,5 s przed nutą — to poprzednie uderzenie tej samej nuty, a nowe nie zostało uznane
+   (`restruckAt`). W gęstych fragmentach chybia 29 % powtórzeń wobec 22 % reszty.
+2. **Stały ton tła:** odjąć widmo tonu tła (prążki o płaskiej dolnej obwiedni) od amplitud przed szukaniem pików, zamiast
+   podnosić próg szumu — dziś brum zasłania alikwoty basu w paśmie 100–400 Hz.
+3. **Bas C1–H1** (41 % na czystym, 19 % przez telefon) i gra swobodna basu (szereg bez nut nic nie dał — potrzebny dowód
+   nieparzystych alikwotów silniejszy niż próg).
+4. **Ciche nuty** (siła < 40: 48 % chybionych) i gęste akordy (≥ 5 dźwięków: 30 %).
+5. **`weakSnr`** — decyzja produktowa: 0,5 daje J +103, ale +97 zaliczonych nut-widm.
+
+## Przegląd aplikacji 28.10.2026
+
+12 niezależnych przeglądów (DeepSeek V4.1 Flash przez `agents-coop`, runy `20261028-0040*-deepseek-*`): pierwsze
+uruchomienie, ekran ćwiczenia, ścieżka nauki, gry, dostępność, treści lekcji, migracje sklepów, testy, diagnostyka, PWA
+i wydajność, kierunek rozwoju, silnik oceny. Każde twierdzenie wdrażane było sprawdzone w kodzie (część przez agentów
+w worktree, każdy diff przejrzany i przetestowany przed scaleniem). Statusy:
+
+| Obszar | Zrobione | Zostaje |
+| --- | --- | --- |
+| silnik oceny | echo i alikwot nie zaliczają przyszłej nuty, późna nuta poza oknem to tylko pominięcie, unisono obu rąk, „czekaj”: pominięcie niesłyszanej nuty akordu i `skip`/`stuckFor`, skuteczność z niezagranymi nutami, czas bez pauz (J +1476) | — |
+| diagnostyka | uczciwe teksty i przełącznik w onboardingu, wysyłka także bez zdarzeń przy sygnale, kolejka po błędzie i offline, plik bez kopii w pamięci, serwer: walidacja `pnpl`, timeout, retencja 3 GB, testy automatu | nagrywanie od fazy gry (dziś od wejścia w ćwiczenie), identyfikator sesji w protokole, wolna gra |
+| PWA | atomowa podmiana shella, start z pamięci bez czekania na sieć, `version.json` i toast „Nowa wersja” poza ćwiczeniem | kompresja na Pi (Tailscale Serve nie kompresuje: 1,1 MB ≈ 11 s przy 90 KB/s), leniwe ekrany z prefetch |
+| sklepy | wersja `$v`, migracje per sklep, kopia `.rescue`, blokada zapisu nowszych danych, kopia zapasowa przez migracje, odporni słuchacze | pierwsza prawdziwa migracja przy zmianie schematu |
+| plan dnia | powtórki po dniach (nieudana skraca, limit 60 dni), pozycje skalowane celem minut, tor tylko po zaliczeniu, poziom gry w ścieżce | kolejka powtórek, bieżący krok „Krok po kroku” w planie, zapis najsłabszych taktów na jutro, tempo w postępach |
+| gry | poziom z planu, odsłuch poprawnej odpowiedzi, trening błędów, wynik słuchu po wyjściu, bramka ataków i cofanie w echu, poziomy trójdźwięków, czas wolnej gry | adaptacja trudności, gra rytmiczna na dotyk |
+| dostępność | skip link, nazwy okien, fokus onboardingu, kontrast `--ink-3`, gwiazdki z konturem, cele 44 px na dotyku, tytuł karty, reduced motion | alternatywa tekstowa canvasu, 200 % tekstu; świadomie bez zmian: blokada orientacji, `user-scalable=no` (klawiatura na ekranie), barwa `--tomato` |
+| treści | numery taktów fragmentów jak w całym utworze (`barOffset`), 4 poprawione opisy, test opisów (takty, dźwięki wysokiego ryzyka) | — |
+| wejście i audio | echo przesuwane przy nowym zegarze, ramki po wyłączeniu mikrofonu odrzucane, odłączone MIDI zwalnia nuty, wyścig klawisz–kontekst, testy routera i odzyskiwania | test nawigacji w smoke |
+| ekran ćwiczenia | werdykt wyniku z powodem i rozkładem ocen, pierwsza rada na ekranie, „Spróbuj wolniej” po porażce, próg kroku planu z wymaganych gwiazdek, pomoc mikrofonu w intro, „Nie słyszę” i „Pomiń” w trybie „czekaj”, pasek ostatniego zdarzenia („✗ D4 — czekano C4”), „Zastosuj i zagraj od początku” po zmianach w pauzie, zapamiętana nauka nut → „Zagraj w tempie”, źródło wejścia do silnika | tryb „Z daleka” (duży HUD), pasek transportu z pętlą taktu, filtrowanie rad „wolniej” w kroku planu w Szczegółach, wykrywanie ciszy w trybie „w tempie” |
+| wyniki i plan | takty w Szczegółach to przyciski z dużym opisem taktu i listą 3 najsłabszych, numery w gęstej siatce, podstawowe informacje dla krótkich ćwiczeń, karta kroku planu z najlepszym wynikiem i brakiem do progu | — |
+
+Kierunek rozwoju (propozycja z przeglądu, do decyzji): domknąć pętlę ćwiczenia bez konta i backendu — odsłuch własnej próby
+(MediaRecorder, test na iPhonie), pamięć trudnych taktów zasilająca plan następnego dnia, harmonogram repertuaru zamiast
+pojedynczej powtórki, pakiet utworów rozrywkowych dla dorosłych. Nie robić: kont i synchronizacji (łamią offline-first),
+akompaniamentu przez głośnik (mikrofon go słyszy), nowych etapów w środku ścieżki (id lekcji to klucze postępów).
+Wydajność ćwiczenia: canvas rysowany 60 razy na sekundę także poza grą i pełne przerysowanie klawiatury, mikrofon zostaje
+włączony po wyjściu z ćwiczenia.
 
 ## Gdy aplikacja urośnie — co zrewidować
 

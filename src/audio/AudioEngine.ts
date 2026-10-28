@@ -530,6 +530,9 @@ class AudioEngine {
       if (this.worker !== w) return;
       const m = e.data;
       if (m.type === 'frame') {
+        // worker mógł mieć w drodze ramkę sprzed wyłączenia mikrofonu — nie trafia już do słuchaczy (worker zostaje:
+        // trwające nagranie diagnostyczne kończy się normalnie)
+        if (this.micState !== 'on' && this.micState !== 'starting') return;
         this.lastFrame = m;
         this.lastFrameWall = performance.now();
         for (const l of this.listeners) l(m);

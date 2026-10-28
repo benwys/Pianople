@@ -1,4 +1,5 @@
 import type { SongDef } from '../music/types';
+import type { StoreSchema } from '../store/schema';
 import { persistentStore } from '../store/store';
 
 /** Utwory dodane przez użytkownika (np. zaimportowane z plików MIDI), zapisane lokalnie. */
@@ -6,7 +7,13 @@ export interface UserSongs {
   songs: SongDef[];
 }
 
-export const userSongsStore = persistentStore<UserSongs>('pianople.usersongs.v1', { songs: [] });
+export const userSongsSchema: StoreSchema<UserSongs> = {
+  key: 'pianople.usersongs.v1',
+  version: 1,
+  initial: { songs: [] },
+};
+
+export const userSongsStore = persistentStore(userSongsSchema);
 
 export function listUserSongs(): SongDef[] {
   return userSongsStore.get().songs;

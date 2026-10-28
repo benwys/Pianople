@@ -52,7 +52,7 @@ function sliceMarks(song: Song, lo: number, hi: number, hands: Hand[]) {
   return { pedal, dynamics, hairpins };
 }
 
-/** Utwór złożony tylko z taktów `fromBar`–`toBar` (numeracja jak w `bars.ts`). */
+/** Utwór złożony tylko z taktów `fromBar`–`toBar` (numeracja i `barOffset` jak w `bars.ts`). */
 export function sliceSong(song: Song, fromBar: number, toBar: number): Song {
   const { from, to } = normalizeBarRange(song, fromBar, toBar);
   const { first, last } = barRange(song);

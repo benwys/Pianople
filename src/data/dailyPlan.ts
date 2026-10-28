@@ -4,6 +4,7 @@ import { KEYS, keyById, type KeyId } from '../music/gen/keys';
 import { SIGHT_LEVELS } from '../music/gen/sightReading';
 import { techId, techKind, type TechHands, type TechKind } from '../music/gen/technique';
 import { localDate, nextLessonId, trackOfLesson, type Progress, type SessionEntry } from '../store/progress';
+import { DEFAULT_SETTINGS } from '../store/settings';
 
 /** Gry z planu dnia — identyfikator zapisywany w historii sesji (`recordPractice(s, id)`). */
 export type GameId = 'gra:nuty' | 'gra:sluch' | 'gra:a-vista';
@@ -65,13 +66,20 @@ export interface ReviewCandidate {
   id: string;
   title: string;
   stars: number;
-  /** Odstęp do następnej powtórki: 1 / 3 / 7 dni razy 2 po każdym wpisie po zaliczeniu. */
+  /** Odstęp do następnej powtórki: baza 1/3/7 dni z ostatniego zaliczenia, podwajana za każdy dzień z powtórką; max 60. */
   intervalDays: number;
   due: number;
   overdueDays: number;
 }
 
 export const DAY_MS = 86_400_000;
+
+/** Po tylu dniach powtórka przestaje być odkładana dalej — materiał wraca najrzadziej co dwa miesiące. */
+export const MAX_REVIEW_INTERVAL_DAYS = 60;
+
+/** Ustawienia dają 5–30 min; górny zapas na starsze/importowane wartości. */
+const MIN_PLAN_GOAL_MIN = 5;
+const MAX_PLAN_GOAL_MIN = 60;
 
 const GAMES: readonly { id: GameId; title: string; path: string }[] = [
   { id: 'gra:nuty', title: 'Czytanie nut', path: '/trening/nuty' },
@@ -91,6 +99,39 @@ const WARMUP_MINUTES: Partial<Record<TechKind, number>> = {
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const mod = (n: number, m: number) => ((n % m) + m) % m;
+
+/** Baza odstępu z gwiazdek ostatniego zaliczenia: 1★ → 1 dzień, 2★ → 3, 3★ → 7. */
+function baseReviewDays(stars: number): number {
+  return stars >= 3 ? 7 : stars === 2 ? 3 : 1;
+}
+
+/** Podwojenie za każdy kolejny dzień z zaliczeniem, ale bez przekraczania limitu. */
+function growInterval(base: number, extraDays: number): number {
+  let interval = base;
+  for (let i = 0; i < extraDays && interval < MAX_REVIEW_INTERVAL_DAYS; i++) interval = Math.min(MAX_REVIEW_INTERVAL_DAYS, interval * 2);
+  return interval;
+}
+
+export interface PlanMinutes {
+  warmup: number;
+  lesson: number;
+  review: number;
+  game: number;
+}
+
+/**
+ * Minuty pozycji planu rozłożone z dziennego celu. Krótszy cel skraca wszystkie pozycje,
+ * dłuższy je wydłuża; suma zawsze równa się celowi (w granicach 5–60 min).
+ */
+export function planMinutesForGoal(goalMin: number): PlanMinutes {
+  const goal = clamp(Math.round(Number.isFinite(goalMin) ? goalMin : DEFAULT_SETTINGS.dailyGoalMin), MIN_PLAN_GOAL_MIN, MAX_PLAN_GOAL_MIN);
+  const lesson = Math.max(2, Math.round(goal * 0.48));
+  const warmup = Math.max(1, Math.round(goal * 0.12));
+  const review = Math.max(1, Math.round(goal * 0.22));
+  // Gra dostaje resztę, żeby suma minut zgadzała się z celem co do minuty.
+  const game = Math.max(1, goal - lesson - warmup - review);
+  return { warmup, lesson, review, game };
+}
 
 /** Numer lokalnego dnia (UTC, żeby zmiana czasu nie przestawiała rotacji). */
 export function dayOrdinal(d: Date): number {
@@ -162,12 +203,34 @@ function reviewCandidate(
   fallbackLast: number,
 ): ReviewCandidate {
   const entries = entriesFor(p, kind, id);
-  const firstPass = entries.findIndex((e) => (e.stars ?? 0) >= 1);
-  // Każdy wpis po pierwszym zaliczeniu to kolejna powtórka — odstęp rośnie dwukrotnie.
-  const reps = firstPass >= 0 ? entries.length - firstPass - 1 : 0;
-  const base = stars >= 3 ? 7 : stars === 2 ? 3 : 1;
-  const intervalDays = base * 2 ** Math.min(reps, 20);
-  const anchor = entries.length > 0 ? entries[entries.length - 1].t : fallbackLast;
+  let intervalDays: number;
+  let anchor: number;
+  if (entries.length === 0) {
+    // Stara historia mogła wypaść z limitu 1000 wpisów — zostaje rekord `stars` i data ostatniej sesji.
+    intervalDays = baseReviewDays(stars);
+    anchor = fallbackLast;
+  } else {
+    const last = entries[entries.length - 1];
+    const lastStars = last.stars ?? 0;
+    anchor = last.t;
+    if (lastStars < 1) {
+      // Niezdana powtórka nie odsuwa materiału — wraca jutro, choćby wcześniej był odłożony na tygodnie.
+      intervalDays = 1;
+    } else {
+      const firstPass = entries.findIndex((e) => (e.stars ?? 0) >= 1);
+      // Seria liczy się od pierwszego zaliczenia, a po niezdanej próbie — od nowa.
+      let lastFail = -1;
+      for (let i = firstPass + 1; i < entries.length; i++) if ((entries[i].stars ?? 0) < 1) lastFail = i;
+      const from = lastFail >= 0 ? lastFail + 1 : firstPass;
+      const passDays = new Set<string>();
+      for (let i = from; i < entries.length; i++) {
+        const e = entries[i];
+        if ((e.stars ?? 0) >= 1) passDays.add(localDate(new Date(e.t)));
+      }
+      // Pierwszy dzień serii tylko wraca do bazy; każdy kolejny dzień z zaliczeniem podwaja odstęp.
+      intervalDays = growInterval(baseReviewDays(lastStars), Math.max(0, passDays.size - 1));
+    }
+  }
   const due = anchor + intervalDays * DAY_MS;
   return { kind, id, title, stars, intervalDays, due, overdueDays: (now.getTime() - due) / DAY_MS };
 }
@@ -223,35 +286,37 @@ export function pickReview(p: Progress, now: Date, currentLessonId: string = nex
 /** Gra dnia: czytanie nut / słuch / a vista na zmianę, na poziomie polecanym dla etapu. */
 export function gameForDay(now: Date, stage: number): GamePick {
   const game = GAMES[mod(dayOrdinal(now), GAMES.length)];
-  return {
-    id: game.id,
-    title: game.title,
-    level: recommendedGameLevel(game.id, stage),
-    minutes: 3,
-    path: game.path,
-  };
+  const level = recommendedGameLevel(game.id, stage);
+  // ekrany gier czytają poziom z trzeciego segmentu trasy (`/trening/nuty/3`)
+  return { id: game.id, title: game.title, level, minutes: 3, path: `${game.path}/${level}` };
 }
 
 /** Plan wyliczony od zera — stabilny w ciągu dnia, dopóki nie zmieni się sam postęp. */
-export function buildDailyPicks(p: Progress, now: Date): DailyPicks {
+export function buildDailyPicks(p: Progress, now: Date, goalMin: number = DEFAULT_SETTINGS.dailyGoalMin): DailyPicks {
   const date = localDate(now);
   const lessonId = nextLessonId(p);
   const found = findLesson(lessonId);
   const stage = found?.stage.n ?? 1;
+  const minutes = planMinutesForGoal(goalMin);
   return {
     date,
-    warmup: warmupFor(p, now, lessonId, stage),
-    lesson: { id: lessonId, title: found?.lesson.title ?? lessonId, minutes: 10, path: `/lekcja/${lessonId}` },
-    review: pickReview(p, now, lessonId),
-    game: gameForDay(now, stage),
+    warmup: { ...warmupFor(p, now, lessonId, stage), minutes: minutes.warmup },
+    lesson: { id: lessonId, title: found?.lesson.title ?? lessonId, minutes: minutes.lesson, path: `/lekcja/${lessonId}` },
+    review: { ...pickReview(p, now, lessonId), minutes: minutes.review },
+    game: { ...gameForDay(now, stage), minutes: minutes.game },
   };
 }
 
 /** Zapisany plan dnia ma pierwszeństwo — dzięki temu ukończenie lekcji nie zmienia pozostałych pozycji. */
-export function dailyPlanFor(p: Progress, now: Date, stored: Record<string, DailyPicks> = {}): DailyPicks {
+export function dailyPlanFor(
+  p: Progress,
+  now: Date,
+  stored: Record<string, DailyPicks> = {},
+  goalMin: number = DEFAULT_SETTINGS.dailyGoalMin,
+): DailyPicks {
   const date = localDate(now);
   const saved = stored[date];
-  return saved && saved.date === date ? saved : buildDailyPicks(p, now);
+  return saved && saved.date === date ? saved : buildDailyPicks(p, now, goalMin);
 }
 
 /** Stan pozycji liczony z historii z dzisiejszą datą i pasującym `id`. */
@@ -263,10 +328,12 @@ export function dailyStatus(p: Progress, picks: DailyPicks, now: Date): DailySta
   const lesson = has((e) => e.kind === 'lesson' && e.id === picks.lesson.id && (e.stars ?? 0) >= 1);
   const game = has((e) => e.kind === 'practice' && e.id === picks.game.id);
   // Nowy użytkownik nie ma jeszcze konkretnego utworu — zalicza powtórkę pierwszym zagranym utworem.
+  // Niezdana próba (0 gwiazdek) nie odhacza pozycji: powtórka ma utrwalać, a nie tylko zamykać plan.
+  const reviewed = (e: SessionEntry) => (e.stars ?? 0) >= 1;
   const review =
     picks.review.kind === 'picker'
-      ? has((e) => e.kind === 'song')
-      : has((e) => e.kind === picks.review.kind && e.id === picks.review.id);
+      ? has((e) => e.kind === 'song' && reviewed(e))
+      : has((e) => e.kind === picks.review.kind && e.id === picks.review.id && reviewed(e));
   const done = [warmup, lesson, review, game].filter(Boolean).length;
   return { warmup, lesson, review, game, done, total: 4, complete: done === 4 };
 }

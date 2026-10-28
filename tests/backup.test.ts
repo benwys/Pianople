@@ -9,8 +9,10 @@ import {
   type BackupPart,
   type BackupStorage,
 } from '../src/store/backup';
-import { exportProgress, progressStore, type Progress } from '../src/store/progress';
+import { loadStore, RESCUE_SUFFIX } from '../src/store/schema';
+import { progressSchema, exportProgress, progressStore, type Progress } from '../src/store/progress';
 import { DEFAULT_SETTINGS, settingsStore, type Settings } from '../src/store/settings';
+import { memoryStorage } from './helpers/storage';
 
 const PROGRESS_KEY = 'pianople.progress.v1';
 const SETTINGS_KEY = 'pianople.settings.v1';
@@ -25,26 +27,8 @@ interface Memory {
 
 /** Pamięć przeglądarki w Node — bez DOM i bez prawdziwego localStorage. `full` — klucz, którego zapis się nie mieści. */
 function memory(initial: Record<string, unknown> = {}, full?: string): Memory {
-  const data = new Map<string, string>();
-  for (const [key, value] of Object.entries(initial)) data.set(key, JSON.stringify(value));
-  return {
-    storage: {
-      getItem: (key) => data.get(key) ?? null,
-      setItem: (key, value) => {
-        if (key === full) throw new Error('QuotaExceededError');
-        data.set(key, value);
-      },
-      removeItem: (key) => {
-        data.delete(key);
-      },
-    },
-    read: (key) => {
-      const raw = data.get(key);
-      return raw === undefined ? undefined : JSON.parse(raw);
-    },
-    has: (key) => data.has(key),
-    keys: () => [...data.keys()],
-  };
+  const storage = memoryStorage(initial, full);
+  return { storage, read: storage.read, has: storage.has, keys: storage.keys };
 }
 
 const record = { stars: 3, best: 1, plays: 2, last: 1_760_000_000_000 };
@@ -114,15 +98,15 @@ describe('eksport i import kopii', () => {
     const all: BackupPart[] = ['progress', 'songs', 'games', 'settings', 'calibration'];
     applyBackup(parsed, new Set(all), target.storage);
 
-    expect(target.read(PROGRESS_KEY)).toEqual(sampleProgress());
+    expect(target.read(PROGRESS_KEY)).toEqual({ ...sampleProgress(), $v: 1 });
     // plan dnia nie jest w kopii — po wczytaniu postępów układa się od nowa
     expect(parsed.stores).not.toHaveProperty('pianople.daily.v1');
-    expect(target.read('pianople.daily.v1')).toEqual({});
-    expect(target.read(USERSONGS_KEY)).toEqual({ songs: [validSong] });
-    expect(target.read('pianople.practice.v1')).toEqual(practice);
-    expect(target.read('pianople.plans.v1')).toEqual(plans);
-    for (const [key, value] of Object.entries(gameStores)) expect(target.read(key)).toEqual(value);
-    expect(target.read(SETTINGS_KEY)).toEqual(JSON.parse(JSON.stringify(sampleSettings)));
+    expect(target.read('pianople.daily.v1')).toEqual({ $v: 1 });
+    expect(target.read(USERSONGS_KEY)).toEqual({ songs: [validSong], $v: 1 });
+    expect(target.read('pianople.practice.v1')).toEqual({ ...practice, $v: 1 });
+    expect(target.read('pianople.plans.v1')).toEqual({ ...plans, $v: 1 });
+    for (const [key, value] of Object.entries(gameStores)) expect(target.read(key)).toEqual({ ...value, $v: 1 });
+    expect(target.read(SETTINGS_KEY)).toEqual({ ...JSON.parse(JSON.stringify(sampleSettings)), $v: 1 });
   });
 
   it('zapisuje tylko wybrane części i pomija nieznane klucze', () => {
@@ -171,7 +155,7 @@ describe('eksport i import kopii', () => {
 
     const target = memory();
     applyBackup(parsed, new Set<BackupPart>(['progress']), target.storage);
-    expect(target.read(PROGRESS_KEY)).toEqual(sampleProgress());
+    expect(target.read(PROGRESS_KEY)).toEqual({ ...sampleProgress(), $v: 1 });
   });
 
   it('odrzuca niepoprawny JSON, obcą aplikację i złą wersję', () => {
@@ -292,6 +276,99 @@ describe('eksport i import kopii', () => {
     expect(saved.dailyGoalMin).toBe(DEFAULT_SETTINGS.dailyGoalMin);
     expect(saved.onboarded).toBe(true);
     expect(saved.seenVersion).toBe('0.1.0');
+  });
+
+  it('stempluje $v w każdym payloadzie i nie eksportuje kopii ratunkowych', () => {
+    progressStore.set(sampleProgress());
+    settingsStore.set(sampleSettings);
+    userSongsStore.set({ songs: [validSong] });
+    const source = memory({
+      'pianople.practice.v1': { songs: {} },
+      'pianople.plans.v1': { songs: {} },
+      ...gameStores,
+      [`${PROGRESS_KEY}${RESCUE_SUFFIX}`]: '{"stary":true}',
+    });
+
+    const raw = JSON.parse(exportBackup({ storage: source.storage })) as { stores: Record<string, Record<string, unknown>> };
+    expect(Object.keys(raw.stores).length).toBeGreaterThan(0);
+    for (const [key, value] of Object.entries(raw.stores)) expect(value.$v, key).toBe(1);
+    expect(Object.keys(raw.stores).some((key) => key.endsWith(RESCUE_SUFFIX))).toBe(false);
+  });
+
+  it('wczytuje kopię 0.2.0 bez $v w payloadach', () => {
+    progressStore.set(sampleProgress());
+    userSongsStore.set({ songs: [validSong] });
+    const raw = JSON.parse(exportBackup({ storage: memory(gameStores).storage })) as { stores: Record<string, unknown> };
+    for (const value of Object.values(raw.stores)) {
+      if (value && typeof value === 'object') delete (value as Record<string, unknown>).$v;
+    }
+
+    const parsed = parseBackup(JSON.stringify(raw));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const target = memory();
+    applyBackup(parsed, new Set<BackupPart>(['progress', 'songs', 'games']), target.storage);
+    expect(target.read(PROGRESS_KEY)).toEqual({ ...sampleProgress(), $v: 1 });
+    expect((target.read(USERSONGS_KEY) as Record<string, unknown>).$v).toBe(1);
+  });
+
+  it('odrzuca payload z nowszą wersją schematu', () => {
+    progressStore.set(sampleProgress());
+    const raw = JSON.parse(exportBackup({ storage: memory(gameStores).storage })) as { stores: Record<string, unknown> };
+    (raw.stores[PROGRESS_KEY] as Record<string, unknown>).$v = 2;
+    expect(parseBackup(JSON.stringify(raw))).toMatchObject({ ok: false, error: 'Kopia z nowszej wersji aplikacji.' });
+  });
+
+  it('po imporcie odczyt przez loadStore daje status ok', () => {
+    progressStore.set(sampleProgress());
+    userSongsStore.set({ songs: [validSong] });
+    const parsed = parseBackup(exportBackup({ storage: memory(gameStores).storage }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const target = memory();
+    applyBackup(parsed, new Set<BackupPart>(['progress', 'songs', 'games', 'settings']), target.storage);
+    const loaded = loadStore(progressSchema, target.storage);
+    expect(loaded.status).toBe('ok');
+    expect(loaded.writeBlocked).toBe(false);
+    expect(loaded.data).toEqual(sampleProgress());
+  });
+
+  it('nie rusza kopii ratunkowej przy imporcie', () => {
+    progressStore.set(sampleProgress());
+    const parsed = parseBackup(exportBackup({ storage: memory(gameStores).storage }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const rescueKey = `${PROGRESS_KEY}${RESCUE_SUFFIX}`;
+    const target = memory({ [rescueKey]: '{"stary":true}' });
+    applyBackup(parsed, new Set<BackupPart>(['progress']), target.storage);
+    expect(target.storage.getItem(rescueKey)).toBe('{"stary":true}');
+  });
+
+  it('pomija sklep z nowszym $v i oznacza problem w pliku', () => {
+    const source = memory({ 'pianople.ear.v1': { $v: 2, best: {} } });
+    const raw = JSON.parse(exportBackup({ storage: source.storage })) as {
+      stores: Record<string, unknown>;
+      problems?: unknown;
+    };
+    expect(raw.stores).not.toHaveProperty('pianople.ear.v1');
+    expect(raw.problems).toEqual([{ key: 'pianople.ear.v1', status: 'blocked' }]);
+  });
+
+  it('przenosi widok biblioteki w części ustawień', () => {
+    settingsStore.set(sampleSettings);
+    const source = memory({
+      'pianople.library.v1': { view: 'grid', sort: 'title' },
+      'pianople.settings.v1': sampleSettings,
+    });
+    const parsed = parseBackup(exportBackup({ storage: source.storage }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const target = memory();
+    applyBackup(parsed, new Set<BackupPart>(['settings']), target.storage);
+    expect(target.read('pianople.library.v1')).toEqual({ view: 'grid', sort: 'title', $v: 1 });
   });
 });
 

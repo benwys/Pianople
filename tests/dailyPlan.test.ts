@@ -6,6 +6,7 @@ import {
   dailyStatus,
   keyOfLesson,
   pickReview,
+  planMinutesForGoal,
   reviewCandidates,
 } from '../src/data/dailyPlan';
 import { STAGES } from '../src/data/curriculum';
@@ -19,6 +20,7 @@ import {
   resetProgress,
   type Progress,
 } from '../src/store/progress';
+import { DEFAULT_SETTINGS, settingsStore } from '../src/store/settings';
 import { onToast } from '../src/ui/toast';
 
 function emptyProgress(): Progress {
@@ -131,8 +133,52 @@ describe('stały plan w ciągu dnia', () => {
   });
 });
 
+describe('plan dopasowany do dziennego celu', () => {
+  const total = (p: ReturnType<typeof buildDailyPicks>) =>
+    p.warmup.minutes + p.lesson.minutes + p.review.minutes + p.game.minutes;
+
+  it('suma minut planu równa się celowi dla wszystkich wartości z ustawień', () => {
+    for (const goal of [5, 10, 15, 20, 30]) {
+      const picks = buildDailyPicks(emptyProgress(), NOW, goal);
+      expect(total(picks)).toBe(goal);
+      expect(planMinutesForGoal(goal)).toMatchObject({ warmup: expect.any(Number), lesson: expect.any(Number) });
+      for (const m of Object.values(planMinutesForGoal(goal))) expect(m).toBeGreaterThan(0);
+    }
+  });
+
+  it('krótszy cel skraca pozycje, dłuższy je wydłuża — bez zmiany wyboru materiału', () => {
+    const p = emptyProgress();
+    markStars(p, 4);
+    const short = buildDailyPicks(p, NOW, 5);
+    const long = buildDailyPicks(p, NOW, 30);
+    expect(total(short)).toBe(5);
+    expect(total(long)).toBe(30);
+    expect(long.lesson.minutes).toBeGreaterThan(short.lesson.minutes);
+    expect(long.review.minutes).toBeGreaterThan(short.review.minutes);
+    const ids = (x: typeof short) => [x.warmup.id, x.lesson.id, `${x.review.kind}:${x.review.id}`, x.game.id];
+    expect(ids(long)).toEqual(ids(short));
+  });
+
+  it('zapisany plan nie zmienia się po zmianie celu w ciągu dnia', () => {
+    const p = emptyProgress();
+    const morning = buildDailyPicks(p, new Date(2026, 0, 5, 8), 10);
+    expect(total(morning)).toBe(10);
+    expect(dailyPlanFor(p, new Date(2026, 0, 5, 20), { [morning.date]: morning }, 30)).toEqual(morning);
+  });
+
+  it('magazyn dnia buduje plan z aktualnego celu w ustawieniach', () => {
+    settingsStore.set({ dailyGoalMin: 30 });
+    const picks = ensureDailyPlan(emptyProgress(), new Date(2026, 0, 6, 7));
+    expect(total(picks)).toBe(30);
+    settingsStore.set({ dailyGoalMin: 5 });
+    dailyStore.replace({});
+    const short = ensureDailyPlan(emptyProgress(), new Date(2026, 0, 6, 7));
+    expect(total(short)).toBe(5);
+  });
+});
+
 describe('interwały powtórek', () => {
-  it('1 / 3 / 7 dni zależnie od gwiazdek i podwaja się po każdym wpisie po zaliczeniu', () => {
+  it('baza 1 / 3 / 7 dni rośnie za kolejne dni z zaliczeniem, a nie za każdą próbę', () => {
     const t0 = new Date(2026, 0, 1, 12).getTime();
     const p = emptyProgress();
     passLesson(p, 's1-1', 1, t0);
@@ -151,6 +197,68 @@ describe('interwały powtórek', () => {
     p.history = [{ t: t0, kind: 'lesson', id: 's1-1', stars: 3, seconds: 60 }];
     const hard = reviewCandidates(p, new Date(t0 + 2 * DAY_MS), 's1-3').find((c) => c.id === 's1-1')!;
     expect(hard.intervalDays).toBe(7);
+  });
+
+  it('pięć prób w jednym dniu liczy się jak jeden dzień powtórki', () => {
+    const t0 = new Date(2026, 0, 1, 9).getTime();
+    const p = emptyProgress();
+    passLesson(p, 's1-1', 1, t0);
+    for (let i = 1; i <= 4; i++) p.history.push({ t: t0 + i * 3_600_000, kind: 'lesson', id: 's1-1', stars: 1, seconds: 60 });
+
+    const c = reviewCandidates(p, new Date(t0 + DAY_MS), 's1-3').find((x) => x.id === 's1-1')!;
+    expect(c.intervalDays).toBe(1);
+    expect(c.due).toBe(t0 + 4 * 3_600_000 + DAY_MS);
+  });
+
+  it('niezdana powtórka skraca odstęp do jednego dnia i nie liczy się do serii', () => {
+    const t0 = new Date(2026, 0, 1, 12).getTime();
+    const p = emptyProgress();
+    passLesson(p, 's1-1', 2, t0);
+    p.history.push({ t: t0 + DAY_MS, kind: 'lesson', id: 's1-1', stars: 2, seconds: 60 });
+    p.history.push({ t: t0 + 3 * DAY_MS, kind: 'lesson', id: 's1-1', stars: 0, seconds: 60 });
+
+    const failed = reviewCandidates(p, new Date(t0 + 4 * DAY_MS), 's1-3').find((c) => c.id === 's1-1')!;
+    expect(failed.intervalDays).toBe(1);
+    expect(failed.due).toBe(t0 + 4 * DAY_MS);
+
+    // Po niezdanej zaliczenie wraca do bazy 3 dni, a dopiero następny dzień ją podwaja.
+    p.history.push({ t: t0 + 4 * DAY_MS, kind: 'lesson', id: 's1-1', stars: 2, seconds: 60 });
+    const again = reviewCandidates(p, new Date(t0 + 5 * DAY_MS), 's1-3').find((c) => c.id === 's1-1')!;
+    expect(again.intervalDays).toBe(3);
+    p.history.push({ t: t0 + 5 * DAY_MS, kind: 'lesson', id: 's1-1', stars: 2, seconds: 60 });
+    const nextDay = reviewCandidates(p, new Date(t0 + 6 * DAY_MS), 's1-3').find((c) => c.id === 's1-1')!;
+    expect(nextDay.intervalDays).toBe(6);
+  });
+
+  it('bierze gwiazdki z ostatniej powtórki, a nie z rekordu max', () => {
+    const t0 = new Date(2026, 0, 1, 12).getTime();
+    const p = emptyProgress();
+    passLesson(p, 's1-1', 3, t0);
+    p.lessons['s1-1'].stars = 3;
+    p.history.push({ t: t0 + DAY_MS, kind: 'lesson', id: 's1-1', stars: 1, seconds: 60 });
+
+    const c = reviewCandidates(p, new Date(t0 + 2 * DAY_MS), 's1-3').find((x) => x.id === 's1-1')!;
+    expect(c.intervalDays).toBe(2);
+  });
+
+  it('bez historii (stare dane) wraca do rekordu i daty ostatniej sesji', () => {
+    const t0 = new Date(2026, 0, 1, 12).getTime();
+    const p = emptyProgress();
+    p.lessons['s1-1'] = { stars: 2, best: 1, plays: 2, last: t0 };
+
+    const c = reviewCandidates(p, new Date(t0 + DAY_MS), 's1-3').find((x) => x.id === 's1-1')!;
+    expect(c.intervalDays).toBe(3);
+    expect(c.due).toBe(t0 + 3 * DAY_MS);
+  });
+
+  it('ogranicza odstęp do 60 dni nawet po dwudziestu powtórkach', () => {
+    const t0 = new Date(2026, 0, 1, 12).getTime();
+    const p = emptyProgress();
+    passLesson(p, 's1-1', 3, t0);
+    for (let i = 1; i <= 25; i++) p.history.push({ t: t0 + i * DAY_MS, kind: 'lesson', id: 's1-1', stars: 3, seconds: 60 });
+
+    const c = reviewCandidates(p, new Date(t0 + 30 * DAY_MS), 's1-3').find((x) => x.id === 's1-1')!;
+    expect(c.intervalDays).toBe(60);
   });
 
   it('wybiera element najbardziej po terminie i pomija bieżącą lekcję', () => {
@@ -185,7 +293,7 @@ describe('wykrywanie zrobionych pozycji', () => {
     p.history = [
       { t: now.getTime(), kind: 'practice', id: picks.warmup.id, seconds: 120 },
       { t: now.getTime(), kind: 'lesson', id: picks.lesson.id, stars: 1, seconds: 60 },
-      { t: now.getTime(), kind: 'song', id: 'gorace-buleczki', seconds: 60 },
+      { t: now.getTime(), kind: 'song', id: 'gorace-buleczki', stars: 1, seconds: 60 },
       { t: now.getTime(), kind: 'practice', id: picks.game.id, seconds: 60 },
     ];
     const status = dailyStatus(p, picks, now);
@@ -205,15 +313,26 @@ describe('wykrywanie zrobionych pozycji', () => {
     expect(status).toMatchObject({ warmup: false, lesson: false, review: false, game: true, done: 1, complete: false });
   });
 
-  it('powtórka konkretnej lekcji wymaga jej id, a nie dowolnego utworu', () => {
+  it('powtórka konkretnej lekcji wymaga jej id i zaliczenia', () => {
     const now = new Date(2026, 0, 5, 18);
     const picks = buildDailyPicks(emptyProgress(), now);
     const review = { ...picks.review, kind: 'lesson' as const, id: 's1-2', title: 'C, D, E', path: '/lekcja/s1-2' };
     const p = emptyProgress();
-    p.history = [{ t: now.getTime(), kind: 'song', id: 'gorace-buleczki', seconds: 60 }];
+    p.history = [{ t: now.getTime(), kind: 'song', id: 'gorace-buleczki', stars: 1, seconds: 60 }];
     expect(dailyStatus(p, { ...picks, review }, now).review).toBe(false);
-    p.history.push({ t: now.getTime(), kind: 'lesson', id: 's1-2', seconds: 60 });
+    p.history.push({ t: now.getTime(), kind: 'lesson', id: 's1-2', stars: 0, seconds: 60 });
+    expect(dailyStatus(p, { ...picks, review }, now).review).toBe(false);
+    p.history[p.history.length - 1].stars = 1;
     expect(dailyStatus(p, { ...picks, review }, now).review).toBe(true);
+  });
+
+  it('niezdana powtórka nie odhacza pozycji w planie', () => {
+    const now = new Date(2026, 0, 5, 18);
+    const picks = buildDailyPicks(emptyProgress(), now);
+    const review = { ...picks.review, kind: 'lesson' as const, id: 's1-2', title: 'C, D, E', path: '/lekcja/s1-2' };
+    const p = emptyProgress();
+    p.history = [{ t: now.getTime(), kind: 'lesson', id: 's1-2', stars: 0, seconds: 60 }];
+    expect(dailyStatus(p, { ...picks, review }, now)).toMatchObject({ review: false, done: 0 });
   });
 });
 
@@ -324,6 +443,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 0, 5, 12));
   resetProgress();
   dailyStore.replace({});
+  settingsStore.set({ dailyGoalMin: DEFAULT_SETTINGS.dailyGoalMin });
 });
 
 afterEach(() => {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../Icons';
 import { Mascot, type Mood } from './Mascot';
@@ -283,6 +283,7 @@ export function Sheet({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const dialog = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const me = Symbol('sheet');
     sheetStack.push(me);
@@ -310,10 +311,19 @@ export function Sheet({
         if (dismissible && onClose && e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={`dialog ${className}`} role="dialog" aria-modal="true" tabIndex={-1} ref={dialog}>
+      <div
+        className={`dialog ${className}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title !== undefined ? titleId : undefined}
+        tabIndex={-1}
+        ref={dialog}
+      >
         {title !== undefined && (
           <div className="win-bar">
-            <span className="win-title">{title}</span>
+            <span className="win-title" id={titleId}>
+              {title}
+            </span>
             {onClose && (
               <button className="icon-btn sm" onClick={onClose} aria-label={closeLabel} title={closeLabel}>
                 <Icon name="close" />

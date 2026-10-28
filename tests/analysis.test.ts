@@ -177,4 +177,66 @@ describe('analyzeRun — najsłabszy fragment i przycięty utwór', () => {
     expect(e.wrongLog[0]).toMatchObject({ beat: 8, step: 0 });
     expect(a.worstRange).toEqual({ fromBar: 3, toBar: 3 });
   });
+
+  it('numeruje takty wycinka numerami z całości utworu (barOffset)', () => {
+    const shifted: Song = { ...makeSong(TWO_BARS), barOffset: 8 };
+    const e = new ExerciseEngine(shifted, { hands: 'R', mode: 'wait', tempo: 1, countIn: false });
+    e.start(0);
+    for (const [i, n] of shifted.notes.entries()) e.noteOn(n.midi, 1 + i);
+    expect(e.done).toBe(true);
+
+    const a = analyzeRun(e);
+    expect(a.bars.map((r) => r.bar)).toEqual([9, 10]);
+    expect(a.worstRange).toBeNull();
+  });
+});
+
+describe('analyzeRun — spójność wyniku z paskiem taktów', () => {
+  it('pominięte nuty obniżają skuteczność tak samo w silniku i w analizie', () => {
+    const song = makeSong('C4q D4q E4q F4q |');
+    const e = new ExerciseEngine(song, { hands: 'R', mode: 'wait', tempo: 1, countIn: false });
+    e.start(10);
+    expect(e.noteOn(60, 10.5).kind).toBe('hit');
+    expect(e.result().accuracy).toBeCloseTo(0.25); // nie 1, choć nie ma ani jednej pomyłki
+    e.skip(11);
+    e.skip(12);
+    e.skip(13);
+    expect(e.done).toBe(true);
+    expect(e.result()).toMatchObject({ hits: 1, total: 4, missed: 3, wrong: 0, accuracy: 0.25, stars: 0 });
+
+    const a = analyzeRun(e);
+    expect(a.bars[0]).toMatchObject({ notes: 4, hits: 1, missed: 3, wrong: 0, accuracy: 0.25 });
+    expect(a.bars[0].accuracy).toBeCloseTo(e.result().accuracy);
+    expect(a.troubleNotes.map((t) => t.midi)).toContain(62);
+  });
+});
+
+describe('analyzeRun — czas szukania w akordzie', () => {
+  it('wskazuje nutę, na którą naprawdę czekano, a nie cały akord', () => {
+    const song = makeSong('[C4 E4]q F4q G4q rq |');
+    const e = new ExerciseEngine(song, { hands: 'R', mode: 'wait', tempo: 1, countIn: false });
+    e.start(10);
+    e.noteOn(60, 10.05);
+    e.noteOn(64, 12);
+    e.noteOn(65, 12.1);
+    e.noteOn(67, 12.2);
+    expect(e.done).toBe(true);
+
+    const a = analyzeRun(e);
+    expect(a.tips.some((t) => t.includes('Najdłużej szukasz dźwięku E4'))).toBe(true);
+    expect(a.tips.some((t) => t.includes('Najdłużej szukasz dźwięku C4'))).toBe(false);
+  });
+
+  it('liczy też nieukończony krok (bez stepDoneAt)', () => {
+    const song = makeSong('[C4 E4 G4]q F4q G4q rq |');
+    const e = new ExerciseEngine(song, { hands: 'R', mode: 'wait', tempo: 1, countIn: false });
+    e.start(10);
+    e.noteOn(60, 10.05);
+    e.noteOn(64, 12);
+    e.update(12);
+    expect(e.done).toBe(false);
+
+    const a = analyzeRun(e);
+    expect(a.tips.some((t) => t.includes('Najdłużej szukasz dźwięku E4'))).toBe(true);
+  });
 });

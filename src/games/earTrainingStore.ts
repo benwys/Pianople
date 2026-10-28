@@ -1,3 +1,4 @@
+import type { StoreSchema } from '../store/schema';
 import { persistentStore } from '../store/store';
 import { bestKey, updateBest, type BestScores, type Exercise, type Level } from './earTraining';
 
@@ -6,11 +7,24 @@ export interface EarTrainingProgress {
   best: BestScores;
   /** Liczba ukończonych sesji dla klucza `ćwiczenie:poziom`. */
   plays: Record<string, number>;
+  /** Ostatnio wybrane ćwiczenie i poziom — ekran wraca do nich po wejściu. */
+  last: { exercise: Exercise; level: Level };
 }
 
-const DEFAULT: EarTrainingProgress = { best: {}, plays: {} };
+const DEFAULT: EarTrainingProgress = { best: {}, plays: {}, last: { exercise: 'note', level: 1 } };
 
-export const earTrainingStore = persistentStore<EarTrainingProgress>('pianople.ear.v1', DEFAULT);
+export const earTrainingSchema: StoreSchema<EarTrainingProgress> = {
+  key: 'pianople.ear.v1',
+  version: 1,
+  initial: DEFAULT,
+};
+
+export const earTrainingStore = persistentStore(earTrainingSchema);
+
+/** Zapamiętuje wybór z ekranu ustawień, żeby kolejna sesja nie startowała od poziomu 1. */
+export function saveLastSelection(exercise: Exercise, level: Level): void {
+  earTrainingStore.set({ last: { exercise, level } });
+}
 
 export interface SavedResult {
   percent: number;
