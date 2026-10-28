@@ -405,3 +405,52 @@ describe('trudność utworów użytkownika', () => {
     expect(difficultyOf('nie-ma-takiego-utworu')).toBe(0);
   });
 });
+
+describe('zapis z nagrania: grywalność, scalone powtórzenia, poziom', () => {
+  /** Ścieżka z akordami: każdy element listy to akord (wysokości MIDI) na ćwierćnutę. */
+  function chords(list: number[][]): ReturnType<typeof parseMidi> {
+    const events: MidiEvent[] = [tempoEvent(0, 100), timeSigEvent(0, 4, 4)];
+    for (const c of list) {
+      c.forEach((m) => events.push(noteOn(0, m)));
+      c.forEach((m, i) => events.push(noteOff(i === 0 ? 480 : 0, m)));
+    }
+    events.push(endOfTrack());
+    return oneTrack(events);
+  }
+  const handChords = (def: SongDef, hand: 'R' | 'L') => {
+    const song = parseSong(def).song;
+    const by = new Map<number, number[]>();
+    for (const n of song.notes) if (n.hand === hand) by.set(n.start, [...(by.get(n.start) ?? []), n.midi]);
+    return [...by.values()];
+  };
+
+  it('akord prawej ręki przez dwie oktawy: dół do lewej ręki albo pominięty, góra zostaje', () => {
+    const midi = chords([[60, 64, 67, 72, 76, 79, 84], [60, 64, 67]]);
+    const plain = midiToSongDef(midi, { handByTrack: { 0: 'R' } });
+    expect(Math.max(...handChords(plain.def, 'R').map((c) => c.length))).toBe(7);
+    const r = midiToSongDef(midi, { handByTrack: { 0: 'R' }, recording: true });
+    for (const hand of ['R', 'L'] as const) {
+      for (const c of handChords(r.def, hand)) {
+        expect(c.length).toBeLessThanOrEqual(5);
+        expect(Math.max(...c) - Math.min(...c)).toBeLessThanOrEqual(14);
+      }
+    }
+    expect(handChords(r.def, 'R')[0]).toContain(84);
+    expect(r.warnings.join(' ')).toMatch(/poza zasięgiem dłoni/);
+  });
+
+  it('ten sam dźwięk dwa razy w jednej kratce siatki — ostrzeżenie zamiast cichego scalenia', () => {
+    const midi = oneTrack([noteOn(0, 60), noteOff(40, 60), noteOn(10, 60), noteOff(430, 60), endOfTrack()]);
+    const r = midiToSongDef(midi, { grid: 16 });
+    expect(r.warnings.join(' ')).toMatch(/Scalono 1 powtórzeń/);
+  });
+
+  it('poziom z złożoności zapisu: prosta melodia nisko, gęste akordy obu rąk wysoko', () => {
+    const easy = midiToSongDef(chords([[60], [62], [64], [65], [67], [65], [64], [62]]), { handByTrack: { 0: 'R' } });
+    expect(easy.def.level).toBeLessThanOrEqual(2);
+    const dense: number[][] = [];
+    for (let i = 0; i < 64; i++) dense.push([36 + (i % 5), 48 + (i % 7), 61 + (i % 4), 66 + (i % 6), 70 + (i % 3)]);
+    const hard = midiToSongDef(chords(dense), { splitMidi: 60 });
+    expect(hard.def.level).toBeGreaterThanOrEqual(3);
+  });
+});

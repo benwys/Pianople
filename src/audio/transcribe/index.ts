@@ -61,7 +61,7 @@ export async function decodeRecording(data: ArrayBuffer, opts: DecodeOptions = {
     decoded = await ctx.decodeAudioData(data);
   } catch {
     throwIfAborted(opts.signal);
-    throw new Error('Nie udało się odczytać nagrania — obsługiwane są pliki MP3, WAV, OGG, M4A i FLAC.');
+    throw new Error('Nie udało się odczytać nagrania — obsługiwane są pliki MP3, MP4, WAV, OGG, M4A i FLAC.');
   } finally {
     void ctx.close();
   }

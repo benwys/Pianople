@@ -62,6 +62,21 @@ Pakiet:
   nadpisują wartości wyliczone z pliku (`title`, `level`, `bpm`, `composer`…).
 - Złe wpisy są pomijane; aplikacja pokazuje pierwszy błąd w komunikacie, a wszystkie w konsoli.
 
+## Pakiet z nagrania
+
+Długie nagranie (np. MP4 z kilkunastoma utworami) z listą rozdziałów („0:00 - Tytuł” w kolejnych wierszach albo opis
+z linkami w Markdownie) zamienia na pakiet `npm run pack:recording` — ten sam silnik co import nagrania w aplikacji,
+z wymuszonym zapisem do zagrania (akord jednej ręki najwyżej 5 dźwięków i nona). Potrzebny `ffmpeg`.
+
+```bash
+PACK_REC=~/Music/kolekcja/nagranie.mp4 PACK_CHAPTERS=~/Music/kolekcja/rozdzialy.md PACK_OUT=~/Music/kolekcja/pakiety PACK_ID=moje PACK_NAME="Moje nagrania" npm run pack:recording
+```
+
+Powtórzone tytuły (nagrania „pętla 1 h”) są pomijane, chyba że `PACK_ALL=1`; `PACK_COMPOSER` ustawia podpis utworów.
+Sieć liczy ok. 1,2 s na sekundę nagrania na CPU, ale jej wyniki zostają w `~/data/post-cache/packs`, więc po zmianie
+silnika pakiet przelicza się w kilka sekund. Plik pakietu i `index.json` trafiają do `PACK_OUT`; tabela na końcu podaje
+tempo, metrum, tonację, poziom i ostrzeżenia każdego utworu.
+
 ## Lokalnie i na Raspberry Pi
 
 Lokalnie wystarczy położyć pakiety w `public/packs/` (katalog jest w `.gitignore`) i uruchomić `npm run dev`.

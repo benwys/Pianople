@@ -42,7 +42,8 @@ i dwie oktawy niżej, sąsiednie półtony, rejestr, gęstość) → mała sieć
 | Basic Pitch z domyślnymi progami | 64,2% | 68,6% (57,1% / 85,9%) |
 | progi dobrane na walidacji + reguła alikwotów | 70,7% | 78,4% |
 | klasyfikator liniowy | 74,4% | 81,2% |
-| **klasyfikator 19 → 12 → 1 (w aplikacji)** | **77,6%** | **84,6% (88,0% / 81,5%)** |
+| klasyfikator 19 → 12 → 1 | 77,6% | 84,6% (88,0% / 81,5%) |
+| **+ scalanie podwójnych wykryć klawisza w 80 ms (w aplikacji)** | **78,2%** | **85,0% (89,6% / 80,8%)** |
 
 Na poszczególnych fragmentach testowych F1: Bach 96%, Mozart 92–93%, Haydn 92%, Schubert 89%, Chopin 89%, Scarlatti 88%,
 Liszt 79–84%, Rachmaninow 67% (gęste akordy obu rąk w pedale).
@@ -63,6 +64,26 @@ uderzeniami (rubato nie psuje siatki), tonacja z profili Krumhansla, metrum 3/4 
 w zasięgu dłoni z granicą C4 jako domyślną. Testy w `tests/transcribe.test.ts`: utwory z biblioteki „zagrane” z rubato
 ±5% i nierównymi uderzeniami ±25 ms wracają z poprawnym metrum, tonacją, tempem i ≥ 90% nut na swoim miejscu; podział na
 ręce zgadza się z nutami w 88–100% (stała granica C4: 77–100%).
+
+### Prawdziwe nagranie z kolekcji prywatnej (28.10.2026)
+
+Nagranie fortepianowe w MP4 (AAC 44,1 kHz, 60 min, 20 rozdziałów, z czego 11 różnych utworów, 2–4 min każdy), przeliczone
+`npm run pack:recording` (docs/pakiety.md) — ten sam potok co import nagrania w aplikacji. Wzorcowych nut nie ma, więc
+trafności (F1) nie da się policzyć; pierwsza wersja przeszła `parseSong` bez błędów, ale zapis był nie do czytania.
+Poprawki i ich skutek na tych 11 utworach (przed → po):
+
+| # | Problem | Przyczyna i poprawka | Skutek |
+| --- | --- | --- | --- |
+| T1 | Okno importu nie przyjmowało MP4 (szło jako MIDI) | `isAudioFile` zna `.mp4/.m4v/.mov` i `video/*`; Chromium dekoduje ścieżkę AAC (sprawdzone w podglądzie, iPhone niesprawdzony) | MP4 25 s: wczytanie i rozpoznanie bez błędu |
+| T2 | Nagranie > 15 min odrzucane w całości | `decodeAudioData` dekoduje cały plik (60 min ≈ 1,3 GB) — z MP3 i WAV okno wczytuje teraz wybraną część 14 min (`slice.ts`, tylko bajty zakresu); MP4/M4A/OGG/FLAC tego nie pozwalają (indeks na całym pliku) — komunikat odsyła do podziału albo `pack:recording` | MP3 16 min: część 2:00–16:00 wczytana |
+| T3 | Tempo 2 × za szybkie w wolnych utworach | reguła „szybki utwór” w `trackBeats` liczyła każdy krótki odstęp — także dźwięki rozłożonych akordów i podwójne wykrycia; teraz liczą się tylko biegniki (≥ 3 krótkie odstępy z rzędu) między zdarzeniami, a rozłożony akord (`anchorRolls`: ≤ 60 ms między dźwiękami, co najmniej tercja, wszystkie brzmią) zaczyna się razem | 6 z 11 utworów: 214 → 107, 171 → 86, 158 → 79, 167 → 82, 188 → 95, 136 → 69 BPM; 62 utwory biblioteki i 4 biegniki 140–200 BPM „zagrane” z rubato i rozłożonymi akordami: tempo dobre 18 → 54 z 66, zgodność zapisu 74,3% → 90,0%, łuki 14,4% → 5,1%; bez rozłożonych akordów 46 → 51 i 92,5% → 93,6% |
+| T4 | Ten sam dźwięk w jednej kratce scalany po cichu | `trimSamePitch` liczy scalenia i zgłasza je w ostrzeżeniach | 2–50 → 0–15 na utwór, każde widoczne |
+| T5 | Podwójne wykrycia jednego uderzenia | `posteriorToNotes` scala ponowny początek tego samego klawisza w 80 ms (`repeat`, dobrane na walidacji MAESTRO) | MAESTRO F1 walidacja 77,3% → 78,2%, test 84,5% → 85,0% |
+| T6 | Akordy jednej ręki nie do zagrania | zapis z nagrania (`recording` w `midiToSongDef`): akord jednej ręki ≤ 5 dźwięków i ≤ nona — skrajny dźwięk do drugiej ręki albo pominięty (najpierw zdublowane oktawy, melodia i bas zostają), trzymane dźwięki poza zasięgiem kończą się | akordy ponad nonę 5–31 → 0 na utwór; pominięte 8–50 dźwięków (1–6%), każde w ostrzeżeniu |
+| T7 | Poziom zawsze 5 | poziom z tej samej złożoności co trudność 1–100 (`computeStats`), progi między medianami poziomów biblioteki — na bibliotece 36/62 trafień i 54/62 ±1 (stara reguła: 21/62) | 11 × poziom 5 → 3 utwory poziom 4, 8 poziom 5 |
+| — | Łuki co szesnastkę, pauzy i drugi głos z samych pauz | długości z sieci są przypadkowe (pedał, cichnący bas, dźwięki akordu gasną osobno); zapis z nagrania ma jeden głos na rękę: dźwięk trwa do następnego uderzenia tej ręki (krótki — co najmniej do końca taktu) | łuki 28–45% → 1–7% znaków nut, pauzy 22–30% → 1–4% znaków, dźwięki ≤ 1/16 10–19% → 2–7% |
+
+Nie sprawdzone: odsłuch zapisu względem nagrania (nie ma wzorca), dekodowanie MP4 i części MP3 w Safari na iPhonie.
 
 ## Detektor na żywo (ćwiczenie „w tempie”)
 

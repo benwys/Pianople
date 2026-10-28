@@ -47,6 +47,11 @@ export interface NoteParams {
   weights?: readonly number[];
   /** Próg prawdopodobieństwa klasyfikatora. */
   keep: number;
+  /**
+   * Ponowny początek tego samego klawisza bliżej niż tyle sekund to podwójne wykrycie jednego uderzenia
+   * (sieć daje dwa piki na narastaniu dźwięku) — zostaje pierwszy, z siłą silniejszego; 0 = bez scalania.
+   */
+  repeat?: number;
 }
 
 export const DEFAULT_NOTE_PARAMS: NoteParams = { onset: 0.5, frame: 0.3, gap: 11, minFrames: 5, shift: 0, keep: 0.5 };
@@ -188,7 +193,15 @@ export function posteriorToNotes(post: Posteriorgram, params: Partial<NoteParams
   const kept = candidates(post, p.onset).filter((c) => !p.weights || keepProbability(c.x, p.weights) >= p.keep);
 
   // długość: brzmienie powyżej progu (z przerwami ≤ gap), najdalej do następnego uderzenia tego klawisza
-  const sorted = kept.slice().sort((a, b) => a.k - b.k || a.t - b.t);
+  const sorted: Candidate[] = [];
+  for (const c of kept.slice().sort((a, b) => a.k - b.k || a.t - b.t)) {
+    const prev = sorted[sorted.length - 1];
+    if (p.repeat && prev && prev.k === c.k && times[c.t] - times[prev.t] < p.repeat) {
+      if (c.s > prev.s) sorted[sorted.length - 1] = { ...prev, s: c.s };
+      continue;
+    }
+    sorted.push(c);
+  }
   const notes: TranscribedNote[] = [];
   for (let i = 0; i < sorted.length; i++) {
     const pk = sorted[i];

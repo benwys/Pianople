@@ -12,6 +12,7 @@
     "preview:phone": "vite preview --mode phone",
     "deploy": "bash scripts/deploy.sh",
     "deploy:packs": "bash scripts/deploy-packs.sh",
+    "pack:recording": "vitest run --config vitest.pack.config.ts",
     "test": "vitest run",
     "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",

@@ -68,6 +68,73 @@ function beatPeriod(env: Float64Array, bpmHint?: number): number {
   return best;
 }
 
+/** Akord rozłożony ręką (arpeggio) albo nierówno uderzony: kolejne dźwięki zaczynają się co najwyżej tyle po sobie. */
+const ROLL = 0.06;
+/** Najdłuższy rozłożony akord (od pierwszego do ostatniego dźwięku). */
+const ROLL_SPAN = 0.2;
+
+/**
+ * Rozłożony akord dostaje początek pierwszego dźwięku — w zapisie to akord, a nie kilka szesnastek z łukami.
+ * Dźwięk dołącza, gdy zaczyna się ≤ ROLL po poprzednim, jest co najmniej o tercję małą od każdego dźwięku akordu
+ * i wszystkie one jeszcze brzmią. Przebiegi gamowe (sekundy) i dźwięki, które już ucichły, zostają osobno.
+ */
+export function anchorRolls(notes: TranscribedNote[]): TranscribedNote[] {
+  const order = notes.map((_, i) => i).sort((a, b) => notes[a].start - notes[b].start || notes[a].midi - notes[b].midi);
+  const out = notes.map((n) => ({ ...n }));
+  let group: number[] = [];
+  let anchor = 0;
+  for (const i of order) {
+    const n = notes[i];
+    const last = group.length ? notes[group[group.length - 1]] : null;
+    const gap = last ? n.start - last.start : Infinity;
+    const joins =
+      gap <= ROLL &&
+      n.start - anchor <= ROLL_SPAN &&
+      // dźwięki uderzone razem (≤ 15 ms) mogą tworzyć sekundę; rozkładane po kolei — tylko dźwięki akordu
+      group.every((g) => notes[g].end > n.start + 0.03 && (gap <= 0.015 || Math.abs(notes[g].midi - n.midi) >= 3));
+    if (!joins) {
+      group = [];
+      anchor = n.start;
+    }
+    group.push(i);
+    out[i].start = anchor;
+  }
+  return out;
+}
+
+/**
+ * Odstępy (s) między kolejnymi zdarzeniami rytmicznymi. Dźwięki zaczęte ≤ ROLL po poprzednim należą do tego samego
+ * zdarzenia — rozłożony akord nie jest szybkim przebiegiem i nie może podwoić tempa.
+ */
+function eventGaps(notes: TranscribedNote[]): number[] {
+  const starts = notes.map((n) => n.start).sort((a, b) => a - b);
+  const events: number[] = [];
+  let last = -Infinity;
+  for (const t of starts) {
+    if (t - last > ROLL) events.push(t);
+    last = t;
+  }
+  return events.slice(1).map((t, i) => t - events[i]);
+}
+
+/**
+ * Ile odstępów krótszych niż `limit` leży w biegnikach (co najmniej 3 krótkie z rzędu, czyli 4 dźwięki). Pojedyncze
+ * krótkie odstępy to ozdobniki albo resztki rozłożonych akordów — nie świadczą o dwa razy szybszym tempie.
+ */
+function fastRuns(ioi: number[], limit: number): number {
+  let count = 0;
+  let run = 0;
+  for (let i = 0; i <= ioi.length; i++) {
+    if (i < ioi.length && ioi[i] < limit) {
+      run++;
+      continue;
+    }
+    if (run >= 3) count += run;
+    run = 0;
+  }
+  return count;
+}
+
 /** Uderzenia metrum: DP maksymalizujące siłę początków na uderzeniach przy możliwie stałym okresie. */
 export function trackBeats(notes: TranscribedNote[], opts: { bpm?: number; beatsPerBar?: 3 | 4 } = {}): BeatGrid {
   if (!notes.length) return { beats: [0], bpm: opts.bpm ?? 100, beatsPerBar: opts.beatsPerBar ?? 4, downbeat: 0 };
@@ -77,9 +144,8 @@ export function trackBeats(notes: TranscribedNote[], opts: { bpm?: number; beats
   let period = beatPeriod(env, opts.bpm);
   // szybkie utwory: przy połowie tempa szesnastki byłyby trzydziestodwójkami, których siatka nie zapisze
   if (!opts.bpm) {
-    const starts = [...new Set(notes.map((n) => Math.round(n.start * 40)))].sort((a, b) => a - b);
-    const ioi = starts.slice(1).map((t, i) => (t - starts[i]) / 40).filter((d) => d > 0.04);
-    const short = ioi.filter((d) => d < (period / FPS / 4) * 0.8).length;
+    const ioi = eventGaps(notes);
+    const short = fastRuns(ioi, (period / FPS / 4) * 0.8);
     while (ioi.length && short / ioi.length > 0.15 && (60 * FPS) / period < 120) period = Math.round(period / 2);
   }
   const tight = 6;
@@ -222,7 +288,8 @@ export interface ToMidiOptions {
 }
 
 /** Nuty z nagrania → struktura pliku MIDI (ścieżki prawej i lewej ręki, tempo z uderzeń, metrum i tonacja). */
-export function notesToParsedMidi(notes: TranscribedNote[], opts: ToMidiOptions = {}): { midi: ParsedMidi; grid: BeatGrid } {
+export function notesToParsedMidi(source: TranscribedNote[], opts: ToMidiOptions = {}): { midi: ParsedMidi; grid: BeatGrid } {
+  const notes = anchorRolls(source);
   const grid = trackBeats(notes, opts);
   const toTick = timeToTicks(grid, notes.length ? Math.min(...notes.map((n) => n.start)) : 0);
   const { keySig, minor } = estimateKey(notes);

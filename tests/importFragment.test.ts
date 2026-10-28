@@ -4,7 +4,8 @@ import * as tf from '@tensorflow/tfjs-core';
 import '@tensorflow/tfjs-backend-cpu';
 import { MODEL_SAMPLE_RATE, loadModel, runModel } from '../src/audio/transcribe/basicPitch';
 import type { Posteriorgram, TranscribedNote } from '../src/audio/transcribe/notes';
-import { RunGuard, clipFragmentNotes, defaultFragment, recognitionEstimate } from '../src/ui/ImportMidiDialog';
+import { readSlice, sliceKind } from '../src/audio/transcribe/slice';
+import { RunGuard, clipFragmentNotes, defaultFragment, isAudioFile, recognitionEstimate } from '../src/ui/ImportMidiDialog';
 
 // Modelu nie ma w teście — liczy się tylko pamiętanie obietnicy ładowania.
 vi.mock('@tensorflow/tfjs-converter', () => ({ loadGraphModel: vi.fn() }));
@@ -99,5 +100,57 @@ describe('model Basic Pitch', () => {
     const abort = new AbortController();
     abort.abort();
     await expect(runModel(fake, audio, { signal: abort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('formaty i części długich nagrań', () => {
+  it('MP4 i MOV to nagrania (dźwięk z filmu), MIDI nie', () => {
+    expect(isAudioFile({ name: 'koncert.mp4', type: 'video/mp4' })).toBe(true);
+    expect(isAudioFile({ name: 'film', type: 'video/quicktime' })).toBe(true);
+    expect(isAudioFile({ name: 'utwor.MOV', type: '' })).toBe(true);
+    expect(isAudioFile({ name: 'utwor.mid', type: 'audio/midi' })).toBe(false);
+  });
+
+  it('część da się wczytać tylko z MP3 i WAV', () => {
+    expect(sliceKind({ name: 'a.mp3', type: '' })).toBe('mp3');
+    expect(sliceKind({ name: 'a', type: 'audio/wav' })).toBe('wav');
+    expect(sliceKind({ name: 'a.mp4', type: 'video/mp4' })).toBeNull();
+    expect(sliceKind({ name: 'a.m4a', type: 'audio/mp4' })).toBeNull();
+  });
+
+  it('WAV: wycinek ma poprawny nagłówek i próbki z wybranego miejsca', async () => {
+    const rate = 8000;
+    const samples = rate * 10;
+    const fmt = [...'fmt '].map((c) => c.charCodeAt(0));
+    const buf = new ArrayBuffer(12 + 8 + 16 + 8 + samples * 2);
+    const v = new DataView(buf);
+    const put = (at: number, s: string) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+    put(0, 'RIFF');
+    v.setUint32(4, buf.byteLength - 8, true);
+    put(8, 'WAVE');
+    fmt.forEach((c, i) => v.setUint8(12 + i, c));
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true);
+    v.setUint32(28, rate * 2, true);
+    v.setUint16(32, 2, true);
+    v.setUint16(34, 16, true);
+    put(36, 'data');
+    v.setUint32(40, samples * 2, true);
+    // próbka = numer sekundy
+    for (let i = 0; i < samples; i++) v.setInt16(44 + i * 2, Math.floor(i / rate), true);
+    const out = new DataView(await readSlice(new Blob([buf]), 'wav', 3, 2, 10));
+    expect(String.fromCharCode(out.getUint8(0), out.getUint8(1), out.getUint8(2), out.getUint8(3))).toBe('RIFF');
+    expect(out.getUint32(40, true)).toBe(rate * 2 * 2);
+    expect(out.byteLength).toBe(44 + rate * 2 * 2);
+    expect(out.getInt16(44, true)).toBe(3);
+    expect(out.getInt16(out.byteLength - 2, true)).toBe(4);
+  });
+
+  it('MP3: wycinek proporcjonalny do czasu', async () => {
+    const blob = new Blob([new Uint8Array(1000)]);
+    expect((await readSlice(blob, 'mp3', 15, 30, 60)).byteLength).toBe(500);
+    expect((await readSlice(blob, 'mp3', 50, 30, 60)).byteLength).toBe(167);
   });
 });

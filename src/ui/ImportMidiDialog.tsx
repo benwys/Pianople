@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DecodedRecording, TranscribeProgress } from '../audio/transcribe';
 import type { TranscribedNote } from '../audio/transcribe/notes';
 import { notesToParsedMidi } from '../audio/transcribe/rhythm';
+import { readSlice, sliceKind, type SliceKind } from '../audio/transcribe/slice';
 import { newUserSongId, saveUserSong } from '../data/userSongs';
 import { parseMidi, type MidiTrack, type ParsedMidi } from '../music/midifile';
 import { midiToSongDef, type HandMode, type QuantGrid, type ResolvedGrid } from '../music/midiToSong';
@@ -53,7 +54,8 @@ const METER_OPTIONS: { v: Meter; label: string; title: string }[] = [
   { v: 3, label: '3/4', title: 'trzy ćwierćnuty w takcie' },
 ];
 
-const AUDIO_EXT = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|webm)$/i;
+// filmy (MP4, MOV) też: przeglądarka dekoduje z nich samą ścieżkę dźwięku
+const AUDIO_EXT = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|webm|mp4|m4v|mov)$/i;
 /** Większe pliki odrzucamy przed dekodowaniem — na telefonie zabrakłoby pamięci. */
 const MAX_IMPORT_BYTES = 60 * 1024 * 1024;
 /** Najdłuższy fragment, jaki wysyłamy do sieci naraz. */
@@ -62,9 +64,20 @@ const DEFAULT_FRAGMENT_SECONDS = 3 * 60;
 const FRAGMENT_STEP_SECONDS = 5;
 /** Nuta zaczęta tuż przed początkiem fragmentu jeszcze w nim brzmi — przesuwamy jej początek. */
 const FRAGMENT_LEAD_SECONDS = 0.15;
+/** Część długiego nagrania wczytywana naraz — minuta zapasu do limitu, bo długość MP3 z metadanych bywa szacowana. */
+const PART_SECONDS = 14 * 60;
+const PART_STEP_SECONDS = 60;
 
-function isAudioFile(file: File): boolean {
-  return AUDIO_EXT.test(file.name) || (file.type.startsWith('audio/') && !/midi/.test(file.type));
+/** Długie nagranie (MP3, WAV) czeka na wybór części do wczytania. */
+interface LongRecording {
+  file: File;
+  kind: SliceKind;
+  duration: number;
+  start: number;
+}
+
+export function isAudioFile(file: Pick<File, 'name' | 'type'>): boolean {
+  return AUDIO_EXT.test(file.name) || ((file.type.startsWith('audio/') || file.type.startsWith('video/')) && !/midi/.test(file.type));
 }
 
 interface Recording {
@@ -122,7 +135,7 @@ function probeAudioDuration(file: File): Promise<number | null> {
 
 function fileBaseName(fileName: string): string {
   const name = fileName.split(/[\\/]/).pop() ?? fileName;
-  return name.replace(/\.(mid|midi|mp3|wav|ogg|oga|opus|m4a|aac|flac|webm)$/i, '').trim();
+  return name.replace(/\.(mid|midi|mp3|wav|ogg|oga|opus|m4a|aac|flac|webm|mp4|m4v|mov)$/i, '').trim();
 }
 
 /** Domyślny fragment: całość do 4 min, inaczej pierwsze 3 min. */
@@ -194,6 +207,9 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
   /** Wydekodowane nagranie czeka na wybór fragmentu; po rozpoznaniu zwalniamy je. */
   const [decoded, setDecoded] = useState<DecodedRecording | null>(null);
   const [fragment, setFragment] = useState<[number, number] | null>(null);
+  const [long, setLong] = useState<LongRecording | null>(null);
+  /** Początek wczytanej części długiego nagrania (s); 0 — całe nagranie. */
+  const [offset, setOffset] = useState(0);
   const [recording, setRecording] = useState<Recording | null>(null);
   const [meter, setMeter] = useState<Meter>('auto');
   /** Zawężenie w obrębie rozpoznanego fragmentu (s). */
@@ -236,10 +252,10 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
     choices.forEach((choice, i) => (handByTrack[i] = choice.hand));
     const trackIndices = choices.flatMap((choice, i) => (choice.selected ? [i] : []));
     try {
-      const result = midiToSongDef(parsed, { trackIndices, handByTrack, splitMidi, grid, title, fileName, id: songId });
+      const result = midiToSongDef(parsed, { trackIndices, handByTrack, splitMidi, grid, title, fileName, id: songId, recording: !!recording });
       if (recording) {
         result.def.composer = 'Transkrypcja nagrania';
-        result.def.description = `Nuty rozpoznane automatycznie z nagrania „${fileName}”. Transkrypcja bywa niedokładna — przy szybkich i gęstych fragmentach sprawdź nuty ze słuchu.`;
+        result.def.description = `Nuty rozpoznane automatycznie z nagrania „${fileName}”${offset ? ` (część od ${clock(offset + recording.fragment[0])})` : ''}. Transkrypcja bywa niedokładna — przy szybkich i gęstych fragmentach sprawdź nuty ze słuchu.`;
       }
       const { song, errors } = parseSong(result.def);
       return { def: result.def, warnings: result.warnings, truncations: result.truncations, grid: result.grid, song, errors, error: null };
@@ -254,7 +270,7 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
         error: e instanceof Error ? e.message : 'Nie udało się przetworzyć pliku MIDI.',
       };
     }
-  }, [parsed, recording, choices, splitMidi, grid, title, fileName, songId]);
+  }, [parsed, recording, choices, splitMidi, grid, title, fileName, songId, offset]);
 
   const trackRows = useMemo(() => parsed?.tracks.map((track, index) => ({ track, index })) ?? [], [parsed]);
   const trackPages = chunk(trackRows, trackFit.per);
@@ -264,8 +280,8 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
     if (trackPage > trackPages.length - 1) setTrackPage(Math.max(0, trackPages.length - 1));
   }, [trackPage, trackPages.length]);
 
-  /** Plik audio → 22 050 Hz mono. Model ładujemy dopiero po wyborze fragmentu. */
-  async function decodeFile(file: File) {
+  /** Plik audio → 22 050 Hz mono (albo tylko część `part` długiego nagrania). Model ładujemy dopiero po wyborze fragmentu. */
+  async function decodeFile(file: File, part?: LongRecording) {
     const abort = new AbortController();
     abortRef.current = abort;
     const token = run.start();
@@ -274,15 +290,26 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
       // TensorFlow.js ładuje się razem z dekoderem; sam model — dopiero przy rozpoznawaniu
       const { decodeRecording, MAX_AUDIO_SECONDS } = await import('../audio/transcribe');
       if (!run.isCurrent(token) || abort.signal.aborted) return;
-      // limit 15 min sprawdzamy z metadanych, żeby zbyt długiego pliku nie dekodować w całości
-      const hinted = await probeAudioDuration(file);
-      if (!run.isCurrent(token) || abort.signal.aborted) return;
-      // 5 s zapasu: długość VBR z metadanych bywa szacowana, a i tak sprawdzimy ją po dekodowaniu
-      if (hinted !== null && hinted > MAX_AUDIO_SECONDS + 5) {
-        setError(`Nagranie jest za długie (${Math.round(hinted / 60)} min) — limit to ${MAX_AUDIO_SECONDS / 60} minut.`);
-        return;
+      let bytes: ArrayBuffer;
+      if (part) {
+        bytes = await readSlice(file, part.kind, part.start, PART_SECONDS, part.duration);
+      } else {
+        // limit 15 min sprawdzamy z metadanych, żeby zbyt długiego pliku nie dekodować w całości
+        const hinted = await probeAudioDuration(file);
+        if (!run.isCurrent(token) || abort.signal.aborted) return;
+        // 5 s zapasu: długość VBR z metadanych bywa szacowana, a i tak sprawdzimy ją po dekodowaniu
+        if (hinted !== null && hinted > MAX_AUDIO_SECONDS + 5) {
+          const kind = sliceKind(file);
+          if (kind) setLong({ file, kind, duration: hinted, start: 0 });
+          else setError(`Nagranie jest za długie (${Math.round(hinted / 60)} min) — limit to ${MAX_AUDIO_SECONDS / 60} minut, a z tego formatu nie da się wczytać samej części. Podziel nagranie albo zapisz je jako MP3.`);
+          return;
+        }
+        if (file.size > MAX_IMPORT_BYTES) {
+          setError(`Plik jest za duży (${megabytes(file.size)}) — limit to ${MAX_IMPORT_BYTES / (1024 * 1024)} MB. Wybierz krótsze nagranie albo zapisz sam dźwięk (MP3).`);
+          return;
+        }
+        bytes = await file.arrayBuffer();
       }
-      const bytes = await file.arrayBuffer();
       if (!run.isCurrent(token) || abort.signal.aborted) return;
       const result = await decodeRecording(bytes, {
         signal: abort.signal,
@@ -293,6 +320,8 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
       if (!run.isCurrent(token) || abort.signal.aborted) return;
       setDecoded(result);
       setFragment(defaultFragment(result.duration));
+      setOffset(part?.start ?? 0);
+      setLong(null);
     } catch (e) {
       if (!run.isCurrent(token) || abort.signal.aborted) return;
       setError(e instanceof Error ? e.message : 'Nie udało się odczytać nagrania.');
@@ -358,7 +387,7 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
     setProgress(null);
     setError(null);
     // przerwane dekodowanie nie ma czego pokazać; przerwane rozpoznawanie wraca do wyboru fragmentu
-    if (!decoded) {
+    if (!decoded && !long) {
       setFileName('');
       setTitle('');
     }
@@ -371,6 +400,8 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
     setProgress(null);
     setDecoded(null);
     setFragment(null);
+    setLong(null);
+    setOffset(0);
     setRecording(null);
     setMidiFile(null);
     setChoices([]);
@@ -393,6 +424,8 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
     setMidiFile(null);
     setDecoded(null);
     setFragment(null);
+    setLong(null);
+    setOffset(0);
     setRecording(null);
     setMeter('auto');
     setChoices([]);
@@ -402,10 +435,6 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
     setTitle(fileBaseName(file.name));
     if (isAudioFile(file)) {
       setLoading(false);
-      if (file.size > MAX_IMPORT_BYTES) {
-        setError(`Plik jest za duży (${megabytes(file.size)}) — limit to ${MAX_IMPORT_BYTES / (1024 * 1024)} MB. Wybierz krótsze nagranie.`);
-        return;
-      }
       await decodeFile(file);
       return;
     }
@@ -480,7 +509,7 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
                 ref={fileInputRef}
                 className="mi-file-input"
                 type="file"
-                accept=".mid,.midi,audio/midi,audio/x-midi,.mp3,.wav,.ogg,.oga,.opus,.m4a,.aac,.flac,.webm,audio/*"
+                accept=".mid,.midi,audio/midi,audio/x-midi,.mp3,.wav,.ogg,.oga,.opus,.m4a,.aac,.flac,.webm,.mp4,.m4v,.mov,audio/*,video/mp4,video/quicktime"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.currentTarget.value = '';
@@ -489,7 +518,7 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
               />
             </label>
             <span className="mi-file-name" title={fileName}>
-              {fileName || 'plik .mid albo nagranie (MP3, WAV…)'}
+              {fileName || 'plik .mid albo nagranie (MP3, MP4, WAV…)'}
             </span>
           </div>
           {loading && <p className="mi-loading">Wczytywanie pliku…</p>}
@@ -513,11 +542,41 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
             </span>
           )}
 
+          {long && !progress && (
+            <div className="well mi-fragment">
+              <span className="label">Którą część wczytać?</span>
+              <p className="mi-sub">
+                Nagranie ma {clock(long.duration)} — naraz wczytuję {PART_SECONDS / 60} min: {clock(long.start)}–{clock(Math.min(long.duration, long.start + PART_SECONDS))}
+              </p>
+              <div className="mi-range">
+                <Stepper
+                  size="sm"
+                  label="od"
+                  value={long.start}
+                  min={0}
+                  max={Math.max(0, Math.floor((long.duration - PART_STEP_SECONDS) / PART_STEP_SECONDS) * PART_STEP_SECONDS)}
+                  step={PART_STEP_SECONDS}
+                  onChange={(start) => setLong({ ...long, start })}
+                  format={clock}
+                  ariaLabel="Początek części"
+                />
+              </div>
+              <div className="mi-fragment-actions">
+                <button className="btn primary sm" onClick={() => void decodeFile(long.file, long)}>
+                  <Icon name="upload" /> Wczytaj część
+                </button>
+                <button className="btn ghost sm" onClick={pickAnotherFile}>
+                  <Icon name="file" /> Inny plik
+                </button>
+              </div>
+            </div>
+          )}
+
           {decoded && fragment && !progress && !recording && (
             <div className="well mi-fragment">
               <span className="label">Który fragment rozpoznać?</span>
               <p className="mi-sub">
-                Długość nagrania {clock(decoded.duration)} · fragment {clock(fragmentLength)}
+                {offset ? `Część ${clock(offset)}–${clock(offset + decoded.duration)}` : `Długość nagrania ${clock(decoded.duration)}`} · fragment {clock(fragmentLength)}
               </p>
               <div className="mi-range">
                 <Stepper
@@ -651,7 +710,7 @@ export function ImportMidiDialog({ onClose }: { onClose: () => void }) {
                 );
               })
             ) : (
-              <p className="mi-placeholder">{progress ? '' : 'Wybierz plik MIDI albo nagranie pianina (MP3, WAV, M4A, OGG, FLAC).'}</p>
+              <p className="mi-placeholder">{progress ? '' : 'Wybierz plik MIDI albo nagranie pianina (MP3, MP4, WAV, M4A, OGG, FLAC).'}</p>
             )}
           </div>
 

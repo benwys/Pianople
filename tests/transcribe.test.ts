@@ -1,26 +1,35 @@
 import { describe, expect, it } from 'vitest';
 import { assignHands } from '../src/audio/transcribe/hands';
-import { notesToParsedMidi } from '../src/audio/transcribe/rhythm';
+import { anchorRolls, notesToParsedMidi } from '../src/audio/transcribe/rhythm';
 import { posteriorToNotes, type Posteriorgram, type TranscribedNote } from '../src/audio/transcribe/notes';
 import { TUNED_NOTE_PARAMS } from '../src/audio/transcribe/params';
 import { getSongDef } from '../src/data/songs';
 import { midiToSongDef } from '../src/music/midiToSong';
 import { parseSong } from '../src/music/song';
 
-/** „Wykonanie” utworu z biblioteki: tempo płynie o ±drift, uderzenia nierówne o ±jitter (s). */
-function perform(id: string, opts: { drift?: number; jitter?: number; seed?: number } = {}) {
+/**
+ * „Wykonanie” utworu z biblioteki: tempo płynie o ±drift, uderzenia nierówne o ±jitter (s), akordy rozłożone
+ * ręką — każdy kolejny dźwięk akordu 60–100% `roll` po poprzednim.
+ */
+function perform(id: string, opts: { drift?: number; jitter?: number; seed?: number; roll?: number } = {}) {
   const { song } = parseSong(getSongDef(id)!);
   let s = opts.seed ?? 1;
   const rand = () => ((s = (s * 16807) % 2147483647) / 2147483647) * 2 - 1;
   const spb = 60 / song.bpm;
   // czas uderzenia b: całka z lokalnego tempa (sinusoidalne zwolnienia i przyspieszenia)
   const time = (b: number) => b * spb + (opts.drift ?? 0) * spb * 4 * Math.sin(b / 6);
-  const notes: TranscribedNote[] = song.notes.map((n) => ({
-    midi: n.midi,
-    start: 0.5 + time(n.start) + (opts.jitter ?? 0) * rand(),
-    end: 0.5 + time(n.start + n.dur) - 0.03,
-    velocity: 0.6 + 0.2 * (n.hand === 'L' ? 1 : 0),
-  }));
+  const inChord = new Map<number, number>();
+  const notes: TranscribedNote[] = song.notes.map((n) => {
+    const k = Math.round(n.start * 1000);
+    const idx = inChord.get(k) ?? 0;
+    inChord.set(k, idx + 1);
+    return {
+      midi: n.midi,
+      start: 0.5 + time(n.start) + (opts.jitter ?? 0) * rand() + idx * (opts.roll ?? 0) * (0.8 + 0.2 * rand()),
+      end: 0.5 + time(n.start + n.dur) - 0.03,
+      velocity: 0.6 + 0.2 * (n.hand === 'L' ? 1 : 0),
+    };
+  });
   return { song, notes };
 }
 
@@ -64,6 +73,43 @@ describe('nagranie → zapis nut: tempo, metrum, tonacja, kwantyzacja', () => {
       expect(r.agreement).toBeGreaterThanOrEqual(0.9);
     });
   }
+
+  // rozłożone akordy (arpeggio ręką) nie mogą podwoić tempa ani rozbić akordu na szesnastki z łukami
+  for (const id of ['oda-akordy', 'aniol-pasterzom', 'menuet-gmoll', 'czerny-821-01']) {
+    it(`${id}: rozłożone akordy (50 ms między dźwiękami) — tempo i zapis bez zmian`, () => {
+      const { notes } = perform(id, { drift: 0.05, roll: 0.05, seed: 11 });
+      const r = rhythmAgreement(id, notes);
+      expect(r.def.bpm / getSongDef(id)!.bpm).toBeGreaterThan(0.9);
+      expect(r.def.bpm / getSongDef(id)!.bpm).toBeLessThan(1.1);
+      expect(r.agreement).toBeGreaterThanOrEqual(0.85);
+    });
+  }
+
+  it('szybkie biegniki (szesnastki 180 BPM) zostają w swoim tempie', () => {
+    const notes: TranscribedNote[] = [];
+    const spb = 60 / 180;
+    for (let beat = 0; beat < 48; beat++) {
+      notes.push({ midi: 48 + (beat % 2) * 7, start: 0.5 + beat * spb, end: 0.5 + (beat + 1) * spb, velocity: 0.8 });
+      for (let s = 0; s < 4; s++) {
+        const i = beat * 4 + s;
+        notes.push({ midi: 72 + [0, 2, 4, 5, 7, 9, 11, 12][i % 8], start: 0.5 + (beat + s / 4) * spb, end: 0.5 + (beat + (s + 1) / 4) * spb - 0.01, velocity: 0.6 });
+      }
+    }
+    const { midi } = notesToParsedMidi(notes);
+    expect(Math.abs(midi.bpm - 180)).toBeLessThanOrEqual(4);
+  });
+
+  it('rozłożony akord dostaje początek pierwszego dźwięku, gama i dźwięki, które ucichły — nie', () => {
+    const n = (midi: number, start: number, end: number): TranscribedNote => ({ midi, start, end, velocity: 0.7 });
+    const rolled = anchorRolls([n(48, 1, 3), n(55, 1.04, 3), n(64, 1.09, 3), n(72, 1.14, 3)]);
+    expect(rolled.map((x) => x.start)).toEqual([1, 1, 1, 1]);
+    const scale = anchorRolls([n(60, 1, 1.5), n(62, 1.04, 1.5), n(64, 1.08, 1.5)]);
+    expect(scale.map((x) => x.start)).toEqual([1, 1.04, 1.08]);
+    const staccato = anchorRolls([n(48, 1, 1.03), n(55, 1.05, 2)]);
+    expect(staccato.map((x) => x.start)).toEqual([1, 1.05]);
+    // dźwięki uderzone razem mogą tworzyć sekundę
+    expect(anchorRolls([n(60, 1, 2), n(62, 1.01, 2)]).map((x) => x.start)).toEqual([1, 1]);
+  });
 
   it('nuty przed pierwszym mocnym uderzeniem trafiają do przedtaktu, a nie są ściskane', () => {
     const notes: TranscribedNote[] = [{ midi: 67, start: 0.25, end: 0.5, velocity: 0.6 }];
@@ -112,6 +158,14 @@ describe('posteriorgram → nuty', () => {
     expect(notes.map((n) => n.midi)).toEqual([60, 64, 60]);
     expect(notes[0].end - notes[0].start).toBeCloseTo(60 * 0.0116, 2);
     expect(notes[2].start).toBeCloseTo(80 * 0.0116, 3);
+  });
+
+  it('podwójny pik początku tego samego klawisza (< 80 ms) to jedno uderzenie, wolniejsze powtórzenie zostaje', () => {
+    const twice = post(300, [{ k: 39, t: 10, len: 60 }, { k: 39, t: 15, len: 55, on: 0.95 }]);
+    expect(posteriorToNotes(twice, { repeat: 0.08 }).map((n) => n.start)).toEqual([10 * 0.0116]);
+    expect(posteriorToNotes(twice)).toHaveLength(2);
+    const repeated = post(300, [{ k: 39, t: 10, len: 9 }, { k: 39, t: 20, len: 30 }]);
+    expect(posteriorToNotes(repeated, { repeat: 0.08 })).toHaveLength(2);
   });
 
   it('klasyfikator: słaba oktawa nad brzmiącym basem to alikwot, wyraźna oktawa zostaje', () => {

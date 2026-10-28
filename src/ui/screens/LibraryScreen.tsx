@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   facetCounts,
   filterAndSort,
@@ -23,10 +23,12 @@ import { libraryPrefsStore as prefsStore } from '../../store/prefs';
 import { useStore } from '../../store/store';
 import { formatDuration, plural } from '../format';
 import { Icon, Stars } from '../Icons';
-import { ImportMidiDialog } from '../ImportMidiDialog';
 import { chunk, Empty, Pager, PagerNav, Seg, Sheet, TopBar, useFitGrid } from '../kit';
 import { LEVEL_COLORS } from '../theme';
 import './library.css';
+
+// okno importu (MIDI, rozpoznawanie nagrań) ładuje się dopiero przy otwarciu
+const ImportMidiDialog = lazy(() => import('../ImportMidiDialog').then((m) => ({ default: m.ImportMidiDialog })));
 
 const CATEGORIES: LibCategory[] = ['wszystkie', 'dziecięce', 'ludowe', 'klasyka', 'świąteczne', 'okolicznościowe', 'prywatne', 'własne'];
 
@@ -423,7 +425,11 @@ export function LibraryScreen() {
         </div>
       </div>
 
-      {importOpen && <ImportMidiDialog onClose={() => setImportOpen(false)} />}
+      {importOpen && (
+        <Suspense fallback={null}>
+          <ImportMidiDialog onClose={() => setImportOpen(false)} />
+        </Suspense>
+      )}
 
       {filtersOpen && (
         <Sheet fixed title="Filtry i sortowanie" className="lib-filter-sheet" onClose={() => setFiltersOpen(false)}>

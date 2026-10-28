@@ -1,4 +1,5 @@
 import type { MidiNote, ParsedMidi } from './midifile';
+import { parseSong } from './song';
 import { defaultSpelling, spelledOctave } from './theory';
 import type { Hand, Level, SongDef } from './types';
 
@@ -19,6 +20,11 @@ export interface MidiToSongOptions {
   fileName?: string;
   /** Identyfikator nowego utworu; domyślnie unikalny `user-…`. */
   id?: string;
+  /**
+   * Zapis z nagrania: akord jednej ręki najwyżej 5 dźwięków i nona rozpiętości (nadmiar przechodzi do drugiej ręki albo
+   * jest pomijany), a długości dźwięków wyrównane do uderzeń tej samej ręki. Pliki MIDI z nut zostają bez zmian.
+   */
+  recording?: boolean;
 }
 
 export interface MidiConversionResult {
@@ -170,7 +176,7 @@ function splitDuration(beats: number, grid: ResolvedGrid): DurationToken[] {
 }
 
 /** Usuwa nakładające się wystąpienia tego samego dźwięku (także między rękami). */
-function trimSamePitch(notes: QNote[]): QNote[] {
+function trimSamePitch(notes: QNote[]): { notes: QNote[]; merged: number } {
   const byMidi = new Map<number, QNote[]>();
   for (const n of notes) {
     const list = byMidi.get(n.midi) ?? [];
@@ -178,6 +184,7 @@ function trimSamePitch(notes: QNote[]): QNote[] {
     byMidi.set(n.midi, list);
   }
   const out: QNote[] = [];
+  let merged = 0;
   for (const list of byMidi.values()) {
     list.sort((a, b) => a.startStep - b.startStep || b.endStep - a.endStep);
     const kept: QNote[] = [];
@@ -186,6 +193,7 @@ function trimSamePitch(notes: QNote[]): QNote[] {
       if (prev && prev.startStep === n.startStep) {
         // Ten sam dźwięk w tym samym momencie — zostaw dłuższe brzmienie.
         if (n.endStep > prev.endStep) prev.endStep = n.endStep;
+        merged++;
         continue;
       }
       if (prev && prev.endStep > n.startStep) prev.endStep = n.startStep;
@@ -193,7 +201,7 @@ function trimSamePitch(notes: QNote[]): QNote[] {
     }
     out.push(...kept);
   }
-  return out.sort((a, b) => a.startStep - b.startStep || a.midi - b.midi || a.hand.localeCompare(b.hand));
+  return { notes: out.sort((a, b) => a.startStep - b.startStep || a.midi - b.midi || a.hand.localeCompare(b.hand)), merged };
 }
 
 function makeGroups(notes: QNote[]): NoteGroup[] {
@@ -212,6 +220,80 @@ function makeGroups(notes: QNote[]): NoteGroup[] {
 }
 
 /** Dzieli nuty ręki na najwyżej dwa głosy; przy większym nakładaniu skraca wcześniejszą nutę. */
+/** Zasięg dłoni w półtonach (nona wielka) i najwięcej dźwięków naraz w jednej ręce — jak w audio/transcribe/hands.ts. */
+const HAND_SPAN = 14;
+const HAND_NOTES = 5;
+
+const spanOf = (ns: QNote[]) => (ns.length ? Math.max(...ns.map((n) => n.midi)) - Math.min(...ns.map((n) => n.midi)) : 0);
+
+/**
+ * Akordy do zagrania jedną ręką. W nagraniu dźwięki rozłożonego akordu i pedału po kwantyzacji lądują razem, więc ręka
+ * dostaje akord przez dwie oktawy. Po kolei: dźwięki trzymane, których ręka nie sięgnie, kończą się (pedał), skrajny
+ * dźwięk przechodzi do drugiej ręki, gdy się tam mieści, a w ostateczności jest pomijany — najpierw zdublowane oktawy,
+ * potem dół akordu prawej i góra akordu lewej (melodia i bas zostają).
+ */
+function makePlayable(notes: QNote[]): { notes: QNote[]; moved: number; dropped: number } {
+  let moved = 0;
+  const removed = new Set<QNote>();
+  const steps = [...new Set(notes.map((n) => n.startStep))].sort((a, b) => a - b);
+  const byStep = new Map<number, QNote[]>();
+  for (const n of notes) byStep.set(n.startStep, [...(byStep.get(n.startStep) ?? []), n]);
+  // dźwięki wciąż brzmiące — do sprawdzenia zasięgu z nowym akordem
+  let sounding: QNote[] = [];
+  for (const step of steps) {
+    sounding = sounding.filter((n) => n.endStep > step && !removed.has(n));
+    const starting = byStep.get(step)!;
+    for (const hand of ['R', 'L'] as Hand[]) {
+      const other: Hand = hand === 'R' ? 'L' : 'R';
+      const chord = () => starting.filter((n) => n.hand === hand && !removed.has(n)).sort((a, b) => a.midi - b.midi);
+      let c = chord();
+      if (!c.length) continue;
+      while (c.length > HAND_NOTES || spanOf(c) > HAND_SPAN) {
+        const edge = hand === 'R' ? c[0] : c[c.length - 1];
+        const there = [...starting.filter((n) => n.hand === other && !removed.has(n)), ...sounding.filter((n) => n.hand === other)];
+        // ręce się nie krzyżują: dźwięk przechodzi tylko na skraj drugiej ręki
+        const inOrder = there.every((n) => (hand === 'R' ? n.midi < edge.midi : n.midi > edge.midi));
+        const fits = inOrder && spanOf([...there, edge]) <= HAND_SPAN && there.filter((n) => n.startStep === step).length < HAND_NOTES;
+        if (fits) {
+          edge.hand = other;
+          moved++;
+        } else {
+          const inner = hand === 'R' ? c.slice(0, -1) : c.slice(1);
+          const doubled = inner.find((n) => c.some((m) => m !== n && Math.abs(m.midi - n.midi) % 12 === 0));
+          removed.add(doubled ?? (spanOf(c) > HAND_SPAN ? edge : inner[Math.floor(inner.length / 2)]));
+        }
+        c = chord();
+      }
+      // trzymane dźwięki tej ręki poza zasięgiem nowego akordu — ręka je puszcza
+      for (const n of sounding) if (n.hand === hand && spanOf([...c, n]) > HAND_SPAN) n.endStep = step;
+    }
+    sounding = [...sounding.filter((n) => n.endStep > step), ...starting.filter((n) => !removed.has(n))];
+  }
+  return { notes: notes.filter((n) => !removed.has(n)), moved, dropped: removed.size };
+}
+
+/**
+ * Długości dźwięków z nagrania do czytelnego zapisu: jeden głos na rękę. Wybrzmienie z sieci jest przypadkowe (pedał,
+ * cichnący bas, dźwięki jednego akordu gasną w różnych chwilach), a w nutach daje łuki, pauzy co szesnastkę i drugi głos
+ * z samych pauz. Dźwięk trwa więc do następnego uderzenia tej samej ręki — krócej brzmiący najmniej do końca taktu,
+ * dłużej brzmiący (pod pedałem) kończy się na tym uderzeniu, a bez kolejnego uderzenia — na najbliższej kresce taktowej.
+ * Ocena gry liczy uderzenia, nie puszczenia klawiszy.
+ */
+function evenDurations(notes: QNote[], barSteps: number): void {
+  for (const hand of ['R', 'L'] as Hand[]) {
+    const own = notes.filter((n) => n.hand === hand);
+    const onsets = [...new Set(own.map((n) => n.startStep))].sort((a, b) => a - b);
+    for (const n of own) {
+      const i = onsets.indexOf(n.startStep);
+      const next = i + 1 < onsets.length ? onsets[i + 1] : Infinity;
+      const barEnd = (Math.floor(n.startStep / barSteps) + 1) * barSteps;
+      if (n.endStep >= next) n.endStep = next;
+      else if (n.endStep <= barEnd) n.endStep = Math.min(next, barEnd);
+      else n.endStep = Math.min(next, Math.max(barEnd, Math.round(n.endStep / barSteps) * barSteps));
+    }
+  }
+}
+
 function allocateVoices(groups: NoteGroup[]): NoteGroup[][] {
   const voices: { groups: NoteGroup[]; endStep: number }[] = [];
   for (const group of groups) {
@@ -313,12 +395,15 @@ function renderVoice(
  * Heurystyka poziomu 1–5: gęstość nut, obecność obu rąk, akordy i rozpiętość.
  * Progi gęstości: <1 nuty/s = 1, <2 = 2, <3,2 = 3, <4,5 = 4, dalej 5.
  */
-function estimateLevel(nps: number, bothHands: boolean, maxChord: number, span: number): Level {
-  let level: number = nps < 1 ? 1 : nps < 2 ? 2 : nps < 3.2 ? 3 : nps < 4.5 ? 4 : 5;
-  if (bothHands && level < 3) level++;
-  if (maxChord >= 3 && level < 4) level++;
-  if (span > 30 && level < 5) level++;
-  return clamp(level, 1, 5) as Level;
+/**
+ * Granice złożoności (`computeStats`) między poziomami: środki między medianami poziomów biblioteki wbudowanej
+ * (mediany 23 / 33 / 72 / 96 / 110). Na samej bibliotece trafiają w poziom w 36 z 62 utworów, z dokładnością ±1 w 54.
+ */
+const LEVEL_CUTS = [28, 52, 84, 103];
+
+function levelOf(def: SongDef): Level {
+  const { complexity } = parseSong(def).song.stats;
+  return (1 + LEVEL_CUTS.filter((c) => complexity >= c).length) as Level;
 }
 
 /**
@@ -365,7 +450,21 @@ export function midiToSongDef(parsed: ParsedMidi, options: MidiToSongOptions = {
   }
   if (outOfRange > 0) warnings.push(`Pominięto ${outOfRange} nut poza zakresem klawiatury (${MIN_MIDI}–${MAX_MIDI}).`);
 
-  notes = trimSamePitch(notes);
+  const trimmed = trimSamePitch(notes);
+  notes = trimmed.notes;
+  if (trimmed.merged > 0) {
+    const hint = grid === 16 ? '' : ' — przy szybkich repetycjach wybierz siatkę 1/16';
+    warnings.push(`Scalono ${trimmed.merged} powtórzeń tego samego dźwięku w jednej kratce siatki ${GRID_LABELS[grid]}${hint}.`);
+  }
+  if (options.recording) {
+    const fit = makePlayable(notes);
+    notes = fit.notes;
+    if (fit.moved || fit.dropped) {
+      const parts = [fit.moved ? `${fit.moved} przeniesiono do drugiej ręki` : '', fit.dropped ? `${fit.dropped} pominięto` : ''].filter(Boolean);
+      warnings.push(`Akordy poza zasięgiem dłoni (ponad nonę albo więcej niż ${HAND_NOTES} dźwięków): ${parts.join(', ')}.`);
+    }
+    evenDurations(notes, Math.round(barLength / step));
+  }
 
   for (const hand of ['R', 'L'] as Hand[]) {
     const handNotes = notes.filter((n) => n.hand === hand).sort((a, b) => a.startStep - b.startStep || a.midi - b.midi);
@@ -393,13 +492,6 @@ export function midiToSongDef(parsed: ParsedMidi, options: MidiToSongOptions = {
     L: allocateVoices(groupsByHand.L).map((groups) => renderVoice(makeSegments(groups, totalEndStep), totalEndStep, step, barLength, grid, preferFlats)),
   };
 
-  let maxChord = 0;
-  for (const hand of ['R', 'L'] as Hand[]) for (const group of groupsByHand[hand]) maxChord = Math.max(maxChord, group.notes.length);
-  const seconds = totalEndStep > 0 ? (totalEndStep * step * 60) / bpm : 0;
-  const nps = seconds > 0 ? notes.length / seconds : 0;
-  const span = notes.length ? Math.max(...notes.map((n) => n.midi)) - Math.min(...notes.map((n) => n.midi)) : 0;
-  const level = estimateLevel(nps, voicesByHand.R.length > 0 && voicesByHand.L.length > 0, maxChord, span);
-
   if (notes.length === 0) warnings.push('Wybrane ścieżki nie zawierają nut.');
   if (parsed.tempos.length > 1) warnings.push(`Plik zawiera zmiany tempa — użyto tempa początkowego (${bpm} BPM).`);
   if (parsed.timeSigs.length > 1) warnings.push(`Plik zmienia metrum — użyto pierwszego (${timeSig.join('/')}).`);
@@ -411,7 +503,7 @@ export function midiToSongDef(parsed: ParsedMidi, options: MidiToSongOptions = {
     id: options.id ?? `user-${Date.now().toString(36)}`,
     title: options.title?.trim() || defaultTitle,
     composer: 'Import MIDI',
-    level,
+    level: 1,
     category: 'własne',
     bpm,
     timeSig,
@@ -423,6 +515,7 @@ export function midiToSongDef(parsed: ParsedMidi, options: MidiToSongOptions = {
   else if (voicesByHand.R.length > 1) def.R = voicesByHand.R;
   if (voicesByHand.L.length === 1) def.L = voicesByHand.L[0];
   else if (voicesByHand.L.length > 1) def.L = voicesByHand.L;
+  def.level = levelOf(def);
 
   return { def, warnings, truncations, grid, gridStep: step };
 }
