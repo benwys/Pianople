@@ -21,19 +21,17 @@ import { useAutoDiag } from './autoDiag';
 import { useWakeLock } from './hooks';
 import { toast } from './toast';
 import { analyzeRun } from '../engine/analysis';
-import { noteName } from '../music/theory';
 import {
   canRetryMic,
-  eventText,
   learnedPractice,
   micHelpText,
   needsMicHelp,
   resultVerdict,
   runChanged,
+  savedFormat,
   slowerTempo,
   starOutcome,
   starsThreshold,
-  type LastEvent,
 } from './playerMeta';
 import './player.css';
 
@@ -88,6 +86,8 @@ interface LoopRuntime {
   fragment: boolean;
   /** Sesja rozpoczęta jako fragment albo pętla — nie zapisuje gwiazdek. */
   practiceRun: boolean;
+  /** „Aż się uda”: nieudane przejście zaczyna się od nowa (każde liczy się jak zwykła próba). */
+  untilPass: boolean;
   from: number;
   to: number;
   /** Numer bieżącego przejścia (1 = pierwsze). */
@@ -107,6 +107,8 @@ interface LoopInfo {
   best: number;
   tempo: number;
 }
+
+type Repeat = 'once' | 'pass' | 'loop';
 
 const HANDS: { v: HandSelection; label: string }[] = [
   { v: 'R', label: 'Prawa' },
@@ -138,15 +140,15 @@ function passWord(n: number): string {
 export function PlayerView(props: PlayerProps) {
   const { song } = props;
   const settings = useStore(settingsStore);
-  const [cfg, setCfg] = useState<PlayConfig>(props.initial);
+  const [cfg, setCfg] = useState<PlayConfig>(() => savedFormat(props.initial, practiceStore.get().songs[song.id]));
   const [phase, setPhase] = useState<Phase>('intro');
   const [result, setResult] = useState<EngineResult | null>(null);
   const [hud, setHud] = useState<Hud>({ hits: 0, total: 0, wrong: 0, streak: 0, accuracy: 1, progress: 0, count: null });
   const [practice, setPractice] = useState<Practice>(() => initialPractice(song, props.initial.mode, props.lockRange));
   const [loopInfo, setLoopInfo] = useState<LoopInfo | null>(null);
   const [passMsg, setPassMsg] = useState<string | null>(null);
-  /** Pasek „ostatnie zdarzenie” nad klawiaturą (znika po 2,6 s). */
-  const [lastEvent, setLastEvent] = useState<LastEvent | null>(null);
+  /** „Aż się uda”: w której próbie się udało (pokazujemy od drugiej). */
+  const [passedOnTry, setPassedOnTry] = useState<number | null>(null);
   /** Tryb „czekaj”: silnik czeka >4 s — pokazujemy „Pomiń”; >8 s bez zdarzeń — trwały banner „nie słyszę”. */
   const [waitStuck, setWaitStuck] = useState(false);
   const [deaf, setDeaf] = useState(false);
@@ -173,6 +175,7 @@ export function PlayerView(props: PlayerProps) {
     accel: false,
     fragment: isFragment,
     practiceRun: false,
+    untilPass: false,
     from: practice.from,
     to: practice.to,
     pass: 0,
@@ -198,9 +201,6 @@ export function PlayerView(props: PlayerProps) {
   const autoRef = useRef({ on: false, idx: 0, step: -1, stepTime: 0 });
   /** Ostatnie zdarzenie nutowe (także błędne) — po nim banner „nie słyszę” nie ma sensu. */
   const lastInputAt = useRef(0);
-  /** Pasek „ostatnie zdarzenie” aktualizujemy w pętli HUD (~8/s), żeby nie przerysowywać ekranu przy każdej nucie. */
-  const lastEventRef = useRef<{ ev: LastEvent; at: number } | null>(null);
-  const shownEventRef = useRef<LastEvent | null>(null);
   /** „Graj na ekranie” w intro: nie pytaj wtedy o mikrofon przy starcie. */
   const screenOnly = useRef(false);
 
@@ -214,10 +214,6 @@ export function PlayerView(props: PlayerProps) {
 
   // MIDI podłączone w trakcie intro też ma wyłączyć pomoc mikrofonu
   useEffect(() => input.onMidiChange(() => setMidiCount(input.midiInputs.length)), []);
-
-  const showEvent = useCallback((ev: LastEvent) => {
-    lastEventRef.current = { ev, at: audio.now() };
-  }, []);
 
   const hasR = song.hands.includes('R');
   const hasL = song.hands.includes('L');
@@ -243,7 +239,7 @@ export function PlayerView(props: PlayerProps) {
       const next: Practice = { ...prev, ...patch, from: Math.min(from, to), to: Math.max(from, to) };
       practiceRef.current = next;
       setPractice(next);
-      practiceStore.set((p) => ({ songs: { ...p.songs, [song.id]: next } }));
+      practiceStore.set((p) => ({ songs: { ...p.songs, [song.id]: { ...p.songs[song.id], ...next } } }));
       if (phaseRef.current === 'play' || phaseRef.current === 'paused') {
         if (patch.loop !== undefined && !autoRef.current.on) loopRef.current.active = next.loop;
         if (patch.accel !== undefined) loopRef.current.accel = next.accel;
@@ -274,11 +270,8 @@ export function PlayerView(props: PlayerProps) {
       else if (!auto && !screenOnly.current && s.micWanted && (audio.loopback || ['off', 'error', 'paused'].includes(audio.micState))) void audio.startMic(ac);
 
       lastInputAt.current = audio.now();
-      lastEventRef.current = null;
-      shownEventRef.current = null;
       setWaitStuck(false);
       setDeaf(false);
-      setLastEvent(null);
 
       const p = practiceRef.current;
       const bars = normalizeBarRange(song, run?.from ?? p.from, run?.to ?? p.to);
@@ -296,6 +289,7 @@ export function PlayerView(props: PlayerProps) {
       const loop = auto || locked ? false : (run?.loop ?? p.loop);
       const accel = auto || locked ? false : (run?.accel ?? p.accel) && c.mode === 'tempo';
       const fragment = runSong !== song;
+      const untilPass = !auto && !loop && settingsStore.get().repeatUntilPass;
 
       if (run?.keep) {
         L.active = loop;
@@ -309,6 +303,7 @@ export function PlayerView(props: PlayerProps) {
           accel,
           fragment,
           practiceRun: !auto && (fragment || loop),
+          untilPass,
           from: bars.from,
           to: bars.to,
           pass: 1,
@@ -324,6 +319,7 @@ export function PlayerView(props: PlayerProps) {
         setLoopInfo(null);
       }
       setPassMsg(null);
+      if (!run?.keep) setPassedOnTry(null);
       autoRef.current = { on: auto, idx: 0, step: -1, stepTime: 0 };
       audio.synth?.stopAll();
       const e = new ExerciseEngine(runSong, { hands: c.hands, mode: c.mode, tempo: startTempo, countIn: true });
@@ -394,10 +390,7 @@ export function PlayerView(props: PlayerProps) {
     loopRef.current.waiting = false;
     loopRef.current.starting = false;
     screenOnly.current = false;
-    lastEventRef.current = null;
-    shownEventRef.current = null;
     setPassMsg(null);
-    setLastEvent(null);
     setWaitStuck(false);
     setDeaf(false);
     setMicBypass(false);
@@ -413,6 +406,26 @@ export function PlayerView(props: PlayerProps) {
     const auto = autoRef.current.on;
     const r = e.result();
     audio.mark('end', { hits: r.hits, total: r.total, wrong: r.wrong, missed: r.missed, accuracy: r.accuracy, stars: r.stars });
+    // „czekaj na mnie” to nauka nut — zalicza tylko gra w tempie, więc tu liczy się sam czas
+    const record = () => {
+      if (auto) return;
+      if (L.practiceRun || (r.mode === 'wait' && !propsRef.current.waitCounts)) recordPractice(r.seconds, propsRef.current.practiceId);
+      else propsRef.current.onResult?.(r, cfgRef.current);
+    };
+
+    if (L.untilPass && !L.active && !auto) {
+      if (r.stars < (propsRef.current.nextMinStars ?? 1)) {
+        record();
+        L.completed += 1;
+        L.last = { result: r, engine: e };
+        setPassMsg(`Próba ${L.pass}: ${Math.round(r.accuracy * 100)} % — jeszcze raz`);
+        setHud({ hits: r.hits, total: r.total, wrong: r.wrong, streak: r.streak, accuracy: r.accuracy, progress: 1, count: null });
+        L.waiting = true;
+        L.nextAt = audio.now() + 2.5;
+        return;
+      }
+      if (L.pass > 1) setPassedOnTry(L.pass);
+    }
 
     if (L.active) {
       L.practiceRun = true;
@@ -434,7 +447,7 @@ export function PlayerView(props: PlayerProps) {
     phaseRef.current = 'done';
     resultEngineRef.current = e;
     setResult(r);
-    setLoopInfo(L.practiceRun && L.completed > 0 ? { passes: L.completed, best: L.best, tempo: L.tempo } : null);
+    setLoopInfo(L.practiceRun && !L.untilPass && L.completed > 0 ? { passes: L.completed, best: L.best, tempo: L.tempo } : null);
     setPhase('done');
     // „czekaj na mnie” zaliczone: zapamiętujemy, żeby następne wejście proponowało grę w tempie
     if (!auto && !L.practiceRun && r.mode === 'wait' && r.hits > 0 && r.stars >= 1 && !propsRef.current.lockRange) {
@@ -442,12 +455,7 @@ export function PlayerView(props: PlayerProps) {
       practiceStore.set((p) => ({ songs: { ...p.songs, [song.id]: learnedPractice(p.songs[song.id], { from: first, to: last }) } }));
       setLearnedNotes(true);
     }
-    // „czekaj na mnie” to nauka nut — zalicza tylko gra w tempie, więc tu liczy się sam czas
-    if (L.practiceRun || (r.mode === 'wait' && !propsRef.current.waitCounts)) {
-      if (!auto) recordPractice(r.seconds, propsRef.current.practiceId);
-    } else if (!auto) {
-      propsRef.current.onResult?.(r, cfgRef.current);
-    }
+    record();
   }, [song]);
 
   const endPractice = useCallback(() => {
@@ -455,6 +463,15 @@ export function PlayerView(props: PlayerProps) {
     if (ph !== 'play' && ph !== 'paused') return;
     const L = loopRef.current;
     const e = engineRef.current;
+    // „aż się uda”: wynikiem jest ostatnia ukończona (i już zapisana) próba
+    const tries = L.untilPass && !L.active;
+    if (tries) {
+      L.untilPass = false;
+      if (!L.last) {
+        stopToIntro();
+        return;
+      }
+    }
     const picked = L.last ?? (e ? { result: e.result(), engine: e } : null);
     if (!picked) return;
     L.waiting = false;
@@ -465,10 +482,10 @@ export function PlayerView(props: PlayerProps) {
     phaseRef.current = 'done';
     resultEngineRef.current = picked.engine;
     setResult(picked.result);
-    setLoopInfo({ passes: L.completed, best: L.completed ? L.best : picked.result.accuracy, tempo: L.tempo });
+    setLoopInfo(tries ? null : { passes: L.completed, best: L.completed ? L.best : picked.result.accuracy, tempo: L.tempo });
     setPassMsg(null);
     setPhase('done');
-  }, []);
+  }, [stopToIntro]);
 
   const practiceBars = useCallback(
     (fromBar: number, toBar: number) => {
@@ -504,18 +521,8 @@ export function PlayerView(props: PlayerProps) {
     lastInputAt.current = audio.now();
     setWaitStuck(false);
     setDeaf(false);
-    showEvent({ kind: 'skip' });
     if (e.done) finish();
-  }, [finish, showEvent]);
-
-  /** Nazwa dźwięku jak w reszcie UI (system `naming`), z pisownią z nuty, gdy jest znana. */
-  const nameNote = useCallback(
-    (midi: number) => {
-      const note = activeSong.notes.find((n) => n.midi === midi) ?? song.notes.find((n) => n.midi === midi);
-      return noteName(midi, { system: settingsStore.get().naming, spelling: note?.spelling, preferFlats: song.keySig < 0, octave: true });
-    },
-    [activeSong, song],
-  );
+  }, [finish]);
 
   /** „Graj na ekranie” z intro: start bez pytania o mikrofon (klawiatura i MIDI dalej działają). */
   const startOnScreen = useCallback(() => {
@@ -539,15 +546,13 @@ export function PlayerView(props: PlayerProps) {
         audio.mark('note', { midi: ev.midi, time: ev.time, source: ev.source, kind: fb.kind, id: fb.noteId, grade: fb.grade, step: e.stepIndex });
         if (fb.kind === 'hit') {
           flashes.current.set(ev.midi, { color: COLORS.ok, t: now });
-          showEvent({ kind: 'hit', midi: ev.midi });
         } else if (fb.kind === 'wrong') {
           flashes.current.set(ev.midi, { color: COLORS.bad, t: now });
-          showEvent({ kind: 'wrong', midi: ev.midi, expected: fb.expected });
         }
         if (e.done) finish();
       }
     });
-  }, [finish, showEvent]);
+  }, [finish]);
 
   // skróty klawiaturowe: spacja pauzuje/wznawia, Escape pauzuje
   useEffect(() => {
@@ -650,9 +655,6 @@ export function PlayerView(props: PlayerProps) {
       const kbH = Math.round(Math.max(64, Math.min(h * (c.view === 'staff' ? 0.3 : 0.3), layout.whiteW * 5.2, 200)));
       const kbTop = h - kbH;
       layoutRef.current = { layout, kbTop, kbH };
-      // pasek „ostatnie zdarzenie” i „Pomiń” siadają tuż nad klawiaturą (jej wysokość zmienia się z oknem)
-      const kbVar = `${kbH}px`;
-      if (wrap.style.getPropertyValue('--pl-kb') !== kbVar) wrap.style.setProperty('--pl-kb', kbVar);
 
       let beat = (activeSong.notes[0]?.start ?? 0) - 1;
       const targets = new Map<number, Target>();
@@ -680,14 +682,14 @@ export function PlayerView(props: PlayerProps) {
         const L = loopRef.current;
         if (ph === 'play') {
           if (L.waiting) {
-            if (!L.active) {
+            if (!L.active && !L.untilPass) {
               L.waiting = false;
               endPractice();
             } else if (now >= L.nextAt) {
               L.waiting = false;
               L.starting = true;
               L.pass = L.completed + 1;
-              void startPlay(false, { from: L.from, to: L.to, loop: true, accel: L.accel, tempo: L.tempo, keep: true });
+              void startPlay(false, { from: L.from, to: L.to, loop: L.active, accel: L.accel, tempo: L.tempo, keep: true });
             }
           } else if (!L.starting) {
             e.update(now);
@@ -811,12 +813,6 @@ export function PlayerView(props: PlayerProps) {
           const stuck = ph === 'play' ? e.stuckFor(now) : 0;
           setWaitStuck(stuck > 4);
           setDeaf(stuck > 8 && now - lastInputAt.current > 8);
-          const pendingEvent = lastEventRef.current;
-          const nextEvent = pendingEvent && now - pendingEvent.at <= 2.6 ? pendingEvent.ev : null;
-          if (nextEvent !== shownEventRef.current) {
-            shownEventRef.current = nextEvent;
-            setLastEvent(nextEvent);
-          }
           const r = e.result();
           let count: number | null = null;
           if (ph === 'play' && c.mode === 'tempo' && !loopRef.current.waiting) {
@@ -864,6 +860,18 @@ export function PlayerView(props: PlayerProps) {
   const set = (patch: Partial<PlayConfig>) => {
     setCfg((c) => ({ ...c, ...patch }));
     if (patch.mode === 'wait' && practiceRef.current.accel) applyPractice({ accel: false });
+    if (patch.view !== undefined || patch.labels !== undefined) {
+      const format = { ...(patch.view !== undefined ? { view: patch.view } : {}), ...(patch.labels !== undefined ? { labels: patch.labels } : {}) };
+      const { first, last } = barSpan;
+      practiceStore.set((p) => ({ songs: { ...p.songs, [song.id]: { ...(p.songs[song.id] ?? { from: first, to: last, loop: false, accel: false }), ...format } } }));
+      if (patch.view !== undefined) settingsStore.set({ lastView: patch.view });
+    }
+  };
+  const repeat: Repeat = practice.loop && !props.lockRange ? 'loop' : settings.repeatUntilPass ? 'pass' : 'once';
+  const setRepeat = (v: Repeat) => {
+    if (v !== 'loop') settingsStore.set({ repeatUntilPass: v === 'pass' });
+    if (!props.lockRange) applyPractice({ loop: v === 'loop' });
+    if (phaseRef.current === 'play' || phaseRef.current === 'paused') loopRef.current.untilPass = v === 'pass' && !autoRef.current.on;
   };
   const playInTempo = () => {
     const next: PlayConfig = { ...cfgRef.current, mode: 'tempo' };
@@ -989,17 +997,19 @@ export function PlayerView(props: PlayerProps) {
             <Icon name="close" /> Stop
           </button>
         )}
-        <Seg
-          size="sm"
-          className="pl-view"
-          label="Widok nut"
-          value={cfg.view}
-          onChange={(v) => set({ view: v })}
-          options={[
-            { v: 'falling', label: '', icon: 'falling', title: 'Spadające nuty' },
-            { v: 'staff', label: '', icon: 'staff', title: 'Pięciolinia' },
-          ]}
-        />
+        {phase !== 'intro' && (
+          <Seg
+            size="sm"
+            className="pl-view"
+            label="Widok nut"
+            value={cfg.view}
+            onChange={(v) => set({ view: v })}
+            options={[
+              { v: 'falling', label: '', icon: 'falling', title: 'Spadające nuty' },
+              { v: 'staff', label: '', icon: 'staff', title: 'Pięciolinia' },
+            ]}
+          />
+        )}
         <button
           className={`icon-btn pl-labels ${cfg.labels ? 'on' : ''}`}
           onClick={() => set({ labels: !cfg.labels })}
@@ -1036,6 +1046,11 @@ export function PlayerView(props: PlayerProps) {
                   {session.active ? ` · ${session.pass}.` : ''}
                 </span>
               )}
+              {session.untilPass && !session.active && (
+                <span className="pl-pill">
+                  <Icon name="restart" /> Próba {session.pass}
+                </span>
+              )}
               {session.active && session.accel && (
                 <span className="pl-pill">
                   <Icon name="speed" /> {Math.round(session.tempo * 100)}%
@@ -1058,24 +1073,19 @@ export function PlayerView(props: PlayerProps) {
                   <Icon name="flame" /> {hud.streak}
                 </span>
               )}
-              {session.active && (
+              {phase === 'play' && waitStuck && !deaf && (
+                <button className="btn sm primary pl-endloop" onClick={skipStep}>
+                  <Icon name="next" /> Pomiń nutę
+                </button>
+              )}
+              {(session.active || (session.untilPass && session.pass > 1)) && (
                 <button className="btn sm pl-endloop" onClick={endPractice}>
-                  Zakończ pętlę
+                  {session.active ? 'Zakończ pętlę' : 'Zakończ próby'}
                 </button>
               )}
             </>
           )}
         </div>
-        {phase === 'play' && lastEvent && (
-          <div className={`pl-event ${lastEvent.kind}`} role="status" aria-live="polite">
-            {eventText(lastEvent, nameNote)}
-          </div>
-        )}
-        {phase === 'play' && waitStuck && !deaf && !lastEvent && (
-          <button className="btn primary big pl-skip" onClick={skipStep}>
-            <Icon name="next" /> Pomiń nutę
-          </button>
-        )}
         {phase === 'play' && deaf && (
           <div className="pl-deaf" role="status">
             <div className="pl-deaf-text">
@@ -1107,7 +1117,7 @@ export function PlayerView(props: PlayerProps) {
 
         {phase === 'paused' && (
           <Sheet title="Pauza" className="pl-sheet pl-pause" onClose={togglePause} dismissible={false} closeLabel="Wznów">
-            <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled={!editable} locked={props.lockRange} bpm={song.bpm} waitCounts={props.waitCounts} />
+            <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} repeat={repeat} setRepeat={setRepeat} bars={barSpan} hasR={hasR} hasL={hasL} disabled={!editable} locked={props.lockRange} bpm={song.bpm} />
             {!props.lockRange && (practice.from !== session.from || practice.to !== session.to) && <p className="pl-note">Nowy fragment zadziała po „Od początku”.</p>}
             <div className="pl-actions">
               {pauseDirty ? (
@@ -1129,9 +1139,9 @@ export function PlayerView(props: PlayerProps) {
                   </button>
                 </>
               )}
-              {session.active && (
+              {(session.active || (session.untilPass && session.pass > 1)) && (
                 <button className="btn ghost" onClick={endPractice}>
-                  Zakończ pętlę
+                  {session.active ? 'Zakończ pętlę' : 'Zakończ próby'}
                 </button>
               )}
               <button className="btn ghost" onClick={stopToIntro}>
@@ -1177,7 +1187,7 @@ export function PlayerView(props: PlayerProps) {
             </div>
             <div className="pl-intro-side">
               <Group label="Ustawienia" className="pl-setup">
-                <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} bars={barSpan} hasR={hasR} hasL={hasL} disabled={!editable} locked={props.lockRange} bpm={song.bpm} waitCounts={props.waitCounts} />
+                <Options cfg={cfg} set={set} practice={practice} setPractice={applyPractice} repeat={repeat} setRepeat={setRepeat} bars={barSpan} hasR={hasR} hasL={hasL} disabled={!editable} locked={props.lockRange} bpm={song.bpm} />
               </Group>
               {!hasPedagogyHands && (
                 <p className="pl-note bad">{isFragment ? 'Ten fragment nie ma nut dla wybranej ręki.' : 'Ten utwór nie ma partii dla wybranej ręki.'}</p>
@@ -1219,6 +1229,7 @@ export function PlayerView(props: PlayerProps) {
               <h2>{DONE_TITLE[outcome]}</h2>
               {verdict && <p className="pl-verdict">{verdict.text}</p>}
               {verdict?.short && <p className="pl-short">{verdict.short}</p>}
+              {passedOnTry && outcome !== 'fail' && <p className="pl-short">Udało się w {passedOnTry}. próbie.</p>}
               <p className="pl-done-text">{doneText}</p>
               <div className="pl-stats">
                 <div className="stat">
@@ -1375,18 +1386,21 @@ function Options({
   set,
   practice,
   setPractice,
+  repeat,
+  setRepeat,
   bars,
   hasR,
   hasL,
   disabled,
   locked,
   bpm,
-  waitCounts,
 }: {
   cfg: PlayConfig;
   set: (p: Partial<PlayConfig>) => void;
   practice: Practice;
   setPractice: (p: Partial<Practice>) => void;
+  repeat: Repeat;
+  setRepeat: (v: Repeat) => void;
   bars: { first: number; last: number };
   hasR: boolean;
   hasL: boolean;
@@ -1395,15 +1409,19 @@ function Options({
   locked?: boolean;
   /** Tempo utworu w BPM (przy 100%). */
   bpm: number;
-  waitCounts?: boolean;
 }) {
   const whole = practice.from === bars.first && practice.to === bars.last;
-  const [open, setOpen] = useState(!whole || practice.loop);
+  const [open, setOpen] = useState(!whole);
   const tempoMode = cfg.mode === 'tempo';
   const closeFragment = () => {
-    setPractice({ from: bars.first, to: bars.last, loop: false });
+    setPractice({ from: bars.first, to: bars.last });
     setOpen(false);
   };
+  const repeatOptions: { v: Repeat; label: string; title: string }[] = [
+    { v: 'once', label: 'Raz', title: 'Jedno przejście i wynik' },
+    { v: 'pass', label: 'Aż się uda', title: 'Po nieudanej próbie ćwiczenie zaczyna się od nowa — każda próba się liczy' },
+    ...(locked ? [] : [{ v: 'loop' as const, label: 'W kółko', title: 'Trening w pętli — bez gwiazdek, liczy się czas ćwiczeń' }]),
+  ];
   return (
     <div className="pl-opts">
       <div className="pl-opt pl-mode">
@@ -1420,17 +1438,6 @@ function Options({
           ]}
         />
       </div>
-      {!locked && (
-        <p className={`pl-mode-hint ${tempoMode || waitCounts ? 'ok' : ''}`}>
-          {!whole || practice.loop
-            ? 'Fragment i pętla to trening — nie zaliczają ćwiczenia.'
-            : tempoMode
-              ? 'Z metronomem — zalicza od 70% skuteczności.'
-              : waitCounts
-                ? 'Nuty czekają, aż zagrasz.'
-                : 'Nauka nut bez rytmu — nie zalicza ćwiczenia.'}
-        </p>
-      )}
       {hasR && hasL && (
         <div className="pl-opt">
           <span className="label">Ręce</span>
@@ -1455,18 +1462,40 @@ function Options({
           />
         </div>
       )}
+      <div className="pl-opt">
+        <span className="label">Widok</span>
+        <Seg
+          size="sm"
+          label="Widok"
+          value={cfg.view}
+          onChange={(v) => set({ view: v })}
+          options={[
+            { v: 'falling', label: 'Pianola', icon: 'falling', title: 'Spadające nuty nad klawiaturą' },
+            { v: 'staff', label: 'Nuty', icon: 'staff', title: 'Pięciolinia' },
+          ]}
+        />
+      </div>
+      <div className="pl-opt">
+        <div className="pl-opt-label">
+          <span className="label">Powtarzaj</span>
+          {!locked && !open && (
+            <button className="pl-frag-link" onClick={() => setOpen(true)} title="Wybierz takty do ćwiczenia">
+              <Icon name="loop" />
+              <span>{whole ? 'Fragment' : `Takty ${practice.from}–${practice.to}`}</span>
+              <Icon name="next" />
+            </button>
+          )}
+        </div>
+        <Seg size="sm" label="Powtarzaj" value={repeat} disabled={disabled} onChange={setRepeat} options={repeatOptions} />
+      </div>
+      {repeat === 'loop' && tempoMode && (
+        <div className="pl-frag-toggles">
+          <Toggle on={practice.accel} onChange={(v) => setPractice({ accel: v })} label="Przyspieszaj" title="Po przejściu z ≥90% tempo rośnie o 5 punktów" />
+        </div>
+      )}
       {locked ? (
         <p className="pl-note">Ręce, tryb i tempo ustala krok planu.</p>
-      ) : !open ? (
-        <button className="pl-frag-link" onClick={() => setOpen(true)}>
-          <Icon name="loop" />
-          <span>
-            {whole ? 'Ćwicz fragment' : `Takty ${practice.from}–${practice.to}`}
-            {practice.loop ? ' · pętla' : ''}
-          </span>
-          <Icon name="next" />
-        </button>
-      ) : (
+      ) : !open ? null : (
         <div className="pl-frag">
           <div className="pl-opt">
             <span className="label">Takty</span>
@@ -1488,16 +1517,10 @@ function Options({
                 onChange={(v) => setPractice(v < practice.from ? { from: v, to: v } : { to: v })}
                 ariaLabel="Ostatni takt fragmentu"
               />
-              <button className="icon-btn sm" onClick={closeFragment} aria-label="Cały utwór bez pętli" title="Cały utwór bez pętli">
+              <button className="icon-btn sm" onClick={closeFragment} aria-label="Cały utwór" title="Cały utwór">
                 <Icon name="close" />
               </button>
             </div>
-          </div>
-          <div className="pl-frag-toggles">
-            <Toggle on={practice.loop} onChange={(v) => setPractice({ loop: v })} label="Pętla" title="Powtarzaj fragment w kółko" />
-            {tempoMode && (
-              <Toggle on={practice.accel} onChange={(v) => setPractice({ accel: v })} label="Przyspieszaj" title="Po przejściu z ≥90% tempo rośnie o 5 punktów" />
-            )}
           </div>
         </div>
       )}

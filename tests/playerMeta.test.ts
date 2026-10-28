@@ -3,11 +3,11 @@ import { ExerciseEngine, starsFor } from '../src/engine/ExerciseEngine';
 import { parseSong } from '../src/music/song';
 import type { Song, SongDef } from '../src/music/types';
 import {
-  eventText,
   learnedPractice,
   needsMicHelp,
   resultVerdict,
   runChanged,
+  savedFormat,
   slowerTempo,
   starOutcome,
   starsThreshold,
@@ -100,15 +100,6 @@ describe('pomocnicze decyzje ekranu ćwiczenia', () => {
     expect(needsMicHelp('starting', false)).toBe(false);
   });
 
-  it('składa tekst paska „ostatnie zdarzenie” z polskimi nazwami', () => {
-    const name = (midi: number) => (midi === 60 ? 'C4' : midi === 62 ? 'D4' : 'E4');
-    expect(eventText({ kind: 'hit', midi: 60 }, name)).toBe('✓ C4');
-    expect(eventText({ kind: 'wrong', midi: 62, expected: [60] }, name)).toBe('✗ D4 — czekano C4');
-    expect(eventText({ kind: 'wrong', midi: 62, expected: [60, 64, 60] }, name)).toBe('✗ D4 — czekano C4, E4');
-    expect(eventText({ kind: 'wrong', midi: 62 }, name)).toBe('✗ D4');
-    expect(eventText({ kind: 'skip' }, name)).toContain('Pominięto');
-  });
-
   it('zapisuje „nauczone” bez gubienia wybranego fragmentu', () => {
     expect(learnedPractice(undefined, { from: 2, to: 6 })).toEqual({ from: 2, to: 6, loop: false, accel: false, learned: true });
     expect(learnedPractice({ from: 1, to: 3, loop: true, accel: true }, { from: 2, to: 6 })).toEqual({
@@ -144,5 +135,22 @@ describe('Feedback.expected przy błędnej nucie', () => {
     const e = new ExerciseEngine(song, { hands: 'R', mode: 'wait', tempo: 1, countIn: false });
     e.start(10);
     expect(e.noteOn(60, 10.5)).not.toHaveProperty('expected');
+  });
+});
+
+describe('savedFormat', () => {
+  const initial = { hands: 'R' as const, view: 'falling' as const, labels: true };
+
+  it('bez zapisu zostawia domyślny widok', () => {
+    expect(savedFormat(initial, undefined)).toEqual(initial);
+  });
+
+  it('zapamiętany widok i nazwy dźwięków wygrywają z domyślnymi', () => {
+    expect(savedFormat(initial, { from: 1, to: 4, loop: false, accel: false, view: 'staff', labels: false })).toEqual({ ...initial, view: 'staff', labels: false });
+  });
+
+  it('ignoruje nieznany widok', () => {
+    const saved = { from: 1, to: 4, loop: false, accel: false, view: 'grid' } as unknown as Parameters<typeof savedFormat>[1];
+    expect(savedFormat(initial, saved).view).toBe('falling');
   });
 });

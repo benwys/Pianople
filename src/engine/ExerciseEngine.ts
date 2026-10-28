@@ -34,7 +34,7 @@ export interface Feedback {
   midi: number;
   noteId?: number;
   grade?: Grade;
-  /** Przy błędnej nucie: dźwięki, na które silnik w tej chwili czekał (do „✗ D4 — czekano C4”). */
+  /** Przy błędnej nucie: dźwięki, na które silnik w tej chwili czekał — interfejs obecnie z tego nie korzysta. */
   expected?: number[];
 }
 

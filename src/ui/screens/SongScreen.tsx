@@ -67,7 +67,7 @@ export function SongScreen({ id }: { id: string }) {
       song={song}
       title={def.title}
       subtitle={def.composer}
-      initial={{ hands: song.hands.length > 1 ? 'both' : song.hands[0], mode: 'wait', tempo: def.level >= 4 ? 0.8 : 1, view: 'falling', labels: settings.showLabels && def.level <= 3 }}
+      initial={{ hands: song.hands.length > 1 ? 'both' : song.hands[0], mode: 'wait', tempo: def.level >= 4 ? 0.8 : 1, view: settings.lastView, labels: settings.showLabels && def.level <= 3 }}
       intro={{
         heading: def.title,
         badge: levelLine,

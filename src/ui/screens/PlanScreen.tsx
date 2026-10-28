@@ -273,7 +273,7 @@ function StepPlayer({ id, title, song, plan, n }: { id: string; title: string; s
       song={sliced}
       title={title}
       subtitle={`Krok ${n} z ${plan.steps.length} · ${step.title}`}
-      initial={{ hands: step.hands, mode: step.mode, tempo: step.tempo, view: 'falling', labels: settings.showLabels }}
+      initial={{ hands: step.hands, mode: step.mode, tempo: step.tempo, view: settings.lastView, labels: settings.showLabels }}
       intro={{
         heading: step.title,
         badge: `Krok ${n} z ${plan.steps.length}`,

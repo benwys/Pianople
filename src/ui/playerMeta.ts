@@ -142,28 +142,19 @@ export function micHelpText(state: MicState): string {
   }
 }
 
-export type EventKind = 'hit' | 'wrong' | 'skip';
-
-export interface LastEvent {
-  kind: EventKind;
-  midi?: number;
-  /** Oczekiwane dźwięki z `Feedback.expected` — tylko przy pomyłce. */
-  expected?: number[];
-}
-
-/** Tekst paska „ostatnie zdarzenie” (nazwy dźwięków podaje UI, zgodnie z ustawieniem `naming`). */
-export function eventText(ev: LastEvent, name: (midi: number) => string): string {
-  if (ev.kind === 'skip') return 'Pominięto nutę — gramy dalej';
-  const note = ev.midi === undefined ? '' : name(ev.midi);
-  if (ev.kind === 'hit') return `✓ ${note}`;
-  const expected = [...new Set(ev.expected ?? [])].slice(0, 3).map(name);
-  return expected.length ? `✗ ${note} — czekano ${expected.join(', ')}` : `✗ ${note}`;
-}
-
 /**
  * Wpis `practiceStore` po zaliczeniu nut w trybie „czekaj na mnie”. Bez wpisu tworzymy go od zera, żeby następne
  * wejście w lekcję wiedziało, że nuty są przerobione.
  */
 export function learnedPractice(current: SavedPractice | undefined, range: { from: number; to: number }): SavedPractice {
   return { ...(current ?? { from: range.from, to: range.to, loop: false, accel: false }), learned: true };
+}
+
+/** Widok i nazwy dźwięków wybrane ostatnio w tym ćwiczeniu mają pierwszeństwo przed domyślnymi. */
+export function savedFormat<T extends { view: 'falling' | 'staff'; labels: boolean }>(initial: T, saved: SavedPractice | undefined): T {
+  return {
+    ...initial,
+    ...(saved?.view === 'falling' || saved?.view === 'staff' ? { view: saved.view } : {}),
+    ...(typeof saved?.labels === 'boolean' ? { labels: saved.labels } : {}),
+  };
 }

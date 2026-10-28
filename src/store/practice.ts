@@ -9,6 +9,9 @@ export interface SavedPractice {
   accel: boolean;
   /** Tryb „czekaj na mnie” zaliczony — przy następnym wejściu intro proponuje grę w tempie. */
   learned?: boolean;
+  /** Widok i nazwy dźwięków wybrane ostatnio w tym ćwiczeniu. */
+  view?: 'falling' | 'staff';
+  labels?: boolean;
 }
 
 export interface PracticeData {

@@ -59,7 +59,7 @@ export function LessonScreen({ id }: { id: string }) {
         hands,
         mode: lesson.mode ?? 'wait',
         tempo: lesson.tempo ?? (lesson.mode === 'tempo' ? 0.85 : 1),
-        view: lesson.view ?? 'falling',
+        view: lesson.view ?? settings.lastView,
         labels: lesson.labels ?? settings.showLabels,
       }}
       intro={{

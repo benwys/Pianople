@@ -23,6 +23,10 @@ export interface Settings {
   lastBackupAt?: number;
   /** Automatyczne nagrania diagnostyczne ćwiczeń (src/ui/autoDiag.ts). */
   autoDiag: boolean;
+  /** Ostatnio wybrany widok ćwiczenia — domyślny dla utworów, które nie mają własnego wyboru. */
+  lastView: 'falling' | 'staff';
+  /** „Powtarzaj: aż się uda” — po nieudanej próbie ćwiczenie zaczyna się od nowa. */
+  repeatUntilPass: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -40,6 +44,8 @@ export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
   dailyGoalMin: 10,
   autoDiag: true,
+  lastView: 'falling',
+  repeatUntilPass: false,
 };
 
 export const settingsSchema: StoreSchema<Settings> = {
