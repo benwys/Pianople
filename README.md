@@ -7,6 +7,21 @@ demo mode. Your guide is Pino, a pixel-art pineapple (Pianople is almost *pineap
 
 The interface is currently in Polish.
 
+![Player in demo mode: Minuet in G with falling notes](docs/screenshots/player-falling-notes.png)
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/player-staff.png" alt="Staff view while playing"></td>
+    <td><img src="docs/screenshots/home.png" alt="Home screen with the daily plan"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/learning-path.png" alt="Learning path"></td>
+    <td><img src="docs/screenshots/note-reading.png" alt="Note reading game with Pino"></td>
+  </tr>
+</table>
+
+*Screenshots taken at iPhone 14 landscape size (844 × 390).*
+
 ## Features
 
 - **Listens to a real piano.** Polyphonic pitch detection runs in the browser (Web Audio, AudioWorklet, Web Worker).
