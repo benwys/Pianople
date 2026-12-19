@@ -2,7 +2,17 @@
   "name": "pianople",
   "private": true,
   "version": "0.3.0",
-  "description": "Pianople — asystent nauki gry na pianinie, który słucha przez mikrofon",
+  "description": "Piano learning assistant that listens through the microphone",
+  "license": "MIT",
+  "author": "Benedykt Wysocki",
+  "homepage": "https://github.com/benwys/Pianople",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/benwys/Pianople.git"
+  },
+  "bugs": {
+    "url": "https://github.com/benwys/Pianople/issues"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
